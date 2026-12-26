@@ -1,0 +1,280 @@
+//! Settings of this computer, and what background work found out. Neither file holds a secret.
+//!
+//! Several Mytopus programs run at the same time, so both files are read again for each use and
+//! only changed while holding a lock.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mytopus_core::files;
+use mytopus_core::store::lock;
+use mytopus_storage::Place;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Answer, ApiError};
+
+const MAX_FILE: u64 = 16 << 20;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// What a connected agent gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Options {
+    /// The person's rules and most useful facts in the agent's own instruction file.
+    pub text: bool,
+    pub skills: bool,
+    pub tools: bool,
+    /// Things that only this agent understands, such as its commands and themes.
+    #[serde(default = "yes")]
+    pub extras: bool,
+    /// Open tasks and the last handoff at the start of each chat.
+    pub start_note: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            text: true,
+            skills: true,
+            tools: true,
+            extras: true,
+            start_note: true,
+        }
+    }
+}
+
+/// `config.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Where the encrypted copy is kept.
+    pub place: Option<Place>,
+    /// Name of the place's password in the keychain.
+    pub place_secret: Option<String>,
+    /// Folders on this computer and the areas they belong to.
+    pub folders: BTreeMap<PathBuf, String>,
+    pub agents: BTreeMap<String, Options>,
+    /// Agents that Mytopus has no connector for, with the names the person gave them.
+    pub other_agents: BTreeMap<String, String>,
+    pub theme: Theme,
+    pub language: String,
+    pub approve_on_each_computer: bool,
+    /// The person has shown that they saved the recovery kit.
+    pub kit_saved: bool,
+    /// The file was damaged, and the settings started again from the beginning.
+    pub was_reset: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            place: None,
+            place_secret: None,
+            folders: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            other_agents: BTreeMap::new(),
+            theme: Theme::System,
+            language: "en".into(),
+            approve_on_each_computer: false,
+            kit_saved: false,
+            was_reset: false,
+        }
+    }
+}
+
+/// A file in the brain folder that needs attention.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileProblem {
+    pub path: String,
+    pub message: String,
+}
+
+/// `status.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    /// When the copy was completely up to date.
+    pub copied: Option<i64>,
+    /// When somebody last tried to bring it up to date.
+    pub copy_tried: i64,
+    pub copy_problem: Option<ApiError>,
+    /// Names of computers whose changes have not arrived completely.
+    pub missing: Vec<String>,
+    /// Names of computers that exist twice.
+    pub twice: Vec<String>,
+    /// Foreign records in the storage, which were ignored.
+    pub refused: usize,
+    /// This computer can't read the newest changes.
+    pub no_key: bool,
+    pub folder_problem: Option<ApiError>,
+    pub files: Vec<FileProblem>,
+    /// Agents whose files could not be brought up to date.
+    pub agents: BTreeMap<String, ApiError>,
+    /// When agents' chats were last looked at.
+    pub chats_seen: i64,
+    /// Agents whose chats could not be read.
+    pub chats: BTreeMap<String, ApiError>,
+    /// The history could not be written.
+    pub history_problem: Option<ApiError>,
+}
+
+trait Kept: Default + PartialEq + Serialize + DeserializeOwned {
+    const FILE: &'static str;
+
+    /// What to use when the file is damaged.
+    fn after_damage() -> Self {
+        Self::default()
+    }
+}
+
+impl Kept for Config {
+    const FILE: &'static str = "config.json";
+
+    fn after_damage() -> Self {
+        Self {
+            was_reset: true,
+            ..Self::default()
+        }
+    }
+}
+
+impl Kept for Status {
+    const FILE: &'static str = "status.json";
+}
+
+fn load<T: Kept>(home: &Path) -> Answer<T> {
+    let path = home.join(T::FILE);
+    let data = files::read(&path, MAX_FILE).map_err(|e| ApiError::file(&path, &e))?;
+    Ok(match data {
+        None => T::default(),
+        Some(data) => serde_json::from_slice(&data).unwrap_or_else(|_| T::after_damage()),
+    })
+}
+
+fn change<T: Kept, R>(home: &Path, work: impl FnOnce(&mut T) -> R) -> Answer<R> {
+    let _lock = lock(&home.join("config.lock"), Duration::from_secs(10))?;
+    let path = home.join(T::FILE);
+    let failed = |e| ApiError::file(&path, &e);
+    let data = files::read(&path, MAX_FILE).map_err(failed)?;
+    let old: Option<T> = data.as_ref().and_then(|d| serde_json::from_slice(d).ok());
+    if let (Some(data), None) = (&data, &old) {
+        // Somebody may want to look at it.
+        let aside = path.with_extension("damaged.json");
+        files::replace(&aside, data).map_err(failed)?;
+    }
+    let is_there = old.is_some();
+    let old = old.unwrap_or_else(|| match data {
+        Some(_) => T::after_damage(),
+        None => T::default(),
+    });
+    let mut new = serde_json::to_value(&old)
+        .and_then(serde_json::from_value::<T>)
+        .expect("settings can be written and read");
+    let result = work(&mut new);
+    if new != old || !is_there {
+        let text = serde_json::to_vec_pretty(&new).expect("settings are valid JSON");
+        files::replace(&path, &text).map_err(failed)?;
+    }
+    Ok(result)
+}
+
+impl Config {
+    pub fn load(home: &Path) -> Answer<Self> {
+        load(home)
+    }
+
+    pub fn change<R>(home: &Path, work: impl FnOnce(&mut Self) -> R) -> Answer<R> {
+        change(home, work)
+    }
+
+    /// The area a folder belongs to: that of the closest folder above it that the person named.
+    pub fn area_of(&self, folder: &Path) -> Option<&str> {
+        let candidates = self.folders.iter().filter(|(known, _)| {
+            folder.starts_with(known) || (cfg!(windows) && starts_with_any_case(folder, known))
+        });
+        candidates
+            .max_by_key(|(known, _)| known.components().count())
+            .map(|(_, area)| area.as_str())
+    }
+}
+
+/// Windows doesn't care about upper and lower case in paths, and agents write them differently.
+fn starts_with_any_case(folder: &Path, known: &Path) -> bool {
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    lower(folder).starts_with(lower(known))
+}
+
+impl Status {
+    pub fn load(home: &Path) -> Answer<Self> {
+        load(home)
+    }
+
+    pub fn change<R>(home: &Path, work: impl FnOnce(&mut Self) -> R) -> Answer<R> {
+        change(home, work)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        assert_eq!(Config::load(&home).unwrap(), Config::default());
+        Config::change(&home, |c| c.theme = Theme::Dark).unwrap();
+        Config::change(&home, |c| {
+            c.agents.insert("codex".into(), Options::default());
+        })
+        .unwrap();
+        let config = Config::load(&home).unwrap();
+        assert_eq!(config.theme, Theme::Dark);
+        assert!(config.agents["codex"].extras && !config.was_reset);
+    }
+
+    #[test]
+    fn damaged_settings_start_again_and_say_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.json");
+        std::fs::write(&file, "{\"theme\": \"dar").unwrap();
+        assert!(Config::load(dir.path()).unwrap().was_reset);
+        Config::change(dir.path(), |c| c.language = "ar".into()).unwrap();
+        let config = Config::load(dir.path()).unwrap();
+        assert!(config.was_reset && config.language == "ar");
+        let aside = std::fs::read_to_string(dir.path().join("config.damaged.json")).unwrap();
+        assert_eq!(aside, "{\"theme\": \"dar");
+    }
+
+    #[test]
+    fn the_closest_folder_counts() {
+        let root = if cfg!(windows) { "C:/code" } else { "/code" };
+        let path = |rest: &str| PathBuf::from(format!("{root}{rest}"));
+        let mut config = Config::default();
+        config.folders.insert(path(""), "work".into());
+        config.folders.insert(path("/site"), "projects/site".into());
+        assert_eq!(config.area_of(&path("/site/src")), Some("projects/site"));
+        assert_eq!(config.area_of(&path("/site-2")), Some("work"));
+        assert_eq!(config.area_of(Path::new("/elsewhere")), None);
+        let other_case = path("/SITE/src");
+        let expected = if cfg!(windows) {
+            "projects/site"
+        } else {
+            "work"
+        };
+        assert_eq!(config.area_of(&other_case), Some(expected));
+    }
+}

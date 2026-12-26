@@ -1,0 +1,17 @@
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-07-01T08:00:00Z","content":"<USER_REQUEST>\nPlan my garden 🌻\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nINJECTED: the time is 10:00\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nINJECTED: model\n</USER_SETTINGS_CHANGE>"}
+{"step_index":1,"source":"SYSTEM","type":"CONVERSATION_HISTORY","status":"DONE","created_at":"2026-07-01T08:00:00Z","content":"INJECTED: history"}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-07-01T08:00:02Z","content":"INJECTED: I will"}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-07-01T08:00:02Z","thinking":"HIDDEN: sunflowers","content":"I will look at your plan.","tool_calls":[{"name":"view_file","args":{"AbsolutePath":"/home/sara/Garten/plan.md","toolAction":"INJECTED: Viewing","toolSummary":"INJECTED: file"}},{"name":"run_command","args":{"CommandLine":"date","WaitMsBeforeAsync":500}}]}
+{"step_index":3,"source":"MODEL","type":"RUN_COMMAND","status":"DONE","created_at":"2026-07-01T08:00:04Z","content":"Created At: 2026-07-01T08:00:03Z\nCompleted At: 2026-07-01T08:00:04Z\nWed Jul 1"}
+{"step_index":5,"source":"MODEL","type":"VIEW_FILE","status":"DONE","created_at":"2026-07-01T08:00:05Z","content":"Created At: 2026-07-01T08:00:03Z\nCompleted At: 2026-07-01T08:00:05Z\nTomaten, طماطم"}
+{"step_index":6,"source":"SYSTEM","type":"EPHEMERAL_MESSAGE","status":"DONE","created_at":"2026-07-01T08:00:05Z","content":"INJECTED: reminder"}
+{"step_index":7,"source":"SYSTEM","type":"USER_INPUT","status":"DONE","created_at":"2026-07-01T08:00:05Z","content":"INJECTED: not typed by the person"}
+{"step_index":8,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-07-01T08:00:06Z","content":"","tool_calls":[{"name":"shop_search","args":{"query":"seeds"}},{"name":"write_to_file","args":{"TargetFile":"/home/sara/Garten/neu.md"}}]}
+{"step_index":9,"source":"MODEL","type":"CODE_ACTION","status":"ERROR","created_at":"2026-07-01T08:00:07Z","content":"Created At: 2026-07-01T08:00:06Z\nno permission"}
+{"step_index":10,"source":"MODEL","type":"MCP_TOOL","status":"DONE","created_at":"2026-07-01T08:00:08Z","content":"12 kinds"}
+{"step_index":11,"source":"MODEL","type":"GREP_SEARCH","status":"DONE","created_at":"2026-07-01T08:00:09Z","content":"nothing found"}
+{"step_index":12,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-07-01T08:00:09Z","content":"INJECTED: summary"}
+{"step_index":13,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-07-01T08:00:10Z","content":"Here is your plan."}
+{"step_index":13,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-07-01T08:00:10Z","content":"Here is your plan."}
+{"step_index":14,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-07-01T08:01:00Z","content":"شكرا\n<ADDITIONAL_METADATA>INJECTED</ADDITIONAL_METADATA>"}
+{"step_index":15,"source":"MODEL","ty

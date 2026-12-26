@@ -15,14 +15,19 @@ mytopus-core.workspace = true
 jsonc-parser.workspace = true
 rusqlite.workspace = true
 ruzstd.workspace = true
+saphyr-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 similar.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 time.workspace = true
 toml_edit.workspace = true
 walkdir.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+winsafe.workspace = true
+
 [dev-dependencies]
-tempfile.workspace = true
+proptest.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/storage", "crates/agents", "crates/cli"]
+members = ["crates/core", "crates/storage", "crates/agents", "crates/app", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,8 +14,10 @@ description = "One private, encrypted, versioned brain shared by all your AI age
 mytopus-core = { path = "crates/core", version = "0.1.0" }
 mytopus-storage = { path = "crates/storage", version = "0.1.0" }
 mytopus-agents = { path = "crates/agents", version = "0.1.0" }
+mytopus-app = { path = "crates/app", version = "0.1.0" }
 age = { version = "0.13.0", default-features = false, features = ["armor"] }
-anyhow = "1"
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+bytes = "1.9"
 clap = { version = "4.6", features = ["derive"] }
 diffy = "0.5"
 ed25519-dalek = { version = "3.0", features = ["zeroize"] }
@@ -24,14 +26,13 @@ getrandom = "0.4"
 hmac = "0.13"
 jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native", "async-secret-service", "async-io", "crypto-rust"] }
-notify = "9.0"
 proptest = "1.12"
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 quick-xml = "0.43"
 regex = "1.13"
-rpassword = "8.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 ruzstd = "0.9"
+saphyr-parser = "0.4.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.11"
@@ -44,7 +45,8 @@ tiny_http = { version = "0.12", default-features = false }
 toml_edit = { version = "0.25", features = ["serde"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 walkdir = "3.1"
-zeroize = { version = "1.9", features = ["derive"] }
+winsafe = { version = "0.0.29", features = ["kernel"] }
+zeroize = { version = "1.9", features = ["derive", "serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -225,6 +225,14 @@ pub struct Left {
     pub name: String,
 }
 
+fn newest_first(mut list: Vec<Happened>) -> Vec<Happened> {
+    list.sort_by(|a, b| {
+        b.at.cmp(&a.at)
+            .then_with(|| b.version.as_str().cmp(a.version.as_str()))
+    });
+    list
+}
+
 /// Kinds where the name is what identifies a thing inside an area.
 fn named(kind: Kind) -> bool {
     matches!(
@@ -267,6 +275,11 @@ fn clean_name(name: &str, text: &str) -> String {
 }
 
 impl Draft {
+    /// Whether sizes, names and contents are fine, without saving anything.
+    pub fn dry_run(&self, who: &Who) -> Result<(), BrainError> {
+        self.clone().check(who).map(|_| ())
+    }
+
     /// Check sizes, names and contents. Returns plain sentences about what looks odd.
     fn check(&mut self, who: &Who) -> Result<Vec<String>, BrainError> {
         let too_large = |what: &str| Err(BrainError::TooLarge(what.to_owned()));
@@ -474,42 +487,47 @@ impl Store {
 
     /// Everything that happened, newest first.
     pub fn happened(&self) -> Vec<Happened> {
-        let mut list = Vec::new();
-        for item in self.state().items.values() {
-            if item.forgotten || item.kind == Kind::Unknown {
-                continue;
-            }
-            for version in &item.versions {
-                let before = self.before(item, version);
-                let (body, what) = match (&version.body, &before) {
-                    (Some(_), None) => (body_of(self, version.body.as_ref()), What::Created),
-                    (Some(_), Some(_)) => (body_of(self, version.body.as_ref()), What::Changed),
-                    (None, _) => (before.clone(), What::Deleted),
-                };
-                let Some(body) = body else { continue };
-                list.push(Happened {
-                    id: item.id.clone(),
-                    kind: item.kind,
-                    version: version.op.clone(),
-                    at: version.at,
-                    dev: version.dev.clone(),
-                    by: version
-                        .deleted_by
-                        .clone()
-                        .unwrap_or_else(|| body.by.clone()),
-                    space: body.space.clone(),
-                    name: body.name.clone(),
-                    what,
-                    waiting: version.waiting,
-                    rejected: version.rejected,
-                });
-            }
+        let items = self.state().items.values();
+        newest_first(items.flat_map(|item| self.versions_of(item)).collect())
+    }
+
+    /// What happened to one thing, newest first.
+    pub fn history(&self, id: &ItemId) -> Vec<Happened> {
+        let item = self.state().items.get(id);
+        newest_first(item.map_or_else(Vec::new, |item| self.versions_of(item)))
+    }
+
+    fn versions_of(&self, item: &Item) -> Vec<Happened> {
+        if item.forgotten || item.kind == Kind::Unknown {
+            return Vec::new();
         }
-        list.sort_by(|a, b| {
-            b.at.cmp(&a.at)
-                .then_with(|| b.version.as_str().cmp(a.version.as_str()))
+        let versions = item.versions.iter().filter_map(|version| {
+            let before = self.before(item, version);
+            let what = match (&version.body, &before) {
+                (Some(_), None) => What::Created,
+                (Some(_), Some(_)) => What::Changed,
+                (None, _) => What::Deleted,
+            };
+            let body = match what {
+                What::Deleted => before?,
+                _ => body_of(self, version.body.as_ref())?,
+            };
+            let deleted_by = version.deleted_by.clone();
+            Some(Happened {
+                id: item.id.clone(),
+                kind: item.kind,
+                version: version.op.clone(),
+                at: version.at,
+                dev: version.dev.clone(),
+                by: deleted_by.unwrap_or_else(|| body.by.clone()),
+                space: body.space.clone(),
+                name: body.name.clone(),
+                what,
+                waiting: version.waiting,
+                rejected: version.rejected,
+            })
         });
-        list
+        versions.collect()
     }
 
     /// The content just before a version was made.
@@ -772,6 +790,31 @@ impl Store {
             return Err(BrainError::PersonOnly);
         }
         self.write(|w| take_back(w, who, id, version))
+    }
+
+    /// Whether [`undo`](Self::undo) would work and change something.
+    pub fn can_undo(&self, id: &ItemId, version: &OpId) -> bool {
+        way_back(self, id, version).is_ok_and(|way| !matches!(way, WayBack::Nothing))
+    }
+
+    /// Something new that still waits for the person, so there is no [`view`](Self::view) of it.
+    /// Shows the newest proposal.
+    pub fn proposed(&self, id: &ItemId) -> Option<View> {
+        let item = self.state().items.get(id)?;
+        if item.kind == Kind::Unknown || item.current(self).is_some() {
+            return None;
+        }
+        let waiting = item.waiting();
+        let last = waiting.last()?;
+        Some(View {
+            id: item.id.clone(),
+            kind: item.kind,
+            body: body_of(self, last.body.as_ref())?,
+            heads: item.tips(),
+            at: last.at,
+            dev: last.dev.clone(),
+            conflict: Vec::new(),
+        })
     }
 
     /// Take back everything one agent did in one chat. Returns how many changes were taken back
@@ -1042,37 +1085,64 @@ fn write_draft(
     })
 }
 
+/// How one version can be taken back.
+enum WayBack {
+    /// It still waits for the person.
+    Reject,
+    /// Nothing came before it.
+    Delete {
+        kind: Kind,
+        parents: Vec<OpId>,
+    },
+    Put {
+        parents: Vec<OpId>,
+        body: Box<Body>,
+    },
+    /// Later changes already took it back.
+    Nothing,
+}
+
 /// Take back one version.
 fn take_back(w: &mut Writer, who: &Who, id: &ItemId, op: &OpId) -> Result<(), BrainError> {
-    let store = w.store();
+    match way_back(w.store(), id, op)? {
+        WayBack::Reject => w.add(Action::Reject {
+            item: id.clone(),
+            op: op.clone(),
+        })?,
+        WayBack::Delete { kind, parents } => w.add(Action::Delete {
+            item: id.clone(),
+            kind,
+            parents,
+            by: who.author(),
+        })?,
+        WayBack::Put { parents, body } => return put(w, who, id, &parents, *body),
+        WayBack::Nothing => return Ok(()),
+    };
+    Ok(())
+}
+
+fn way_back(store: &Store, id: &ItemId, op: &OpId) -> Result<WayBack, BrainError> {
     let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
     let version = item.version(op).ok_or(BrainError::NotFound)?;
     if item.forgotten || version.rejected {
         return Err(BrainError::NotFound);
     }
     if version.waiting {
-        w.add(Action::Reject {
-            item: id.clone(),
-            op: op.clone(),
-        })?;
-        return Ok(());
+        return Ok(WayBack::Reject);
     }
     let tips = item.tips();
     let before = store.before(item, version);
     if tips == [op.clone()] {
         return match before {
-            Some(body) => put(w, who, id, &tips, Body::clone(&body)),
+            Some(body) => Ok(WayBack::Put {
+                parents: tips,
+                body: Box::new(Body::clone(&body)),
+            }),
             None if version.body.is_none() => Err(BrainError::NotFound),
-            None => {
-                let action = Action::Delete {
-                    item: id.clone(),
-                    kind: item.kind,
-                    parents: tips,
-                    by: who.author(),
-                };
-                w.add(action)?;
-                Ok(())
-            }
+            None => Ok(WayBack::Delete {
+                kind: item.kind,
+                parents: tips,
+            }),
         };
     }
     // Something came after it. Take back only what this version changed.
@@ -1087,9 +1157,12 @@ fn take_back(w: &mut Writer, who: &Who, id: &ItemId, op: &OpId) -> Result<(), Br
         return Err(BrainError::ChangedAgain);
     }
     if result.same_content(&now.body) {
-        return Ok(());
+        return Ok(WayBack::Nothing);
     }
-    put(w, who, id, &now.heads, result)
+    Ok(WayBack::Put {
+        parents: now.heads,
+        body: Box::new(result),
+    })
 }
 
 /// Take back several versions of one item. Returns its name if somebody built on them in a way

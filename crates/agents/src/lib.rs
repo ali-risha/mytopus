@@ -89,6 +89,9 @@ pub struct Wanted {
     pub tools: Vec<Tool>,
     /// Add the start-of-chat hook where the agent has one.
     pub hooks: bool,
+    /// Customizations that only this agent understands, by path relative to its settings folder,
+    /// as in [`FoundItem::File`].
+    pub files: BTreeMap<String, Vec<u8>>,
 }
 
 /// How much text an agent can take in its personal instruction file.
@@ -124,7 +127,8 @@ pub struct Change {
 /// a refresh and a removal know exactly what is ours.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
-    /// Files that belong to Mytopus completely (skill copies), with the SHA-256 we wrote.
+    /// Files that belong to Mytopus completely (copies of skills and customizations), with the
+    /// SHA-256 we wrote.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
     /// Names of the tool connections we added.
@@ -133,6 +137,15 @@ pub struct Record {
     /// Folders we created and may remove again when they are empty.
     #[serde(default)]
     pub folders: Vec<PathBuf>,
+    /// What we created besides our own entries, for each file: `file` for the file itself,
+    /// `/mcpServers` for a section in it. It goes away with our last entry if nothing else is in
+    /// it, so that a removal gives back exactly the file from before.
+    #[serde(default)]
+    pub created: BTreeMap<PathBuf, Vec<String>>,
+    /// Our entries in each settings file (tool connections and the hook) exactly as we wrote them,
+    /// to notice if the person changed one. They never hold a secret.
+    #[serde(default)]
+    pub entries: BTreeMap<PathBuf, BTreeMap<String, serde_json::Value>>,
 }
 
 /// Everything a connect, refresh or removal will do.
@@ -144,6 +157,12 @@ pub struct Plan {
     /// Plain sentences for the person, for example a skill that was left alone because a
     /// different one with the same name exists.
     pub notes: Vec<String>,
+    /// The agent's own folders and files. Nothing outside of them is ever written.
+    pub places: Vec<PathBuf>,
+    /// Changed files that hold nothing but what Mytopus wrote, so they need no backup.
+    pub own: Vec<PathBuf>,
+    /// Folders that Mytopus created and that go away after the changes if they are empty.
+    pub cleanup: Vec<PathBuf>,
 }
 
 /// Something an agent already has that could go into the brain.

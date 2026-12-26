@@ -1,0 +1,213 @@
+//! What waits for the person's OK, and versions that don't fit together.
+
+use std::path::Path;
+
+use mytopus_agents::{Tool, Transport};
+use mytopus_core::items::{Waiting, Who};
+use mytopus_core::op::Kind;
+use serde::{Deserialize, Serialize};
+
+use crate::Inner;
+use crate::error::{Answer, ApiError};
+use crate::items::{VersionRequest, item_id, tool_text, version_id};
+use crate::show::{By, FileDiff, kind_name, shown_text, where_to};
+
+#[derive(Debug, Serialize)]
+pub(crate) struct WaitingList {
+    items: Vec<ShownWaiting>,
+    choices: Vec<Choice>,
+}
+
+#[derive(Debug, Serialize)]
+struct ShownWaiting {
+    id: String,
+    version: String,
+    kind: &'static str,
+    area: String,
+    title: String,
+    by: By,
+    at: i64,
+    is_new: bool,
+    reasons: Vec<String>,
+    text: String,
+    diff: Vec<FileDiff>,
+}
+
+/// Something that was changed in two places at the same time.
+#[derive(Debug, Serialize)]
+struct Choice {
+    id: String,
+    kind: &'static str,
+    area: String,
+    title: String,
+    versions: Vec<ShownVersion>,
+}
+
+#[derive(Debug, Serialize)]
+struct ShownVersion {
+    version: String,
+    by: By,
+    at: i64,
+    text: String,
+    diff: Vec<FileDiff>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ApproveRequest {
+    id: String,
+    version: String,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChooseRequest {
+    id: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// Endings of files that a computer runs.
+const PROGRAMS: [&str; 17] = [
+    "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "exe", "com", "vbs", "js", "mjs", "ts", "py",
+    "rb", "pl", "php",
+];
+
+/// What the person should know before they say yes, besides what looks odd.
+fn consequences(waiting: &Waiting) -> Vec<String> {
+    match waiting.kind {
+        Kind::Tool => match serde_json::from_str::<Tool>(&waiting.body.text) {
+            Ok(tool) => vec![match tool.transport {
+                Transport::Stdio { .. } => {
+                    format!(
+                        "It starts this program on your computers: {}",
+                        where_to(&tool)
+                    )
+                }
+                Transport::Http { .. } => format!("It connects to {}", where_to(&tool)),
+            }],
+            Err(_) => vec!["Mytopus does not understand this connection.".into()],
+        },
+        Kind::Skill => {
+            let runs = |path: &&String| {
+                let ending = Path::new(path).extension().and_then(|e| e.to_str());
+                ending.is_some_and(|e| PROGRAMS.contains(&e.to_lowercase().as_str()))
+            };
+            let programs: Vec<&str> = waiting
+                .body
+                .files
+                .keys()
+                .filter(runs)
+                .map(String::as_str)
+                .collect();
+            if programs.is_empty() {
+                return Vec::new();
+            }
+            vec![format!(
+                "It has programs in it that your agents may run: {}",
+                programs.join(", ")
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+impl Inner {
+    pub(crate) fn waiting_list(&self) -> Answer<WaitingList> {
+        self.brain(|brain| {
+            let show = brain.show();
+            let items = brain.store.waiting().into_iter().map(|w| {
+                let mut reasons = consequences(&w);
+                reasons.extend(w.reasons.iter().cloned());
+                ShownWaiting {
+                    id: w.id.to_string(),
+                    version: w.version.to_string(),
+                    kind: kind_name(w.kind),
+                    area: w.body.space.clone(),
+                    title: w.body.name.clone(),
+                    by: show.by(&w.body.by, &w.dev),
+                    at: w.at,
+                    is_new: w.now.is_none(),
+                    reasons,
+                    text: shown_text(w.kind, &w.body),
+                    diff: show.diff(w.kind, w.now.as_deref(), Some(&w.body)),
+                }
+            });
+            let views = brain.store.views(&Who::Person).into_iter();
+            let choices = views.filter(|v| !v.conflict.is_empty()).map(|view| {
+                let versions = view.conflict.iter().filter_map(|op| {
+                    let step = brain.store.step(&view.id, op)?;
+                    let version = brain.store.state().items.get(&view.id)?.version(op)?;
+                    let body = step.after?;
+                    Some(ShownVersion {
+                        version: op.to_string(),
+                        by: show.by(&body.by, &version.dev),
+                        at: version.at,
+                        text: shown_text(view.kind, &body),
+                        diff: show.diff(view.kind, step.before.as_deref(), Some(&body)),
+                    })
+                });
+                Choice {
+                    id: view.id.to_string(),
+                    kind: kind_name(view.kind),
+                    area: view.body.space.clone(),
+                    title: view.body.name.clone(),
+                    versions: versions.collect(),
+                }
+            });
+            Ok(WaitingList {
+                items: items.collect(),
+                choices: choices.collect(),
+            })
+        })
+    }
+
+    pub(crate) fn waiting_approve(&self, request: ApproveRequest) -> Answer<()> {
+        let (id, version) = (item_id(&request.id)?, version_id(&request.version)?);
+        self.change(|brain| {
+            let store = &mut *brain.store;
+            let mut text = request.text;
+            if let Some(waiting) = store
+                .waiting()
+                .into_iter()
+                .find(|w| w.id == id && w.version == version)
+            {
+                text = match (waiting.kind, text) {
+                    // The settings of an area are shown as a text, but they are not one.
+                    (Kind::Space, _) => None,
+                    (Kind::Tool, Some(text)) => Some(tool_text(&waiting.body.name, &text)?),
+                    (_, text) => text,
+                };
+            }
+            Ok(store.approve(&Who::Person, &id, &version, text)?)
+        })
+    }
+
+    pub(crate) fn waiting_reject(&self, request: VersionRequest) -> Answer<()> {
+        let (id, version) = (item_id(&request.id)?, version_id(&request.version)?);
+        self.change(|brain| Ok(brain.store.reject(&Who::Person, &id, &version)?))
+    }
+
+    pub(crate) fn waiting_choose(&self, request: ChooseRequest) -> Answer<()> {
+        let id = item_id(&request.id)?;
+        let version = request.version.as_deref().map(version_id).transpose()?;
+        if version.is_some() == request.text.is_some() {
+            return Err(ApiError::invalid(
+                "Choose one version, or write a new text.",
+            ));
+        }
+        self.change(|brain| {
+            let store = &mut *brain.store;
+            let view = store.view(&Who::Person, &id);
+            let text = match (view.map(|v| (v.kind, v.body)), request.text) {
+                (Some((Kind::Tool, body)), Some(text)) => Some(tool_text(&body.name, &text)?),
+                (_, text) => text,
+            };
+            Ok(store.choose(&Who::Person, &id, version.as_ref(), text)?)
+        })
+    }
+}

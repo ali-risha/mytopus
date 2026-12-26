@@ -38,6 +38,11 @@ Options {"text": bool, "skills": bool, "tools": bool, "extras": bool, "start_not
 `Place` never has a password. Where one is needed (`webdav`, `s3`), it is sent once as `secret` and goes to the
 keychain of the computer. `sftp` uses the SSH keys that the computer already has.
 
+An SSH server has to prove who it is. The first time, `copy.check` answers with `ok` false, `problem` null and the keys
+of the server in `server_keys`. The person compares one of them with what the owner or the provider of the server names,
+and the screens ask `copy.check` again with this `fingerprint` as `trust`. If a server that is already known shows other
+keys, `problem` says so and `server_keys` has the new ones. All other requests with this place come after that.
+
 `http_ok` is the person's OK to an address that starts with `http://`. Such an address only works inside the own network.
 The brain is encrypted anyway, but others in that network can read the password of the storage. Without this OK,
 `copy.check` and `copy.set` refuse the address.
@@ -202,7 +207,7 @@ A connection never holds a password itself. It only names one, and each computer
 | Method | Request | Answer |
 |---|---|---|
 | `copy.get` | `{}` | `{"place": Place or null, "suggestions": [{"label", "place": Place, "has_brain": bool}]}` |
-| `copy.check` | `{"place": Place, "secret"?}` | `{"ok": bool, "has_brain": bool, "same_brain": bool, "problem": {"code", "message", "hint"} or null}` |
+| `copy.check` | `{"place": Place, "secret"?, "trust"?: "SHA256:..."}` | `{"ok": bool, "has_brain": bool, "same_brain": bool, "server_keys": [{"kind": "ED25519", "fingerprint": "SHA256:..."}], "problem": {"code", "message", "hint"} or null}` |
 | `copy.set` | `{"place": Place or null, "secret"?}` | `{}`. `null` turns it off. |
 | `copy.now` | `{}` | `{}`, starts at once, `state` shows how it goes |
 

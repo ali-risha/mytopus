@@ -1,0 +1,11 @@
+{"timestamp":"2026-11-02T07:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"session_id":"019b0000-0000-7000-8000-00000000000b","id":"019b0000-0000-7000-8000-00000000000b","timestamp":"2026-11-02T07:00:00.000Z","cwd":"C:\\Users\\Jonas\\Garten","originator":"codex_vscode","cli_version":"0.170.0","source":"vscode","thread_source":"user","history_mode":"paginated"}}
+{"timestamp":"2026-11-02T07:00:01.000Z","ordinal":1,"type":"event_msg","payload":{"type":"turn_started","turn_id":"t-1"}}
+{"timestamp":"2026-11-02T07:00:01.100Z","ordinal":2,"type":"world_state","payload":{"text":"INJECTED: state"}}
+{"timestamp":"2026-11-02T07:00:02.000Z","ordinal":3,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t-1","item":{"type":"UserMessage","id":"i-1","content":[{"type":"text","text":"When do I plant tomatoes?","text_elements":[]}]}}}
+{"timestamp":"2026-11-02T07:00:02.100Z","ordinal":4,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"When do I plant tomatoes?"}]}}
+{"timestamp":"2026-11-02T07:00:03.000Z","ordinal":5,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t-1","item":{"type":"Reasoning","id":"i-2","summary_text":["HIDDEN"]}}}
+{"timestamp":"2026-11-02T07:00:04.000Z","ordinal":6,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t-1","item":{"type":"AgentMessage","id":"i-3","content":[{"type":"Text","text":"After the middle of May."}]}}}
+{"timestamp":"2026-11-02T07:00:04.100Z","ordinal":7,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"After the middle of May."}]}}
+{"timestamp":"2026-11-02T07:01:00.000Z","ordinal":8,"type":"event_msg","payload":{"type":"turn_started","turn_id":"t-2"}}
+{"timestamp":"2026-11-02T07:01:01.000Z","ordinal":9,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t-2","item":{"type":"UserMessage","id":"i-4","content":[{"type":"local_image","path":"C:\\Users\\Jonas\\beet.jpg"}]}}}
+{"timestamp":"2026-11-02T07:01:02.000Z","ordinal":10,"type":"event_msg","payload":{"type":"item_completed","turn_id":"t-2","item":{"type":"AgentMessage","id":"i-5","content":[{"type":"Text","text":"A nice bed. Is it in the sun?"}]}}}
