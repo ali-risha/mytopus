@@ -121,12 +121,9 @@ jobs:
         env:
           MYTOPUS_TEST_RCLONE: ${{ runner.temp }}/rclone/rclone
           MYTOPUS_TEST_SFTP_SERVER: /usr/lib/openssh/sftp-server
+        # The ones with the official library for MCP run below, in the job "Browser and agents".
         run: |
-          cargo test --workspace --locked -- --show-output | tee "$RUNNER_TEMP/tests.log"
-          if grep 'skipped, because' "$RUNNER_TEMP/tests.log"; then
-            echo '::error::A test was skipped, but here all of them have to run.'
-            exit 1
-          fi
+          cargo test --workspace --locked --no-fail-fast -- --show-output | scripts/nothing-skipped.sh MYTOPUS_TEST_PYTHON
 
       # People have to get everything back even if nobody can start Mytopus any more.
       - name: Open a copy of a memory without Mytopus
@@ -172,7 +169,7 @@ jobs:
       - &tests
         name: Tests
         timeout-minutes: 15
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - *drop-own-crates
       - *save-libraries
 
@@ -197,28 +194,48 @@ jobs:
       - *drop-own-crates
       - *save-libraries
 
-  # Clicks through the screens in a real browser, with a pretend program and with the real one.
+  # A real browser clicks through the screens, with a pretend program and with the real one. And the
+  # official library for MCP plays agents and tools. This needs many Python libraries of other people,
+  # so it only reads the saved libraries and never saves any.
   screens:
-    name: Screens
+    name: Browser and agents
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     cache-mode: read
     steps:
       - *code
       - *rust
       - *fetch-libraries
 
-      # The tests that need the program are skipped without it, so make sure that it is there.
-      - name: Build the program for the tests
-        run: |
-          cargo build --workspace --example try_the_screens --locked
-          test -x target/debug/examples/try_the_screens
-
       - name: Install Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
+
+      # In two versions, because the older one only speaks the older versions of MCP.
+      - name: Install the official library for MCP
+        if: hashFiles('crates/cli/tests/official.rs') != ''
+        run: |
+          for version in 1.30.0 2.4.1; do
+            python -m venv "$RUNNER_TEMP/mcp-$version"
+            "$RUNNER_TEMP/mcp-$version/bin/python" -m pip install --quiet --disable-pip-version-check \
+              --only-binary=:all: "mcp==$version"
+          done
+
+      - name: Tests with the official library for MCP
+        if: hashFiles('crates/cli/tests/official.rs') != ''
+        timeout-minutes: 15
+        env:
+          MYTOPUS_TEST_PYTHON: ${{ runner.temp }}/mcp-1.30.0/bin/python:${{ runner.temp }}/mcp-2.4.1/bin/python
+        run: cargo test --workspace --locked --test official -- --show-output | scripts/nothing-skipped.sh
+
+      # The tests of the screens that need the program are skipped without it, so make sure that it is
+      # there.
+      - name: Build the program for the screens
+        run: |
+          cargo build --workspace --example try_the_screens --locked
+          test -x target/debug/examples/try_the_screens
 
       - name: Install the browser and what the tests need
         run: |
@@ -234,12 +251,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/axe/axe.tgz" -C "$RUNNER_TEMP/axe" package/axe.min.js
 
       - name: Tests of the screens
-        timeout-minutes: 15
+        timeout-minutes: 40
         env:
           MYTOPUS_UI_BROWSER: chromium
           MYTOPUS_SCREENS: ${{ github.workspace }}/target/debug/examples/try_the_screens
           MYTOPUS_AXE: ${{ runner.temp }}/axe/package/axe.min.js
-        run: scripts/python-tests.sh ui/tests
+        run: python -m pytest ui/tests -rs | scripts/nothing-skipped.sh
 
   # Known security problems, licences and sources of all libraries. The rules are in deny.toml.
   libraries:

@@ -158,7 +158,7 @@ jobs:
           MYTOPUS_TEST_INSTALL: 1
         run: |
           (cd desktop && cargo build --locked)
-          scripts/python-tests.sh desktop/tests
+          python -m pytest desktop/tests -rs | scripts/nothing-skipped.sh
 
   linux:
     name: Linux
@@ -246,7 +246,8 @@ jobs:
           sudo apt-get install --yes ./files/Mytopus-Linux.deb
           mytopus --version
           for app in /usr/bin/mytopus-desktop "$PWD/files/Mytopus-Linux.AppImage"; do
-            MYTOPUS_DESKTOP="$app" dbus-run-session xvfb-run --auto-servernum scripts/python-tests.sh desktop/tests
+            MYTOPUS_DESKTOP="$app" dbus-run-session xvfb-run --auto-servernum python -m pytest desktop/tests -rs |
+              scripts/nothing-skipped.sh
           done
 
   mac:
@@ -315,4 +316,4 @@ jobs:
             lipo "$app/Contents/MacOS/$program" -verify_arch arm64 x86_64
           done
           "$app/Contents/MacOS/mytopus" --version
-          MYTOPUS_DESKTOP="$app/Contents/MacOS/mytopus-desktop" scripts/python-tests.sh desktop/tests
+          MYTOPUS_DESKTOP="$app/Contents/MacOS/mytopus-desktop" python -m pytest desktop/tests -rs | scripts/nothing-skipped.sh
