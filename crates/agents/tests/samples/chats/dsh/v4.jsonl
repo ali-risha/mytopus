@@ -1,0 +1,13 @@
+{"type":"session","version":4,"id":"s/1","createdAt":1777622400000,"cwd":"/home/sara/Fahrräder","delegationDepth":0,"isSeeded":false}
+{"type":"user/message","seq":1,"time":1777622401000,"data":{"id":"m1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"My bike makes a noise 🚲"},{"type":"image","data":"SECRET"}]},"surfaceOp":"append"}
+{"type":"user/message","seq":2,"time":1777622401100,"data":{"id":"m2","role":"user","source":{"kind":"system-reminder"},"content":[{"type":"text","text":"INJECTED: reminder"}]},"surfaceOp":"append"}
+{"type":"turn/start","seq":3,"time":1777622401200,"data":{"turn":1}}
+{"type":"assistant/chunk","seq":4,"time":1777622402000,"data":{"turn":1,"step":1,"chunk":{"type":"text-delta","text":"INJECTED: Let"}}}
+{"type":"assistant/message","seq":5,"time":1777622403000,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"reasoning","text":"HIDDEN: maybe the chain"},{"type":"text","text":"Let me look at your notes."},{"type":"tool-call","id":"c1","name":"read","arguments":"{\"path\":\"notizen.md\"}"}]}},"surfaceOp":"append"}
+{"type":"tool/call","seq":6,"time":1777622403100,"data":{"callId":"c1","name":"read","arguments":"{\"path\":\"notizen.md\"}"}}
+{"type":"tool/result","seq":7,"time":1777622404000,"data":{"message":{"role":"tool","toolCallId":"c1","content":[{"type":"text","text":"chain oiled in 2024"}],"isError":false}},"surfaceOp":"append"}
+{"type":"session/title","seq":8,"time":1777622404100,"data":{"title":"Noisy bike"}}
+{"type":"user/message","seq":9,"time":1777622404200,"data":{"id":"m3","role":"user","source":{"kind":"compaction"},"content":[{"type":"text","text":"INJECTED: summary"}]},"surfaceOp":{"op":"replace","from":1,"to":7}}
+{"type":"assistant/message","seq":10,"time":1777622405000,"data":{"turn":1,"step":2,"message":{"role":"assistant","content":[{"type":"text","text":"ضع الزيت على السلسلة."}]}},"surfaceOp":"append"}
+{"type":"user/message","seq":11,"time":1777622406000,"data":{"id":"m4","role":"user","source":{"kind":"user"},"content":[{"type":"file","name":"a.pdf"}]},"surfaceOp":"append"}
+{"type":"assistant/mess

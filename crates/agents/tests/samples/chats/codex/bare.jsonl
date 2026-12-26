@@ -1,0 +1,8 @@
+{"id":"5973b6c0-94b8-487b-a530-2aeb6098ae0e","timestamp":"2025-05-07T17:24:21.123Z","instructions":"INJECTED: instructions"}
+{"record_type":"state"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\nINJECTED\n</environment_context>"}]}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"Name a river in Egypt"}]}
+{"type":"reasoning","summary":[{"type":"summary_text","text":"HIDDEN"}]}
+{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"echo Nile\"]}","call_id":"call_1"}
+{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"Nile\\n\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":0.1}}"}
+{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The Nile, نهر النيل."}]}

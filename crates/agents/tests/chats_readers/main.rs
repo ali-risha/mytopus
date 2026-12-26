@@ -1,0 +1,8 @@
+//! Tests of the chat readers with made-up chats of every agent.
+
+mod antigravity;
+mod claude_code;
+mod codex;
+mod copilot;
+mod dsh;
+mod support;
