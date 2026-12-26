@@ -21,7 +21,7 @@ const ANSWERS = new Map([
   ['this', 'recover.this'],
 ]);
 
-/** A step of the set-up. Once the brain is here, `next()` gets the names of the computers that are lost. */
+/** A step of the set-up, see there. Once the brain is here, `next()` gets the names of the computers that are lost. */
 export class RecoverStep extends Part {
   step = 'key';
   /** It stays until this step is over, because the copy may have to be opened again. */
@@ -168,13 +168,14 @@ export class RecoverStep extends Part {
 
   /** The program fetches the whole copy for this. It changes nothing there yet. */
   async open() {
+    const { choice, aside } = this.props;
     const opening = {};
     Object.assign(this, { opening, problem: null });
     this.update();
     let found = null;
     let problem = null;
     try {
-      found = await call('setup.recover_open', { key: this.key, ...asRequest(this.props.choice) });
+      found = await call('setup.recover_open', { key: this.key, ...asRequest(choice), ...aside });
     } catch (error) {
       problem = error;
     }

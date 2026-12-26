@@ -95,6 +95,7 @@ def still_copying(app):
 
 
 def started_again(app):
+    app.expects("setup.recover")
     app.program.opened = None
 
 
@@ -262,6 +263,9 @@ TOUR = [
     Stop("set-up, not answered", steps=(*OLD_COMPUTERS, click("Next"), sees("Choose an answer.")), scene="new"),
     Stop("set-up, the key once more", steps=(*ANSWERED, started_again, click("Next"), sees("Your copy has to be opened once more.")), scene="new"),
     Stop("locked", prepare=phase("locked")),
+    Stop("locked, set up again", steps=(click("Set up this computer again"), sees("Did you restart the computer already?")), prepare=phase("locked")),
+    Stop("damaged", prepare=phase("damaged")),
+    Stop("damaged, set up again", steps=(click("Set up this computer again"), sees("The old files stay on this computer")), prepare=phase("damaged")),
     Stop("removed", prepare=phase("removed")),
     Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),
     Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),

@@ -5,7 +5,7 @@ import { closeAllDialogs } from './lib/dialog.js';
 import { h, mount, Part, whenThingsFail } from './lib/dom.js';
 import { live, look, watch } from './lib/live.js';
 import { likelyLanguage, useSettings, whenLanguageChanges } from './lib/look.js';
-import { startNews, tellProblem, undoNewest } from './lib/news.js';
+import { startNews, tell, tellProblem, undoNewest } from './lib/news.js';
 import { isGuarded, startRouter } from './lib/router.js';
 import { languageNow, t, useLanguage } from './lib/text.js';
 import { drawing, loading } from './lib/ui.js';
@@ -14,7 +14,7 @@ import { Shell } from './screens/shell.js';
 import { Stopped } from './screens/stopped.js';
 
 class App extends Part {
-  /** The set-up goes on until its last step, also after the program says that it is ready. */
+  /** Where the set-up has begun. It goes on until its last step, also after the program says that it is ready. */
   settingUp = null;
   /** This page has shown the finished app. */
   wasReady = false;
@@ -34,7 +34,12 @@ class App extends Part {
   }
 
   async changed() {
-    if (live.state?.phase === 'ready' && !this.settingUp) this.wasReady = true;
+    const isReady = live.state?.phase === 'ready';
+    if (isReady && this.settingUp === 'again' && !this.setup.hasBegun) {
+      this.settingUp = null;
+      tell(t('setup.again.works'));
+    }
+    if (isReady && !this.settingUp) this.wasReady = true;
     const now = JSON.stringify([live.state, live.error?.code]);
     if (now === this.known) return;
     this.known = now;
@@ -81,7 +86,16 @@ class App extends Part {
       case 'error':
         return h(Stopped, { key: page, error: live.error });
       case 'setup':
-        return h(Setup, { first: this.settingUp, done: () => this.finish() });
+        return h(Setup, {
+          first: this.settingUp,
+          isLocked: live.state?.phase === 'locked',
+          // The very first page has nothing behind it.
+          leave: this.settingUp === 'start' ? null : () => this.setUp(null),
+          done: () => this.finish(),
+          ref: (setup) => {
+            this.setup = setup;
+          },
+        });
       case 'ready':
         return h(Shell, {
           ref: (shell) => {
@@ -89,12 +103,13 @@ class App extends Part {
           },
         });
       default:
-        return h(Stopped, { key: page, phase: page, addAgain: () => this.addAgain() });
+        return h(Stopped, { key: page, phase: page, setUp: (first) => this.setUp(first) });
     }
   }
 
-  addAgain() {
-    this.settingUp = 'join';
+  /** Begin the set-up on this page of it, or leave it. */
+  setUp(first) {
+    this.settingUp = first;
     this.show();
   }
 

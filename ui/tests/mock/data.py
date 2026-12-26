@@ -245,6 +245,7 @@ def friendly():
         {"id": "computer-2", "name": "Desktop", "this": False, "added": ago(60 * DAY), "last_seen": ago(3 * HOUR), "removed": False},
         {"id": "computer-3", "name": "Old laptop", "this": False, "added": ago(400 * DAY), "last_seen": ago(91 * DAY), "removed": True},
     ]
+    program.old_computers = [{**one, "this": False} for one in program.computers if not one["removed"]]
 
     add("instruction", "personal", "Ask before deleting files", "Ask me before you delete a file or a folder. Moving to the trash is fine.", person(), ago(80 * DAY), tags=["safety"])
     add("fact", "personal", "My time zone", "I live in Lisbon. Write dates as day, month, year, and use the 24-hour clock.", person(), ago(79 * DAY))

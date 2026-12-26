@@ -384,8 +384,9 @@ class Program:
             raise Problem("invalid", "The computer needs a name.", "Type a name, for example Laptop.")
         self.phase = "ready"
         self.revision += 1
-        self.computer = {"id": "computer-1", "name": computer_name}
-        self.computers[0]["name"] = computer_name
+        # Also if this computer had a brain before, it is a new one for the brain that it gets now.
+        self.computer = {"id": self.new_id("computer"), "name": computer_name}
+        self.computers = [{**self.computer, "this": True, "added": self.now(), "last_seen": self.now(), "removed": False}]
 
     def may_set_up(self, put_aside):
         if self.phase == "ready":

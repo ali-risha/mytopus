@@ -249,7 +249,7 @@ export class AddComputer extends Part {
 /** The code as the program wants it. O, I and L are not used in codes, because they look like 0 and 1. */
 const lettersOf = (code) => code.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
 
-/** The new computer, as a step of the set-up. `next()` goes on once the brain is here. */
+/** The new computer, as a step of the set-up, see there. `next()` goes on once the brain is here. */
 export class JoinStep extends Part {
   step = 'type';
   code = '';
@@ -380,14 +380,14 @@ export class JoinStep extends Part {
 
   async go() {
     const letters = lettersOf(this.code);
-    const { name, choice } = this.props;
+    const { name, choice, aside } = this.props;
     this.isUsed = false;
     this.error = null;
     this.wrong = letters.length === CODE_LETTERS ? null : t('setup.code.length', { n: letters.length });
     if (!this.wrong) {
       try {
         await this.no;
-        await call('setup.join_start', { code: letters.match(/.{5}/g).join('-'), ...asRequest(choice), computer_name: name });
+        await call('setup.join_start', { code: letters.match(/.{5}/g).join('-'), ...asRequest(choice), computer_name: name, ...aside });
         if (this.isOpen) this.other.start();
         this.goTo('wait', { code: '', agreed: null });
         return;
