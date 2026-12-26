@@ -3,5 +3,13 @@
 //!
 //! See `docs/design.md` for the design this code follows.
 
+pub mod blobs;
+pub mod body;
 pub mod chat;
+pub mod files;
+pub mod ids;
+pub mod keys;
+pub mod op;
 pub mod remote;
+pub mod state;
+pub mod store;

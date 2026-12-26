@@ -1,0 +1,383 @@
+//! Stored contents, apart from the signed changes, so that they can really be erased.
+//!
+//! Every content has its own 32 random bytes in front (the salt) and is named by the SHA-256 of
+//! both. After erasing it, the name that stays in the log says nothing about what it was, not
+//! even to someone who guesses the text.
+//!
+//! Short texts live together in one file, because thousands of tiny files are slow to open.
+//! Larger contents get a file of their own.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use base64::{Engine, prelude::BASE64_STANDARD};
+use serde::{Deserialize, Serialize};
+
+use crate::body::Body;
+use crate::files;
+use crate::ids::{Digest, hex, random_bytes, unhex};
+use crate::state::Contents;
+
+/// Largest single content, for example one file of a skill.
+pub const MAX_BLOB: usize = 8 << 20;
+/// Texts up to this size share one file.
+const SMALL: usize = 16 << 10;
+const MAX_SMALL_FILE: u64 = 1 << 30;
+
+/// One content with its salt.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Blob {
+    pub salt: [u8; 32],
+    pub data: Vec<u8>,
+}
+
+impl Blob {
+    pub fn new(data: Vec<u8>) -> Self {
+        Self {
+            salt: random_bytes(),
+            data,
+        }
+    }
+
+    pub fn digest(&self) -> Digest {
+        Digest::of(&self.salt, &self.data)
+    }
+
+    /// One line of JSON, for the shared file and for packs.
+    pub fn to_line(&self) -> String {
+        let (text, base64) = match std::str::from_utf8(&self.data) {
+            Ok(text) => (Some(text.to_owned()), None),
+            Err(_) => (None, Some(BASE64_STANDARD.encode(&self.data))),
+        };
+        serde_json::to_string(&Line {
+            blob: self.digest(),
+            salt: hex(&self.salt),
+            text,
+            base64,
+        })
+        .expect("a content can always be written as JSON")
+    }
+
+    /// Read a line and check that the content fits its name.
+    pub fn from_line(line: &str) -> Option<(Digest, Self)> {
+        let line: Line = serde_json::from_str(line).ok()?;
+        let data = match (line.text, line.base64) {
+            (Some(text), None) => text.into_bytes(),
+            (None, Some(base64)) => BASE64_STANDARD.decode(base64).ok()?,
+            _ => return None,
+        };
+        let blob = Self {
+            salt: unhex(&line.salt)?,
+            data,
+        };
+        (blob.data.len() <= MAX_BLOB && blob.digest() == line.blob).then_some((line.blob, blob))
+    }
+}
+
+impl std::fmt::Debug for Blob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Blob({} bytes)", self.data.len())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Line {
+    blob: Digest,
+    salt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base64: Option<String>,
+}
+
+/// All contents on this computer.
+pub struct Blobs {
+    dir: PathBuf,
+    /// The shared file is `small-<number>.jsonl`. Erasing writes a new one with the next number,
+    /// which tells other running programs to read it again.
+    number: u64,
+    /// How many bytes of the shared file were read.
+    read: u64,
+    small: HashMap<Digest, Blob>,
+    bodies: Mutex<HashMap<Digest, Option<Arc<Body>>>>,
+}
+
+impl Blobs {
+    pub fn open(dir: &Path) -> io::Result<Self> {
+        files::private_dir(dir)?;
+        let mut blobs = Self {
+            dir: dir.to_owned(),
+            number: 0,
+            read: 0,
+            small: HashMap::new(),
+            bodies: Mutex::default(),
+        };
+        blobs.refresh()?;
+        Ok(blobs)
+    }
+
+    fn small_file(&self, number: u64) -> PathBuf {
+        self.dir.join(format!("small-{number}.jsonl"))
+    }
+
+    fn numbers(&self) -> io::Result<Vec<u64>> {
+        let mut numbers = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let name = entry?.file_name();
+            let number: Option<u64> = name.to_str().and_then(|n| {
+                n.strip_prefix("small-")?
+                    .strip_suffix(".jsonl")?
+                    .parse()
+                    .ok()
+            });
+            numbers.extend(number);
+        }
+        numbers.sort_unstable();
+        Ok(numbers)
+    }
+
+    /// Read what other running Mytopus programs added in the meantime.
+    pub fn refresh(&mut self) -> io::Result<()> {
+        let newest = self.numbers()?.last().copied().unwrap_or(0);
+        if newest != self.number {
+            self.number = newest;
+            self.read = 0;
+            self.small.clear();
+            self.cache().clear();
+        }
+        let Some((text, end)) = read_new_lines(&self.small_file(self.number), self.read)? else {
+            return Ok(());
+        };
+        self.read = end;
+        for line in text.lines() {
+            // A damaged line is left out. Its content then counts as missing, and comes back from
+            // the storage or from another device.
+            if let Some((digest, blob)) = Blob::from_line(line) {
+                self.small.insert(digest, blob);
+            }
+        }
+        Ok(())
+    }
+
+    fn own_file(&self, digest: &Digest) -> PathBuf {
+        let (folder, name) = digest.as_str().split_at(2);
+        self.dir.join(folder).join(name)
+    }
+
+    pub fn has(&self, digest: &Digest) -> bool {
+        self.small.contains_key(digest) || self.own_file(digest).is_file()
+    }
+
+    pub fn get(&self, digest: &Digest) -> io::Result<Option<Blob>> {
+        if let Some(blob) = self.small.get(digest) {
+            return Ok(Some(blob.clone()));
+        }
+        let Some(mut data) = files::read(&self.own_file(digest), MAX_BLOB as u64 + 32)? else {
+            return Ok(None);
+        };
+        if data.len() < 32 {
+            return Ok(None);
+        }
+        let content = data.split_off(32);
+        let blob = Blob {
+            salt: data.try_into().expect("exactly 32 bytes are left"),
+            data: content,
+        };
+        Ok((blob.digest() == *digest).then_some(blob))
+    }
+
+    /// Store contents. They are safely on the disk when this returns. The caller must hold the
+    /// brain's lock and must have called [`Self::refresh`].
+    pub fn add(&mut self, new: Vec<Blob>) -> io::Result<()> {
+        let mut lines = String::new();
+        let mut small = Vec::new();
+        for blob in new {
+            let digest = blob.digest();
+            if self.has(&digest) {
+                continue;
+            }
+            if blob.data.len() <= SMALL && std::str::from_utf8(&blob.data).is_ok() {
+                lines.push_str(&blob.to_line());
+                lines.push('\n');
+                small.push((digest, blob));
+            } else {
+                let content = [blob.salt.as_slice(), &blob.data].concat();
+                files::replace(&self.own_file(&digest), &content)?;
+            }
+        }
+        if !lines.is_empty() {
+            let path = self.small_file(self.number);
+            files::append_lines(&path, &lines)?;
+            self.read = fs::metadata(&path)?.len();
+            let mut cache = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+            for (digest, blob) in small {
+                cache.remove(&digest);
+                self.small.insert(digest, blob);
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete contents for good. The caller must hold the brain's lock.
+    pub fn erase(&mut self, digests: &BTreeSet<Digest>) -> io::Result<bool> {
+        let mut found = false;
+        for digest in digests {
+            let path = self.own_file(digest);
+            if path.is_file() {
+                files::remove(&path)?;
+                found = true;
+            }
+        }
+        if digests.iter().any(|d| self.small.contains_key(d)) {
+            found = true;
+            self.small.retain(|digest, _| !digests.contains(digest));
+            let lines: String = self.small.values().map(|b| b.to_line() + "\n").collect();
+            let next = self.number + 1;
+            files::replace(&self.small_file(next), lines.as_bytes())?;
+            for old in self.numbers()?.into_iter().filter(|n| *n < next) {
+                files::remove(&self.small_file(old))?;
+            }
+            self.number = next;
+            self.read = lines.len() as u64;
+        }
+        self.cache().clear();
+        Ok(found)
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<Digest, Option<Arc<Body>>>> {
+        self.bodies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Contents for Blobs {
+    fn body(&self, digest: &Digest) -> Option<Arc<Body>> {
+        if let Some(known) = self.cache().get(digest) {
+            return known.clone();
+        }
+        let blob = self.get(digest).ok()??;
+        let body = serde_json::from_slice(&blob.data).ok().map(Arc::new);
+        self.cache().insert(digest.clone(), body.clone());
+        body
+    }
+}
+
+/// Read the complete lines that were added to a file after position `from`. Returns them with
+/// the position after the last line break, or `None` if there is nothing new.
+pub(crate) fn read_new_lines(path: &Path, from: u64) -> io::Result<Option<(String, u64)>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let len = file.metadata()?.len();
+    if len <= from {
+        return Ok(None);
+    }
+    if len - from > MAX_SMALL_FILE {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::with_capacity((len - from) as usize);
+    file.take(MAX_SMALL_FILE).read_to_end(&mut bytes)?;
+    let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else {
+        return Ok(None);
+    };
+    bytes.truncate(end + 1);
+    let end = from + bytes.len() as u64;
+    let text = String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+    Ok(Some((text, end)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_get_and_share_between_programs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (
+            Blobs::open(dir.path()).unwrap(),
+            Blobs::open(dir.path()).unwrap(),
+        );
+        let blobs = vec![
+            Blob::new(b"short".to_vec()),
+            Blob::new("مرحبا".as_bytes().to_vec()),
+            Blob::new(vec![0xff; 10]),
+            Blob::new(vec![b'x'; SMALL + 1]),
+            Blob::new(Vec::new()),
+        ];
+        a.add(blobs.clone()).unwrap();
+        a.add(blobs.clone()).unwrap();
+        b.refresh().unwrap();
+        for blob in &blobs {
+            for store in [&a, &b, &Blobs::open(dir.path()).unwrap()] {
+                assert!(store.has(&blob.digest()));
+                assert_eq!(store.get(&blob.digest()).unwrap().as_ref(), Some(blob));
+            }
+        }
+        assert!(!a.has(&Blob::new(b"short".to_vec()).digest()));
+    }
+
+    #[test]
+    fn erased_contents_leave_no_trace() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Blobs::open(dir.path()).unwrap();
+        let keep = Blob::new(b"keep this".to_vec());
+        let secret = Blob::new(b"SECRET-WORD".to_vec());
+        let large = Blob::new([b"SECRET-WORD".as_slice(), &vec![b'y'; SMALL]].concat());
+        a.add(vec![keep.clone(), secret.clone(), large.clone()])
+            .unwrap();
+        let mut b = Blobs::open(dir.path()).unwrap();
+        let gone = BTreeSet::from([secret.digest(), large.digest()]);
+        assert!(a.erase(&gone).unwrap());
+        assert!(!a.erase(&gone).unwrap());
+        b.refresh().unwrap();
+        for store in [&a, &b] {
+            assert!(!store.has(&secret.digest()) && !store.has(&large.digest()));
+            assert!(store.has(&keep.digest()));
+        }
+        for entry in walk(dir.path()) {
+            let text = fs::read(&entry).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&text).contains("SECRET-WORD"),
+                "{entry:?}"
+            );
+        }
+        a.add(vec![Blob::new(b"later".to_vec())]).unwrap();
+        b.refresh().unwrap();
+        assert_eq!(b.small.len(), 2);
+    }
+
+    #[test]
+    fn damaged_lines_are_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Blobs::open(dir.path()).unwrap();
+        let (one, two) = (Blob::new(b"one".to_vec()), Blob::new(b"two".to_vec()));
+        a.add(vec![one.clone(), two.clone()]).unwrap();
+        let path = dir.path().join("small-0.jsonl");
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"one\"", "\"0ne\"");
+        fs::write(&path, text).unwrap();
+        let b = Blobs::open(dir.path()).unwrap();
+        assert!(!b.has(&one.digest()));
+        assert!(b.has(&two.digest()));
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(walk(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
+    }
+}
