@@ -217,7 +217,9 @@ export class Answer {
 
   /** The data as `view` shows it, or that it is loading, or what went wrong. */
   show(view) {
-    const failed = this.error && trouble(this.error, button(t('again'), () => this.load()));
+    const { error } = this;
+    // What is not there any more does not come back when it is asked for again.
+    const failed = error && trouble(error, error.code !== 'not_found' && button(t('again'), () => this.load()));
     if (this.data === undefined) return failed || (this.slow && loading());
     return [failed, view(this.data)];
   }

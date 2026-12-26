@@ -169,6 +169,27 @@
   box-shadow: inset 0 0 0 1px var(--problem);
 }
 
+.field input[type='file'] {
+  padding: 0.2rem;
+}
+
+::file-selector-button {
+  min-block-size: 2rem;
+  margin-inline-end: var(--s3);
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--field-line);
+  border-radius: var(--round-s);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+::file-selector-button:hover {
+  background: var(--action-soft);
+}
+
 .field input:focus-visible,
 .field select:focus-visible,
 .field textarea:focus-visible,
@@ -189,13 +210,15 @@
 
 .field.inline {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s1) var(--s3);
 }
 
 .field.inline select {
   inline-size: auto;
   min-inline-size: 10rem;
+  max-inline-size: min(22rem, 100%);
 }
 
 .wrong {
@@ -223,12 +246,6 @@
 
 .tick-text > label {
   font-weight: 600;
-}
-
-.tick .path,
-.tick .flag {
-  display: inline-block;
-  margin-inline-end: var(--s2);
 }
 
 .choices {
@@ -283,6 +300,10 @@
   display: grid;
   gap: var(--s3);
   padding-block: var(--s2);
+}
+
+.fold-inside > .button {
+  justify-self: start;
 }
 
 /* ---- messages ---- */
@@ -346,6 +367,7 @@
 
 .nothing {
   display: grid;
+  align-content: start;
   justify-items: center;
   gap: var(--s3);
   max-inline-size: 30rem;
@@ -520,18 +542,6 @@ label.row-title {
   color: var(--muted);
 }
 
-.row.is-open {
-  background: var(--action-soft);
-}
-
-.row.is-open::before {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  border-inline-start: 0.25rem solid var(--action);
-  content: '';
-}
-
 .card {
   padding: var(--s4);
   border: 1px solid var(--line);
@@ -648,7 +658,8 @@ label.row-title {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--s3);
-  padding: var(--s4) var(--s4) 0 var(--s5);
+  padding-block-start: var(--s4);
+  padding-inline: var(--s5) var(--s4);
 }
 
 .dialog-head h2 {
@@ -682,7 +693,8 @@ label.row-title {
   display: flex;
   align-items: center;
   gap: var(--s3);
-  padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  padding-block: var(--s2);
+  padding-inline: var(--s4) var(--s2);
   border: 1px solid var(--field-line);
   border-radius: var(--round);
   background: var(--surface);

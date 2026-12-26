@@ -1,9 +1,7 @@
 /* On paper: only the content, in black on white. The recovery kit gets a sheet of its own. */
 
 :root {
-  color-scheme: light;
   --page: #ffffff;
-  --surface: #ffffff;
   --ink: #000000;
   --muted: #333333;
 }
@@ -13,6 +11,7 @@
 .skip,
 .setup-side,
 .setup-main > h1,
+.kit-page > h1,
 .actions,
 .step-foot,
 .back,
@@ -25,6 +24,22 @@
 .setup,
 .kit-sheet {
   display: block;
+}
+
+/* What is scrolled on the screen is printed in full. With an open page, the list beside it is left out. */
+.content.is-split,
+.content.is-split > .screen,
+.has-split .split,
+.has-split:not([data-open]) .split-list,
+.has-split[data-open] .split-detail {
+  display: block;
+  overflow: visible;
+  block-size: auto;
+}
+
+.has-split[data-open] .split-list,
+.has-split .detail-empty {
+  display: none;
 }
 
 .only-print {
