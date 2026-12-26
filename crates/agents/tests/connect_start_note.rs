@@ -94,10 +94,13 @@ fn check(folder: &Path) {
 /// What Mytopus writes into the agent's settings to be started. `None` if it leaves that out.
 fn entry_for(agent: &dyn Connector, home: &Path, program: &Path) -> Option<Map<String, Value>> {
     fn command(value: &Value) -> Option<Map<String, Value>> {
+        let is_ours = |value: &Value| match value {
+            Value::String(line) => line.ends_with("session-start"),
+            Value::Array(args) => args.last() == Some(&"session-start".into()),
+            _ => false,
+        };
         match value {
-            Value::Object(fields) if fields.get("type") == Some(&"command".into()) => {
-                Some(fields.clone())
-            }
+            Value::Object(fields) if fields.values().any(is_ours) => Some(fields.clone()),
             Value::Object(fields) => fields.values().find_map(command),
             Value::Array(items) => items.iter().find_map(command),
             _ => None,

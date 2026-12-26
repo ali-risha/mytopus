@@ -56,8 +56,14 @@ pub(crate) struct Start {
 
 /// Agents cut off longer texts, some of them in the middle of a word.
 const LONGEST_NOTE: usize = 9_500;
-/// Our entry in the record.
-const KEY: &str = "start";
+/// Our entry in the record. The tool connections can be in the same file, and none of ours has a
+/// name with a space in it.
+const KEY: &str = "start note";
+
+/// Whether an entry in the record is the start note, and not a tool connection.
+pub(crate) fn is_start_note(name: &str) -> bool {
+    name == KEY
+}
 
 fn args(agent: &str) -> [String; 3] {
     ["hook", agent, "session-start"].map(str::to_owned)
@@ -244,11 +250,8 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
         (true, true) => format!("Updates the start note in {}", agent.name),
         (true, false) => format!("Removes the start note from {}", agent.name),
     };
-    draft.record.entries.remove(&path);
-    if let Some(entry) = record {
-        let entries = draft.record.entries.entry(path.clone()).or_default();
-        entries.insert(KEY.to_owned(), entry);
-    }
+    let entry = record.map(|entry| (KEY.to_owned(), entry));
+    draft.set_entries(&path, is_start_note, entry);
     draft.save(&path, data, &settings, why);
     Ok(())
 }

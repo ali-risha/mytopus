@@ -118,3 +118,157 @@ impl Connector for &'static Agent {
         Ok(find::find(self, machine, last))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::apply;
+    use super::super::edit::{Format, Node, Settings};
+    use super::super::hooks::Runner;
+    use super::super::tools::{Listing, Which};
+    use super::*;
+    use crate::{Change, Os, Tool, Transport};
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    /// An agent that keeps its tools and the start note in the same file.
+    const fn in_one_file(format: Format) -> Agent {
+        Agent {
+            id: "otter",
+            name: "Otter",
+            folder: |machine| machine.home.join(".otter"),
+            tools: Some(Tools {
+                files: |_, folder| vec![folder.join("settings")],
+                which: Which::One,
+                format,
+                listing: Listing::Section("tools"),
+                local: |tool| json!({"command": tool.command, "args": tool.args}),
+                web: None,
+                reserved: &[],
+                longest_name: 40,
+            }),
+            hook: Some(Hook {
+                file: "settings",
+                format,
+                list: &["events", "start"],
+                grouped: false,
+                version: None,
+                runner: Runner::Program,
+                entry: |start| json!({"command": start.program, "args": start.args}),
+                output: |text| json!({"context": text}),
+            }),
+            ..Agent::EMPTY
+        }
+    }
+
+    static AGENTS: [(Agent, &str); 3] = [
+        (
+            in_one_file(Format::Json),
+            "{\n  \"theme\": \"dark\",\n  \"events\": { \"stop\": [\"x\"] }\n}\n",
+        ),
+        (
+            in_one_file(Format::Jsonc),
+            "{\r\n\t\"theme\": \"dark\", // mine\r\n\t\"events\": {\"stop\": [\"x\"],},\r\n}",
+        ),
+        (
+            in_one_file(Format::Yaml),
+            "theme: dark # mine\nevents:\n    stop: [x]\n",
+        ),
+    ];
+
+    #[test]
+    fn tools_and_start_note_can_share_a_file() {
+        let program = std::env::current_exe().unwrap().with_file_name("mytopus");
+        let entry = |args: &[&str]| json!({"command": program, "args": args});
+        let own = entry(&["mcp", "--agent", "otter"]);
+        let start = json!([entry(&["hook", "otter", "session-start"])]);
+        let weather = Tool {
+            name: "weather".into(),
+            transport: Transport::Stdio {
+                command: "npx".into(),
+                args: vec!["weather".into()],
+                env: BTreeMap::new(),
+            },
+        };
+        for (agent, text) in &AGENTS {
+            for old in [Some(*text), None] {
+                let place = tempfile::tempdir().unwrap();
+                let machine = Machine {
+                    os: if cfg!(windows) {
+                        Os::Windows
+                    } else {
+                        Os::Linux
+                    },
+                    home: place.path().to_owned(),
+                    vars: BTreeMap::new(),
+                };
+                let path = place.path().join(".otter").join("settings");
+                if let Some(text) = old {
+                    fs::create_dir(path.parent().unwrap()).unwrap();
+                    fs::write(&path, text).unwrap();
+                }
+                let format = agent.tools.as_ref().unwrap().format;
+                let step = |record: &mut Record, wanted: Option<&Wanted>| -> (Vec<Change>, Value) {
+                    let plan = match wanted {
+                        Some(wanted) => agent.plan(&machine, wanted, record),
+                        None => agent.plan_removal(&machine, record),
+                    };
+                    let plan = plan.unwrap();
+                    assert!(plan.notes.is_empty(), "{:?}", plan.notes);
+                    apply(&plan, &place.path().join("backups")).unwrap();
+                    *record = plan.record;
+                    let data = fs::read(&path).ok();
+                    let settings = Settings::open(format, data.as_deref(), &[]).unwrap();
+                    let now = settings.root().map(Node::value);
+                    (plan.changes, now.unwrap_or_default())
+                };
+                let mut record = Record::default();
+                let mut wanted = Wanted {
+                    program: program.clone(),
+                    text: String::new(),
+                    skills: Vec::new(),
+                    tools: Vec::new(),
+                    hooks: true,
+                    files: BTreeMap::new(),
+                };
+
+                let (changes, now) = step(&mut record, Some(&wanted));
+                assert_eq!(changes.len(), 1);
+                assert_eq!(
+                    changes[0].why,
+                    "Adds the Mytopus tools to Otter. Shows your open tasks when a chat starts in \
+                     Otter"
+                );
+                assert_eq!(changes[0].before.as_deref(), old.map(str::as_bytes));
+                assert_eq!(now["tools"], json!({"mytopus": own}));
+                assert_eq!(now["events"]["start"], start);
+                assert_eq!(record.tools, ["mytopus"]);
+                assert!(step(&mut record, Some(&wanted)).0.is_empty());
+
+                // Each of the two can change without the other one.
+                wanted.hooks = false;
+                let (changes, now) = step(&mut record, Some(&wanted));
+                assert_eq!(changes[0].why, "Removes the start note from Otter");
+                assert_eq!(now["tools"], json!({"mytopus": own}));
+                assert_eq!(now["events"].get("start"), None);
+                wanted.hooks = true;
+                step(&mut record, Some(&wanted));
+                wanted.tools.push(weather.clone());
+                let (changes, now) = step(&mut record, Some(&wanted));
+                assert_eq!(changes[0].why, "Updates the tool connections in Otter");
+                assert_eq!(now["tools"]["weather"]["command"], "npx");
+                assert_eq!(now["events"]["start"], start);
+                assert_eq!(record.tools, ["mytopus", "weather"]);
+
+                let (changes, _) = step(&mut record, None);
+                assert_eq!(
+                    changes[0].why,
+                    "Removes the Mytopus tools from Otter. Removes the start note from Otter"
+                );
+                assert_eq!(fs::read_to_string(&path).ok().as_deref(), old);
+                assert_eq!(path.parent().unwrap().exists(), old.is_some());
+                assert_eq!(record, Record::default());
+            }
+        }
+    }
+}

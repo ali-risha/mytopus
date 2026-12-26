@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use super::draft::{Draft, shown};
 use super::edit::{Edit, Format, Settings, Step, What};
 use super::files::unknown;
+use super::hooks::is_start_note;
 use super::logins::read_tool;
 use super::secrets::fill_in;
 use crate::{AgentError, Machine, Setting, Tool, Transport, Wanted};
@@ -185,9 +186,15 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
     }
     let ours = draft.record.entries.iter();
     let ours = ours.filter(|(path, _)| files.contains(path));
-    let names: BTreeSet<String> = ours.flat_map(|(_, names)| names.keys().cloned()).collect();
+    let names = ours.flat_map(|(_, names)| names.keys());
+    let names: BTreeSet<String> = names.filter(|name| is_tool(name)).cloned().collect();
     draft.record.tools = names.into_iter().collect();
     Ok(())
+}
+
+/// Whether an entry in the record is a tool connection. The start note can be in the same file.
+fn is_tool(name: &str) -> bool {
+    !is_start_note(name)
 }
 
 /// The files that get our entries, by their position.
@@ -398,7 +405,8 @@ fn plan_file(
         }
         other => other?,
     };
-    let written = draft.last.entries.get(path).cloned().unwrap_or_default();
+    let mut written = draft.last.entries.get(path).cloned().unwrap_or_default();
+    written.retain(|name, _| is_tool(name));
     let mut ours = BTreeMap::new();
     let refuse = |why: String| unknown(path, why);
     let mut settings = draft.settings(table.format, path, data.as_deref())?;
@@ -479,10 +487,7 @@ fn plan_file(
         (true, false) => format!("Updates the tool connections in {agent}"),
         (true, true) => format!("Removes the Mytopus tools from {agent}"),
     };
-    draft.record.entries.remove(path);
-    if !ours.is_empty() {
-        draft.record.entries.insert(path.to_owned(), ours);
-    }
+    draft.set_entries(path, is_tool, ours);
     draft.save(path, data, &settings, why);
     Ok(())
 }
