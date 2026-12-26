@@ -346,7 +346,9 @@ Whoever is in `brain.age` or was brought in by a change that counts belongs to t
 somebody has shut them out.
 
 Mytopus also throws away changes that can't be right, for example because of a wrong signature or a
-wrong `seq`, and everything that names them. That is rule 3 in the design document.
+wrong `seq`, and everything that names them. That is rule 3 in the design document. The limits are:
+a text has at most 1,048,576 bytes, `seq` is at most 2^40, and `at` is between 0 and
+253402300799999, which is the end of the year 9999.
 
 ### Which version counts
 
@@ -362,11 +364,12 @@ wrong `seq`, and everything that names them. That is rule 3 in the design docume
 ### Chats
 
 The first line is `{"mytopus":1,"by":"<computer>","sig":"…"}`. Only trust a chat if the computer in
-`by` belongs to the brain. When a computer is removed, another one signs its chats again. The second
-line describes the chat:
-`agent`, `title`, `area`, `folder`, `started`, `ended`, `computer`, and `only_summary` if just the
-first request and the last answer were kept. All further lines are messages with `role` (`user`,
-`assistant` or `tool`), `text`, and sometimes `at` and `tool`.
+`by` belongs to the brain. When a computer is removed, another one signs its chats again.
+
+The second line describes the chat: `agent`, `title`, `area`, `folder`, `started`, `ended`,
+`computer`, and `only_summary` if just the first request and the last answer were kept. All further
+lines are messages with `role` (`user`, `assistant` or `tool`), `text`, and sometimes `at` and
+`tool`.
 
 ### Signatures
 

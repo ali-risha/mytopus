@@ -56,6 +56,8 @@ ABOUT_MEMBERS = ("device-add", "device-remove", "recovery-set")
 OTHERS = ("put", "delete", "forget", "forget-chat", "approve", "reject", "epoch")
 # No file of the copy has more than this in it.
 MAX_UNPACKED = 64 * 1024 * 1024
+# Mytopus refuses a change with a longer text, or with a time after the year 9999.
+MAX_CHANGE, MAX_TIME = 1024 * 1024, 253_402_300_799_999
 # Nobody sees these two characters, but some emoji and Persian words need them.
 JOINERS = "\u200c\u200d"
 # What a damaged or made-up record can lead to.
@@ -233,11 +235,13 @@ def read_change(text):
     prev = hashes(change.get("prev", []))
     seen = {signer: hashes(ids) for signer, ids in change.get("seen", {}).items()}
     last = {signer: hashes(ids) for signer, ids in last.items()}
+    at = int(change["at"])
     return SimpleNamespace(
         id=digest("mytopus/op-id/v1", text),
         dev=dev,
         seq=int(change["seq"]),
-        at=int(change["at"]),
+        at=at,
+        is_possible=0 <= at <= MAX_TIME and len(text.encode()) <= MAX_CHANGE,
         do=do,
         what=what,
         brings=brings,
@@ -339,7 +343,8 @@ class Members:
         number = max(numbers, default=0) + 1
         is_open = len(numbers) < len(change.prev)
         return (
-            (change.dev in self.first or change.brought_by or change.has_gap)
+            change.is_possible
+            and (change.dev in self.first or change.brought_by or change.has_gap)
             and (change.seq == number or is_open and change.seq > number)
             and not change.seen.get(change.dev)
             and all(
@@ -567,7 +572,7 @@ def tell_about_closed_files(copy, changes, first, names):
     makers = {f'"{names[c.dev]}"' for key, c in made.items() if key not in good | copy.key_ids}
     if makers and good <= copy.key_ids:
         return (
-            f"\nThis recovery kit never got the key for some files, so they stay closed: "
+            "\nThis recovery kit never got the key for some files, so they stay closed: "
             f"{len(copy.closed)}. {' and '.join(sorted(makers))} had made that key, but this does "
             "not count."
         )
