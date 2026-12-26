@@ -443,6 +443,12 @@ impl<'a> Chats<'a> {
         members.get(device).is_some_and(|m| m.cut.is_none())
     }
 
+    /// The keys of the brain. Everybody can open what was encrypted with one of them.
+    fn known_keys(&self) -> HashSet<&KeyId> {
+        let known = self.ring.known(&self.store.state().membership);
+        known.map(|(key, _)| key.id()).collect()
+    }
+
     fn visible(&self, who: &Who, index: &Index) -> Vec<Known> {
         let spaces = self.store.spaces();
         let mut list: Vec<Known> = index
@@ -658,10 +664,13 @@ impl<'a> Chats<'a> {
         info: ChatInfo,
         messages: &[Message],
     ) -> Result<(), ChatError> {
-        let key = self
-            .ring
-            .current(&self.store.state().membership)
-            .ok_or(ChatError::NoKey)?;
+        // Between a removal and the next sync, there is no key yet that is safe to send something
+        // with. Until then the newest one will do, because the chat is encrypted again before it is
+        // sent.
+        let membership = &self.store.state().membership;
+        let newest = || self.ring.known(membership).last().map(|(key, _)| key);
+        let key = self.ring.current(membership).or_else(newest);
+        let key = key.ok_or(ChatError::NoKey)?;
         let mark = mark_of(&info, messages);
         let head = Head { n, info };
         let mut text = serde_json::to_string(&head).expect("a chat is valid JSON");
@@ -786,7 +795,7 @@ impl<'a> Chats<'a> {
                 }
             }
             let members = self.store.state().membership.members.len();
-            let able = (self.ring.keys().count(), members);
+            let able = (self.known_keys().len(), members);
             if index.able != able {
                 index.able = able;
                 index.bad.clear();
@@ -828,15 +837,21 @@ impl<'a> Chats<'a> {
     }
 
     /// Chats signed by a computer that was removed only count if this computer already has them.
-    /// Sign them again, so that they also reach computers that are added later.
+    /// Sign them again, so that they also reach computers that are added later. The same goes for
+    /// own chats with a key that such a computer made, if the key does not count any more.
     fn sign_again(&self, index: &mut Index) -> Result<(), ChatError> {
         if !self.may_write() {
             return Ok(());
         }
+        let keys = self.known_keys();
+        let is_void = |known: &Known| {
+            let is_mine = known.by == *self.store.me();
+            !self.is_active(&known.by) || (is_mine && !keys.contains(&known.key))
+        };
         let old: Vec<(ChatId, u32)> = index
             .chats
             .iter()
-            .filter(|(_, known)| !self.is_active(&known.by))
+            .filter(|(_, known)| is_void(known))
             .map(|(id, known)| (id.clone(), known.n))
             .collect();
         for (id, n) in old {
@@ -947,7 +962,7 @@ impl<'a> Chats<'a> {
     }
 
     /// One file from the storage, with the size from the list of its files. Only computers that
-    /// belong to the brain now may have signed it.
+    /// belong to the brain now may have signed it, and all others must be able to open it as well.
     fn fetch_one(
         &self,
         remote: &dyn Remote,
@@ -965,7 +980,9 @@ impl<'a> Chats<'a> {
         let size = size.unwrap_or(data.len() as u64);
         // Many files are in the memory together, so only keep what is of use.
         let opened = self.open_data(id, n, &data);
-        let known = opened.filter(|o| self.is_active(&o.by)).map(|o| Known {
+        let is_good =
+            |opened: &Opened| self.is_active(&opened.by) && self.known_keys().contains(&opened.key);
+        let known = opened.filter(is_good).map(|o| Known {
             sent: true,
             size,
             ..Known::of(&o)

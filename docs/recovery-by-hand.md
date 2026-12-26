@@ -242,7 +242,7 @@ time in milliseconds since 1970. `do` is one of these:
 | `device-add` | `key`, `name` | A computer was added. |
 | `device-remove` | `device`, `last` | A computer was removed. Its changes after the number `last` don't count. |
 | `recovery-set` | `key`, `proof` | There is a new recovery kit. |
-| `epoch` | `key`, `holders` | There is a new vault key, or more holders for an old one. |
+| `epoch` | `key`, `proof` | There is a new vault key. The proof shows that the computer really had it. |
 
 The kinds are `fact`, `instruction` (a rule), `skill`, `tool` (a connection to a tool),
 `agent-file` (an own file of an agent), `task`, `handoff` and `space` (the settings of an area).

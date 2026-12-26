@@ -53,10 +53,6 @@ impl World {
             });
             world.join(key, &genesis);
         }
-        // Everybody got the first vault key.
-        let holders = (0..count).map(|i| world.id(i)).collect();
-        let key = genesis.read().unwrap().key;
-        world.devices[0].write(|w| w.add(Action::Epoch { key, holders }));
         world.sync_all();
         world
     }
@@ -360,13 +356,73 @@ fn a_removed_device_can_read_nothing_new_into_the_brain() {
         let membership = &device.store.state().membership;
         assert_eq!(membership.active().count(), 2);
         assert!(!membership.members.contains_key(&extra.public().id()));
-        assert!(membership.needs_new_epoch());
+        assert!(membership.epochs.iter().all(|epoch| !epoch.is_clean));
     }
     // Its own program notices as well and refuses to go on.
     let result = world.devices[2]
         .store
         .write(|w| w.add(Action::Unknown).map(|_| ()));
     assert!(matches!(result, Err(StoreError::Removed)));
+}
+
+#[test]
+fn a_key_is_clean_if_its_maker_knew_about_every_removal() {
+    let mut world = World::new(4);
+    let announce = |world: &mut World, device: usize| {
+        let key = VaultKey::generate();
+        let action = Action::Epoch {
+            key: key.id().clone(),
+            proof: key.proof(&world.id(device)),
+        };
+        world.devices[device].write(|w| w.add(action));
+        key.id().clone()
+    };
+    let remove = |world: &mut World, device: usize, other: usize| {
+        let other = world.id(other);
+        let heights = world.devices[device].store.heights();
+        let last = heights.get(&other).copied().unwrap_or(0);
+        world.devices[device].write(|w| {
+            w.add(Action::DeviceRemove {
+                device: other,
+                last,
+            })
+        });
+    };
+    let clean = |world: &World| {
+        let epochs = |device: &Device| {
+            let epochs = device.store.state().membership.epochs.clone();
+            let clean = epochs.into_iter().filter(|epoch| epoch.is_clean);
+            clean.map(|epoch| epoch.key).collect::<Vec<_>>()
+        };
+        let first = epochs(&world.devices[0]);
+        assert_eq!(epochs(&world.devices[1]), first);
+        first
+    };
+    let first = world.devices[0].store.genesis().key.clone();
+    assert_eq!(clean(&world), [first]);
+
+    remove(&mut world, 0, 3);
+    let second = announce(&mut world, 0);
+    // The other device makes a key as well, and has not heard of the removal yet.
+    announce(&mut world, 1);
+    world.sync_all();
+    assert_eq!(clean(&world), [second]);
+
+    // Both remove a device at the same time and make a key. Neither key is good for both.
+    remove(&mut world, 0, 2);
+    announce(&mut world, 0);
+    let new = SecretKey::generate();
+    let replace = Action::RecoverySet {
+        key: new.public(),
+        proof: recovery_proof(world.devices[1].store.vault(), &new),
+    };
+    world.devices[1].write(|w| w.add(replace));
+    announce(&mut world, 1);
+    world.sync_all();
+    assert_eq!(clean(&world), []);
+    let last = announce(&mut world, 1);
+    world.sync_all();
+    assert_eq!(clean(&world), [last]);
 }
 
 #[test]

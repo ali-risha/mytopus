@@ -32,12 +32,28 @@ pub struct Member {
     pub cut: Option<u64>,
 }
 
-/// One vault key and who can open it.
+/// A vault key that a device announced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Epoch {
     pub key: KeyId,
-    pub holders: BTreeSet<DeviceId>,
+    /// The device that made it.
+    pub by: DeviceId,
+    /// Shows that this device really has the key, see [`crate::keys::VaultKey::proof`]. The first
+    /// key has none, because the first record of the brain names it.
+    pub proof: Option<String>,
     pub at: i64,
+    /// Nobody who does not belong to the brain any more ever got it: whoever made it knew about
+    /// every removal and every replaced kit. All others only pass the key on when they know about
+    /// everything that its maker knew.
+    pub is_clean: bool,
+}
+
+/// From which change on a device or a kit does not count any more.
+struct Cut<'a> {
+    /// The last change that counts.
+    last: u64,
+    /// The change that says so.
+    by: &'a Op,
 }
 
 /// Who belongs to the brain.
@@ -49,7 +65,8 @@ pub struct Membership {
     pub recovery_id: DeviceId,
     /// Recovery kits that were replaced, and the last of their changes that counts.
     pub old_kits: BTreeMap<DeviceId, u64>,
-    /// All vault keys that were ever in use. The last one encrypts new files.
+    /// All vault keys that were ever announced, the newest last. [`crate::ring::Ring::current`]
+    /// says which one encrypts new files.
     pub epochs: Vec<Epoch>,
 }
 
@@ -69,8 +86,10 @@ impl Membership {
             )]),
             epochs: vec![Epoch {
                 key: genesis.key.clone(),
-                holders: BTreeSet::from([device, recovery_id.clone()]),
+                by: device,
+                proof: None,
                 at: genesis.at,
+                is_clean: true,
             }],
             recovery: genesis.recovery.clone(),
             recovery_id,
@@ -97,15 +116,15 @@ impl Membership {
             }
         }
         let order = in_order(&ops, &recoveries);
-        let mut cuts: BTreeMap<DeviceId, u64> = BTreeMap::new();
+        let mut cuts: BTreeMap<DeviceId, Cut> = BTreeMap::new();
         loop {
             match Self::pass(genesis, &order, &cuts) {
                 Ok(mut result) => {
                     for (device, cut) in cuts {
                         match result.members.get_mut(&device) {
-                            Some(member) => member.cut = Some(cut),
+                            Some(member) => member.cut = Some(cut.last),
                             None => {
-                                result.old_kits.insert(device, cut);
+                                result.old_kits.insert(device, cut.last);
                             }
                         }
                     }
@@ -119,17 +138,21 @@ impl Membership {
     }
 
     /// One pass over the changes. Stops with the first cut that is not known yet.
-    fn pass(
+    fn pass<'a>(
         genesis: &Genesis,
-        order: &[&Entry],
-        cuts: &BTreeMap<DeviceId, u64>,
-    ) -> Result<Self, (DeviceId, u64)> {
+        order: &[&'a Entry],
+        cuts: &BTreeMap<DeviceId, Cut>,
+    ) -> Result<Self, (DeviceId, Cut<'a>)> {
         let mut state = Self::start(genesis);
+        for epoch in &mut state.epochs {
+            epoch.is_clean = cuts.is_empty();
+        }
         for entry in order {
             let op = &entry.op;
             let is_recovery = op.dev == state.recovery_id;
             let is_member = state.members.contains_key(&op.dev);
-            if !(is_recovery || is_member) || cuts.get(&op.dev).is_some_and(|cut| op.seq > *cut) {
+            let is_cut = cuts.get(&op.dev).is_some_and(|cut| op.seq > cut.last);
+            if !(is_recovery || is_member) || is_cut {
                 continue;
             }
             match &op.action {
@@ -147,9 +170,15 @@ impl Membership {
                 }
                 Action::DeviceRemove { device, last } => {
                     if state.members.contains_key(device)
-                        && cuts.get(device).is_none_or(|cut| last < cut)
+                        && cuts.get(device).is_none_or(|cut| *last < cut.last)
                     {
-                        return Err((device.clone(), *last));
+                        return Err((
+                            device.clone(),
+                            Cut {
+                                last: *last,
+                                by: op,
+                            },
+                        ));
                     }
                 }
                 Action::RecoverySet { key, .. } => {
@@ -165,24 +194,20 @@ impl Membership {
                         } else {
                             op.seen.get(&old).copied().unwrap_or(0)
                         };
-                        if cuts.get(&old).is_none_or(|cut| seen < *cut) {
-                            return Err((old, seen));
+                        if cuts.get(&old).is_none_or(|cut| seen < cut.last) {
+                            return Err((old, Cut { last: seen, by: op }));
                         }
                         state.recovery_id = new;
                         state.recovery = key.clone();
                     }
                 }
-                Action::Epoch { key, holders } => {
-                    match state.epochs.iter_mut().find(|e| e.key == *key) {
-                        // The same key was given to further holders.
-                        Some(epoch) => epoch.holders.extend(holders.iter().cloned()),
-                        None => state.epochs.push(Epoch {
-                            key: key.clone(),
-                            holders: holders.clone(),
-                            at: op.at,
-                        }),
-                    }
-                }
+                Action::Epoch { key, proof } => state.epochs.push(Epoch {
+                    key: key.clone(),
+                    by: op.dev.clone(),
+                    proof: Some(proof.clone()),
+                    at: op.at,
+                    is_clean: cuts.values().all(|cut| comes_before(cut.by, op)),
+                }),
                 _ => {}
             }
         }
@@ -226,44 +251,25 @@ impl Membership {
             .chain([(self.recovery_id.clone(), &self.recovery)])
             .collect()
     }
+}
 
-    pub fn current_epoch(&self) -> &Epoch {
-        self.epochs.last().expect("there is always the first key")
-    }
-
-    /// A new vault key is needed when someone who no longer belongs to the brain knows the
-    /// current one: a removed device, or a recovery kit that was replaced.
-    pub fn needs_new_epoch(&self) -> bool {
-        let holders = self.holders();
-        self.current_epoch()
-            .holders
-            .iter()
-            .any(|id| !holders.contains_key(id))
-    }
-
-    /// Holders who have not received this vault key yet.
-    pub fn without_key<'a>(&'a self, epoch: &Epoch) -> BTreeMap<DeviceId, &'a PublicKey> {
-        let mut holders = self.holders();
-        holders.retain(|id, _| !epoch.holders.contains(id));
-        holders
+/// Whether the author of `b` had seen `a`.
+fn comes_before(a: &Op, b: &Op) -> bool {
+    if a.dev == b.dev {
+        a.seq < b.seq
+    } else {
+        b.seen.get(&a.dev).is_some_and(|seen| a.seq <= *seen)
     }
 }
 
 /// Sort so that a change comes after everything its author had seen. Between changes made at the
 /// same time, those signed with a recovery kit come first, then the clock decides, then the id.
 fn in_order<'a>(ops: &[&'a Entry], recoveries: &BTreeSet<DeviceId>) -> Vec<&'a Entry> {
-    let before = |a: &Op, b: &Op| {
-        if a.dev == b.dev {
-            a.seq < b.seq
-        } else {
-            b.seen.get(&a.dev).is_some_and(|seen| a.seq <= *seen)
-        }
-    };
     let followers = ops
         .iter()
         .map(|a| {
             (0..ops.len())
-                .filter(|b| before(&a.op, &ops[*b].op))
+                .filter(|b| comes_before(&a.op, &ops[*b].op))
                 .collect()
         })
         .collect::<Vec<Vec<usize>>>();

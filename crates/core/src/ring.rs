@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::files;
 use crate::ids::{DeviceId, KeyId};
 use crate::keys::{KeyError, PublicKey, SecretKey, VaultKey};
-use crate::state::Membership;
+use crate::state::{Epoch, Membership};
 
 /// A wrapped key is about two kilobytes.
 pub const MAX_WRAPPED: u64 = 16 << 10;
@@ -89,9 +89,29 @@ impl Ring {
         self.keys.values()
     }
 
-    /// The key for new files. `None` if this device has not received it yet.
+    /// The keys of the brain that this device has, the newest last.
+    ///
+    /// It can have others: one whose announcement is still on its way, for example together with
+    /// the news that a device was removed. Or a stolen device made one up. Such a key opens files,
+    /// but nothing is encrypted with it, and nobody else gets it from here.
+    pub fn known<'k, 'm>(
+        &'k self,
+        membership: &'m Membership,
+    ) -> impl Iterator<Item = (&'k VaultKey, &'m Epoch)> {
+        membership.epochs.iter().filter_map(|epoch| {
+            let key = self.keys.get(&epoch.key)?;
+            let proof = epoch.proof.as_ref();
+            let is_real = proof.is_none_or(|proof| *proof == key.proof(&epoch.by));
+            is_real.then_some((key, epoch))
+        })
+    }
+
+    /// The key for new files. `None` if somebody was removed since the last one was made that this
+    /// device has.
     pub fn current(&self, membership: &Membership) -> Option<&VaultKey> {
-        self.keys.get(&membership.current_epoch().key)
+        let known = self.known(membership);
+        let clean = known.filter(|(_, epoch)| epoch.is_clean);
+        clean.last().map(|(key, _)| key)
     }
 
     /// Wrap a key for its holders, this device included, and keep it.

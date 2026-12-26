@@ -165,7 +165,7 @@ the highest sequence number seen from every other device, the time, and one acti
 | `approve`, `reject` | the person's decision about a waiting version |
 | `device-add`, `device-remove` | who belongs to the vault |
 | `recovery-set` | a new recovery key takes the place of the old one |
-| `epoch` | a vault key and who holds it. A later one can add holders to the same key |
+| `epoch` | there is a new vault key, with a proof that the device really has it |
 
 **Contents are kept apart from the log.** A change only holds the SHA-256 of its content. Each stored content starts
 with 32 random bytes, so the hash says nothing about it. "Forget" deletes the content on every device and in the
@@ -250,6 +250,12 @@ numbers match. They have one chance in a million. A no on one device ends it on 
 
 **Removing a device** records its last valid sequence number, so later changes from it are refused, and creates a new
 vault key for the devices that stay. Older packs are not encrypted again.
+
+**Which vault key counts.** A vault key encrypts new files only as long as nobody was removed since its `epoch` change
+was written. If there is no such key, the next device that syncs makes one. A device passes a key on only when it has
+this change. Then it also has everything that the maker of the key had seen, and so it knows who was removed. The new
+key can arrive earlier than that news, but until then nobody else gets it. The id of a key is no secret, because it is
+in the names of the files in `keys/`. So the change also has a proof that only somebody with the key can make.
 
 If two devices remove each other, a removal that is signed with the recovery key decides, but the app can't make one
 yet. Otherwise, every other device stays with the removal that it took in first. If both arrive together, the smaller

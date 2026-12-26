@@ -130,9 +130,11 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - The recovery kit is a key of the same kind. So the printed text is all that is needed.
 - The id of a computer or a kit is a hash of both public keys. Nobody can use a known id with another key.
 - A vault key is an age identity, too. All files with your data are encrypted for the newest one.
-- A new vault key is made as soon as somebody who no longer belongs to the brain knows the newest one: a removed
-  computer, or whoever has a replaced kit. Older vault keys stay, because the older files need them. Those files are not
-  encrypted again.
+- A new vault key is made after each removal and for each new kit. Older vault keys stay, because the older files need
+  them. Those files are not encrypted again.
+- A computer passes a vault key on only when it knows everything that the maker of this key knew, also who was removed.
+  A computer that has not heard of a removal yet still uses the older key. So whoever has the removed one could read
+  what this computer writes until then.
 - All keys come from the random generator of the operating system. In memory, they are overwritten after use as far as
   the libraries allow it.
 

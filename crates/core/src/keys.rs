@@ -218,6 +218,12 @@ impl VaultKey {
     pub fn derive(&self, purpose: &str) -> Zeroizing<[u8; 32]> {
         derive(self.text.expose_secret().as_bytes(), purpose)
     }
+
+    /// Shows everybody who has this key that a device has it as well. It says nothing about the key
+    /// itself, and no other device can use it as its own.
+    pub fn proof(&self, device: &DeviceId) -> String {
+        hex(&*self.derive(&format!("mytopus/epoch/v1/{device}")))
+    }
 }
 
 impl fmt::Debug for VaultKey {

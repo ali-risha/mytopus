@@ -178,16 +178,10 @@ fn a_removed_computer_cannot_read_what_comes_later() {
     assert!(report.removed);
     assert!(b.texts().is_empty());
     assert_eq!(c.texts().len(), 2);
-    let new = a
-        .opened
-        .store
-        .state()
-        .membership
-        .current_epoch()
-        .key
-        .clone();
-    assert!(!old_keys.contains(&new));
-    assert!(b.opened.ring.get(&new).is_none());
+    let membership = &a.opened.store.state().membership;
+    let new = a.opened.ring.current(membership).unwrap().id();
+    assert!(!old_keys.contains(new));
+    assert!(b.opened.ring.get(new).is_none());
     // What it writes is ignored, and it is told so.
     let draft = Draft::new(Kind::Fact, PERSONAL, "", "from the thief");
     assert!(b.opened.store.save(&Who::Person, draft).is_err());

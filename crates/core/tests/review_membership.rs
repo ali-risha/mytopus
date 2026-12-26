@@ -346,8 +346,47 @@ fn a_computer_that_missed_the_removal_does_not_pass_on_the_new_key() {
     );
 }
 
+/// The names of the key files say the id of the new key. The removed computer announces that key as
+/// its own, and a computer that has not heard of the removal reads that first.
+#[test]
+fn a_removed_computer_does_not_get_the_new_key_by_announcing_it() {
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    let thief = a.invite(&remote, "Thief");
+    b.sync(&remote);
+    a.sync(&remote);
+    let before = remote.names("packs/");
+    a.remove(&thief);
+    a.sync(&remote);
+    let is_old = |name: &String| !name.starts_with("packs/") || before.contains(name);
+    let mut files = remote.files.lock().unwrap();
+    files.retain(|name, _| is_old(name));
+    drop(files);
+
+    let me = thief.opened.store.me();
+    let Opened { store, ring } = &a.opened;
+    let new = ring.current(&store.state().membership).unwrap().id();
+    let announcement = thief.next_change(Action::Epoch {
+        key: new.clone(),
+        proof: VaultKey::generate().proof(me),
+    });
+    thief.plant(&remote, vec![announcement], vec![]);
+    for _ in 0..2 {
+        b.sync(&remote);
+    }
+    // It has the key and the announcement, but not the news.
+    assert!(b.opened.ring.get(new).is_some());
+    assert_eq!(b.names(), ["A", "B", "Thief"]);
+    let for_thief = format!("keys/{new}-{me}.age");
+    assert!(!remote.names("keys/").contains(&for_thief));
+}
+
 /// A stolen computer usually still has the login of the storage. So it can delete the file that
-/// tells about its removal, before the person gets the brain back with the recovery kit.
+/// tells about its removal, before the person gets the brain back with the recovery kit. The new
+/// computer can't know about the removal then, but it notices that something is missing, and it does
+/// not pass on the new key.
 #[test]
 fn a_removed_computer_does_not_get_the_new_key_from_a_restored_one() {
     let remote = Memory::default();
@@ -369,13 +408,27 @@ fn a_removed_computer_does_not_get_the_new_key_from_a_restored_one() {
     let mut files = remote.files.lock().unwrap();
     files.retain(|name, data| !(name.starts_with("packs/") && is_news(data)));
     drop(files);
-    let restored = Computer::restored(&remote, &kit, "New").unwrap();
-    let read = readable(&remote, &a, thief.opened.store.key());
+    let mut restored = Computer::restored(&remote, &kit, "New").unwrap();
+    let report = restored.sync(&remote);
     assert_eq!(
-        (restored.names(), read.contains("written after the removal")),
-        (vec!["A".into(), "New".into()], false),
-        "computers after recovery, thief reads new texts"
+        report.missing,
+        BTreeSet::from([a.opened.store.me().clone()])
     );
+    let thief_reads = |text: &str| {
+        let texts = readable(&remote, &thief, thief.opened.store.key());
+        texts.contains(text)
+    };
+    assert!(!thief_reads("written after the removal"));
+
+    // The computer that knows about the removal sends the news again.
+    a.sync(&remote);
+    restored.sync(&remote);
+    assert_eq!(restored.names(), ["A", "New"]);
+    assert_eq!(restored.texts(), a.texts());
+    restored.save("written after the recovery");
+    restored.sync(&remote);
+    assert!(!thief_reads("written after the removal"));
+    assert!(!thief_reads("written after the recovery"));
 }
 
 /// Somebody who never belonged to the brain signs a change. One honest computer takes it in, and
@@ -606,7 +659,7 @@ fn a_stolen_computer_cannot_stop_the_others_from_sending() {
     let key = stolen.opened.store.key();
     let action = Action::Epoch {
         key: KeyId::of(b"nobody has this key"),
-        holders: BTreeSet::new(),
+        proof: VaultKey::generate().proof(&key.public().id()),
     };
     let op = first_change(key, action);
     let name = stolen.plant(&remote, vec![stolen.sign(key, &op)], vec![]);

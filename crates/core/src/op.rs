@@ -110,10 +110,12 @@ pub enum Action {
         /// Signature of the new kit over the brain's id, see [`recovery_proof`].
         proof: String,
     },
-    /// A new vault key is in use, and who received it.
+    /// The author made a new vault key. Everybody who belongs to the brain gets it.
     Epoch {
         key: KeyId,
-        holders: BTreeSet<DeviceId>,
+        /// Shows that the author really has this key, see [`crate::keys::VaultKey::proof`]. The id
+        /// alone is no secret, because the storage sees it.
+        proof: String,
     },
     /// Made by a newer Mytopus. Kept, but not understood.
     #[serde(other)]

@@ -28,6 +28,7 @@ use crate::op::{Action, FORMAT, Signed, SignedGenesis};
 use crate::pack::{FULL, MAX_SEALED, Pack, PackError, open_with};
 use crate::remote::{Remote, RemoteError, RemoteFile};
 use crate::ring::{MAX_WRAPPED, Ring, RingError, parse_wrapped_name, wrapped_name};
+use crate::state::Membership;
 use crate::store::{Incoming, Store, StoreError, lock};
 
 /// The only file that is not encrypted: a format number and a random id.
@@ -89,7 +90,8 @@ pub struct Report {
     pub refused: usize,
     /// Computers that exist twice, because their files were copied or restored.
     pub forked: BTreeSet<DeviceId>,
-    /// This computer has not received the newest key yet, so it can't send its changes.
+    /// Somebody was removed while this run was going on, so there is no key yet that is safe to
+    /// send changes with. The next run makes one.
     pub no_key: bool,
     /// Files that can't be opened.
     pub unreadable: usize,
@@ -848,58 +850,34 @@ impl<'a> Run<'a> {
         self.notes.bad.insert(file.name.clone(), bad);
     }
 
-    /// Give every computer and the recovery kit all vault keys, and make a new key when somebody
-    /// who was removed knows the current one.
+    /// Give every computer and the recovery kit all vault keys. Make a new one first if somebody was
+    /// removed since the last one was made.
     fn share_keys(&mut self) -> Result<(), SyncError> {
-        if self.store.state().membership.needs_new_epoch() {
-            self.send_notice()?;
-            let key = VaultKey::generate();
-            let id = key.id().clone();
-            let membership = self.store.state().membership.clone();
-            let holders = membership.holders();
-            self.ring.add(key, &holders)?;
-            self.upload_keys()?;
-            self.store.write(|w| {
-                // Another program on this computer may have done the same a moment ago.
-                if w.store().state().membership.needs_new_epoch() {
-                    w.add(Action::Epoch {
-                        key: id,
-                        holders: holders.keys().cloned().collect(),
-                    })?;
-                }
-                Ok::<_, StoreError>(())
-            })?;
-        }
         let membership = self.store.state().membership.clone();
-        let mut given = Vec::new();
-        for epoch in &membership.epochs {
-            let without = membership.without_key(epoch);
-            let Some(key) = self.ring.get(&epoch.key).filter(|_| !without.is_empty()) else {
-                continue;
-            };
-            for (id, holder) in &without {
-                self.ring
-                    .store_wrapped(&epoch.key, id, &key.wrap(holder)?)?;
+        if self.ring.current(&membership).is_none() {
+            // A new recovery kit has to work before anybody hears that the old one is void.
+            self.upload_keys()?;
+            let newest = self.ring.known(&membership).last();
+            if let Some(key) = newest.map(|(key, _)| key.clone()) {
+                self.send_notice(&key)?;
             }
-            given.push((epoch.key.clone(), without.into_keys().collect()));
+            let key = VaultKey::generate();
+            let announcement = Action::Epoch {
+                key: key.id().clone(),
+                proof: key.proof(self.store.me()),
+            };
+            let own = self.store.key().public();
+            self.ring.add(key, &BTreeMap::from([(own.id(), &own)]))?;
+            self.store.write(|w| w.add(announcement))?;
         }
-        self.upload_keys()?;
-        if !given.is_empty() {
-            self.store.write(|w| {
-                for (key, holders) in given {
-                    w.add(Action::Epoch { key, holders })?;
-                }
-                Ok::<_, StoreError>(())
-            })?;
-        }
-        Ok(())
+        self.upload_keys()
     }
 
-    /// Let a removed computer, or whoever has a replaced recovery kit, find out what happened, while
-    /// the old key is still in use. This sends the changes that say so, no matter who signed them,
+    /// Let a removed computer, or whoever has a replaced recovery kit, find out what happened. Use
+    /// the last key that they have. This sends the changes that say so, no matter who signed them,
     /// and what their authors had seen, because they can't be used without that. Nothing that came
     /// later, and no contents.
-    fn send_notice(&mut self) -> Result<(), SyncError> {
+    fn send_notice(&mut self, key: &VaultKey) -> Result<(), SyncError> {
         let mut needed: BTreeMap<&DeviceId, u64> = BTreeMap::new();
         for op in self.store.entries().map(|entry| &entry.op) {
             let (Action::DeviceRemove { .. } | Action::RecoverySet { .. }) = op.action else {
@@ -913,14 +891,20 @@ impl<'a> Run<'a> {
         let mut changes = self.unsent(&self.there(&BTreeSet::new()));
         changes.retain(|(device, number)| needed.get(device).is_some_and(|last| number <= last));
         self.report.sent += changes.len();
-        self.send(changes, Vec::new())?;
+        self.send(key, changes, Vec::new())?;
         Ok(())
     }
 
     /// Put wrapped keys into the storage that are missing or damaged there, and delete those of
     /// computers and recovery kits that no longer count.
+    ///
+    /// Only for keys whose announcement is here. With it came everything that the maker of the key
+    /// knew. So a computer that has not heard yet that another one was removed can't give it the
+    /// key that was made because of that.
     fn upload_keys(&mut self) -> Result<(), SyncError> {
         let membership = self.store.state().membership.clone();
+        self.upload_lost_keys(&membership)?;
+        // Last, so that there is always a recovery kit that works.
         let gone = membership.gone();
         for name in self.keys.keys().cloned().collect::<Vec<_>>() {
             if parse_wrapped_name(&name).is_some_and(|(_, holder)| gone.contains(&holder)) {
@@ -928,17 +912,22 @@ impl<'a> Run<'a> {
                 self.keys.remove(&name);
             }
         }
+        Ok(())
+    }
+
+    fn upload_lost_keys(&mut self, membership: &Membership) -> Result<(), SyncError> {
+        let holders = membership.holders();
         let mut lost = Vec::new();
         let mut unsure = Vec::new();
-        for key in self.ring.keys() {
-            for (id, holder) in membership.holders() {
-                let name = wrapped_name(key.id(), &id);
+        for (key, _) in self.ring.known(membership) {
+            for (id, holder) in &holders {
+                let name = wrapped_name(key.id(), id);
                 let listed = self.keys.get(&name).copied();
                 let file = format!("{KEYS}{name}");
                 match listed {
-                    None => lost.push((name, file, key, id, holder)),
+                    None => lost.push((name, file, key, id, *holder)),
                     Some(size) if self.notes.keys.get(&name) == Some(&size) => {}
-                    Some(_) => unsure.push((name, file, key, id, holder)),
+                    Some(_) => unsure.push((name, file, key, id, *holder)),
                 }
             }
         }
@@ -964,12 +953,12 @@ impl<'a> Run<'a> {
             }
         }
         for (name, file, key, id, holder) in lost {
-            let own = self.ring.wrapped(key.id(), &id)?;
+            let own = self.ring.wrapped(key.id(), id)?;
             let data = match own.filter(|data| key.may_be_in(data)) {
                 Some(data) => data,
                 None => {
                     let data = key.wrap(holder)?;
-                    self.ring.store_wrapped(key.id(), &id, &data)?;
+                    self.ring.store_wrapped(key.id(), id, &data)?;
                     data
                 }
             };
@@ -987,11 +976,11 @@ impl<'a> Run<'a> {
     }
 
     /// Marks of everything that is in packs for all computers, apart from the packs in `without`.
-    /// Only a key that was announced is one that everybody gets. With another one, a stolen computer
-    /// could make a pack that only this computer can open.
+    /// Only the keys of the brain are for everybody. With another one, a stolen computer could make
+    /// a pack that nobody else can open.
     fn there(&self, without: &BTreeSet<String>) -> HashSet<&str> {
-        let epochs = &self.store.state().membership.epochs;
-        let keys: HashSet<&KeyId> = epochs.iter().map(|epoch| &epoch.key).collect();
+        let known = self.ring.known(&self.store.state().membership);
+        let keys: HashSet<&KeyId> = known.map(|(key, _)| key.id()).collect();
         let packs = self.notes.packs.iter();
         packs
             .filter(|(name, note)| keys.contains(&note.key) && !without.contains(*name))
@@ -1035,20 +1024,27 @@ impl<'a> Run<'a> {
         if changes.is_empty() && contents.is_empty() {
             return Ok(true);
         }
-        if self.ring.current(&self.store.state().membership).is_none() {
+        let Some(key) = self.current_key() else {
             self.report.no_key = true;
             return Ok(false);
-        }
+        };
         if without.is_empty() {
             self.report.sent += changes.len();
         }
-        self.send(changes, contents)
+        self.send(&key, changes, contents)
+    }
+
+    /// The key for new files.
+    fn current_key(&self) -> Option<VaultKey> {
+        let key = self.ring.current(&self.store.state().membership);
+        key.cloned()
     }
 
     /// Write packs with these changes and contents. Returns whether all contents could be read. The
     /// others are sent when they can be read again.
     fn send(
         &mut self,
+        key: &VaultKey,
         changes: Vec<(DeviceId, u64)>,
         contents: Vec<Digest>,
     ) -> Result<bool, SyncError> {
@@ -1064,7 +1060,7 @@ impl<'a> Run<'a> {
             size += blob.data.len() * 4 / 3 + 200;
             pack.blobs.insert(digest, blob);
             if size > FULL {
-                self.send_pack(std::mem::take(&mut pack))?;
+                self.send_pack(key, std::mem::take(&mut pack))?;
                 size = 0;
             }
         }
@@ -1073,22 +1069,18 @@ impl<'a> Run<'a> {
                 size += signed.op.len() + 300;
                 pack.ops.push(Signed::clone(signed));
                 if size > FULL {
-                    self.send_pack(std::mem::take(&mut pack))?;
+                    self.send_pack(key, std::mem::take(&mut pack))?;
                     size = 0;
                 }
             }
         }
         if !pack.is_empty() {
-            self.send_pack(pack)?;
+            self.send_pack(key, pack)?;
         }
         Ok(is_complete)
     }
 
-    fn send_pack(&mut self, pack: Pack) -> Result<(), SyncError> {
-        let Some(key) = self.ring.current(&self.store.state().membership) else {
-            self.report.no_key = true;
-            return Ok(());
-        };
+    fn send_pack(&mut self, key: &VaultKey, pack: Pack) -> Result<(), SyncError> {
         let data = pack.seal(self.store.vault(), key)?;
         let name = format!("{PACKS}{}.age", hex(&random_bytes::<16>()));
         self.remote.put_new(&name, &data)?;
@@ -1149,9 +1141,16 @@ impl<'a> Run<'a> {
         for name in damaged.map(|(name, _)| name.clone()).collect::<Vec<_>>() {
             self.replace(&BTreeSet::from([name]))?;
         }
+        // Packs with an older key stay as they are. One of them tells a removed computer what
+        // happened, and it could not read that any more.
+        let current = self.current_key();
+        let is_small = |note: &PackNote| {
+            let is_current = current.as_ref().is_some_and(|key| *key.id() == note.key);
+            note.mine && !note.waiting && note.size < SMALL_PACK && is_current
+        };
         let packs = self.notes.packs.iter();
         let small: BTreeSet<String> = packs
-            .filter(|(_, note)| note.mine && !note.waiting && note.size < SMALL_PACK)
+            .filter(|(_, note)| is_small(note))
             .map(|(name, _)| name.clone())
             .collect();
         if small.len() < MANY_PACKS {
