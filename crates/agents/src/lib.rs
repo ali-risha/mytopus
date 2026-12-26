@@ -1,0 +1,214 @@
+//! One connector per agent: finding what an agent already has, giving it what the brain knows,
+//! and removing all of that again. The rules are in `docs/design.md`, "Rules for connectors".
+
+pub mod chats;
+pub mod connectors;
+pub mod machine;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use mytopus_core::chat::Chat;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+pub use machine::{Machine, Os};
+
+/// Why a connector stopped. The text is shown to the person, so it is in plain words, and it
+/// never contains file contents.
+#[derive(Debug, Error)]
+pub enum AgentError {
+    /// The file is not in the format we know. Nothing was changed.
+    #[error("{path} is not in a format Mytopus knows: {why}. Nothing was changed.")]
+    Unknown { path: PathBuf, why: String },
+    /// The file changed between planning and writing. Nothing was changed.
+    #[error("{0} was changed by another program in the meantime. Nothing was changed.")]
+    Changed(PathBuf),
+    /// A link points out of the agent's folder.
+    #[error("{0} is a link to another place. Mytopus does not write through links.")]
+    Link(PathBuf),
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// A skill folder: relative paths with forward slashes, one of them `SKILL.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skill {
+    pub name: String,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+/// A setting of a tool connection. Secrets are only ever named, never held here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Setting {
+    Plain(String),
+    /// Label of a secret that each computer keeps in its own keychain.
+    Secret(String),
+}
+
+/// How to reach a tool (an MCP server).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Transport {
+    Stdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, Setting>,
+    },
+    Http {
+        url: String,
+        #[serde(default)]
+        headers: BTreeMap<String, Setting>,
+    },
+}
+
+/// One tool connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    #[serde(flatten)]
+    pub transport: Transport,
+}
+
+/// What an agent should have after connecting or refreshing.
+#[derive(Debug, Clone)]
+pub struct Wanted {
+    /// Full path of the `mytopus` program, for the MCP server and the hooks.
+    pub program: PathBuf,
+    /// Markdown for the block between the markers. Already cut to [`Limits`]. Empty means no block.
+    pub text: String,
+    pub skills: Vec<Skill>,
+    /// Tool connections other than Mytopus itself. A tool that needs a secret is written as
+    /// `<program> run-tool <name>`, so no secret ever lands in an agent's file.
+    pub tools: Vec<Tool>,
+    /// Add the start-of-chat hook where the agent has one.
+    pub hooks: bool,
+}
+
+/// How much text an agent can take in its personal instruction file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub bytes: usize,
+    pub lines: usize,
+}
+
+/// Whether an agent is on this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Detected {
+    pub installed: bool,
+    /// The agent's own settings folder.
+    pub folder: Option<PathBuf>,
+    /// Plain sentences the person should know, for example that a hook must be trusted once.
+    pub notes: Vec<String>,
+}
+
+/// One file that will be created, changed or removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub path: PathBuf,
+    /// Content now. `None` if the file does not exist.
+    pub before: Option<Vec<u8>>,
+    /// Content afterwards. `None` removes the file.
+    pub after: Option<Vec<u8>>,
+    /// Plain sentence, such as "Adds the Mytopus tools to Codex".
+    pub why: String,
+}
+
+/// What Mytopus wrote for one agent on this computer. Kept in `connections/<agent>.json`, so that
+/// a refresh and a removal know exactly what is ours.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// Files that belong to Mytopus completely (skill copies), with the SHA-256 we wrote.
+    #[serde(default)]
+    pub files: BTreeMap<PathBuf, String>,
+    /// Names of the tool connections we added.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// Folders we created and may remove again when they are empty.
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
+}
+
+/// Everything a connect, refresh or removal will do.
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
+    pub changes: Vec<Change>,
+    /// The record to save once the changes are written.
+    pub record: Record,
+    /// Plain sentences for the person, for example a skill that was left alone because a
+    /// different one with the same name exists.
+    pub notes: Vec<String>,
+}
+
+/// Something an agent already has that could go into the brain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub origin: PathBuf,
+    pub what: FoundItem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FoundItem {
+    /// One entry of the agent's own memory.
+    Fact {
+        title: String,
+        text: String,
+    },
+    /// The person's own instructions, without the Mytopus block.
+    Instructions {
+        text: String,
+    },
+    Skill(Skill),
+    /// Secrets are already replaced by [`Setting::Secret`].
+    Tool(Tool),
+    /// A customization only this agent understands: subagents, commands, themes, key bindings.
+    /// `name` is relative to the agent's settings folder.
+    File {
+        name: String,
+        data: Vec<u8>,
+    },
+}
+
+/// One agent.
+pub trait Connector: Send + Sync {
+    /// Stable id, such as `claude-code`.
+    fn id(&self) -> &'static str;
+    /// Name for people, such as `Claude Code`.
+    fn name(&self) -> &'static str;
+    fn limits(&self) -> Limits;
+    fn detect(&self, machine: &Machine) -> Detected;
+    /// Work out the changes for connecting or refreshing. Reads only. An empty list of changes
+    /// means everything is already as wanted.
+    fn plan(&self, machine: &Machine, wanted: &Wanted, last: &Record) -> Result<Plan, AgentError>;
+    /// Work out how to remove everything Mytopus added. Reads only.
+    fn plan_removal(&self, machine: &Machine, last: &Record) -> Result<Plan, AgentError>;
+    /// What the agent already has. Leaves out everything Mytopus wrote itself.
+    fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError>;
+}
+
+/// Points to one chat without reading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatRef {
+    /// The agent's own id for this chat.
+    pub session: String,
+    /// The chat's file, or the database it is in.
+    pub path: PathBuf,
+    /// Changes whenever the chat changed, for example time and size.
+    pub stamp: String,
+}
+
+/// Reads one agent's chats.
+pub trait ChatReader: Send + Sync {
+    fn agent(&self) -> &'static str;
+    /// All chats, without reading their messages where possible. No chats is not an error.
+    fn list(&self, machine: &Machine) -> Result<Vec<ChatRef>, AgentError>;
+    /// Read one chat. Unknown kinds of lines are skipped. If nothing in the file is familiar,
+    /// fail with [`AgentError::Unknown`].
+    fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError>;
+}

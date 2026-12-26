@@ -1,0 +1,28 @@
+[package]
+name = "mytopus-agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mytopus-core.workspace = true
+jsonc-parser.workspace = true
+rusqlite.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+thiserror.workspace = true
+time.workspace = true
+toml_edit.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

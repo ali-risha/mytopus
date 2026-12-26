@@ -1,0 +1,36 @@
+[package]
+name = "mytopus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mytopus"
+path = "src/main.rs"
+
+[dependencies]
+mytopus-core.workspace = true
+mytopus-storage.workspace = true
+mytopus-agents.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+notify.workspace = true
+qrcode.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+time.workspace = true
+tiny_http.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
