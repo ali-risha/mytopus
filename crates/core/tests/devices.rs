@@ -6,7 +6,7 @@ use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{DeviceId, ItemId, OpId};
 use mytopus_core::keys::{SecretKey, VaultKey};
-use mytopus_core::op::{Action, Kind, Op, Signed, SignedGenesis, recovery_proof};
+use mytopus_core::op::{Action, Heads, Kind, Op, Signed, SignedGenesis, recovery_proof};
 use mytopus_core::store::{Incoming, Ingested, Store, StoreError};
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -141,6 +141,35 @@ impl Device {
                 hold: false,
             })
         })
+    }
+
+    /// The last changes of somebody that are here.
+    fn last(&self, signer: &DeviceId) -> Heads {
+        self.store.heads().remove(signer).unwrap_or_default()
+    }
+
+    /// Remove somebody. Everything counts that is here from them.
+    fn removal(&self, device: &DeviceId) -> Action {
+        Action::DeviceRemove {
+            device: device.clone(),
+            last: self.last(device),
+        }
+    }
+
+    /// A new recovery kit in place of all others.
+    fn new_kit(&self, kit: &SecretKey) -> Action {
+        let kits = self.store.state().membership.kits.keys();
+        Action::RecoverySet {
+            key: kit.public(),
+            proof: recovery_proof(self.store.vault(), kit),
+            old: kits.map(|kit| (kit.clone(), self.last(kit))).collect(),
+        }
+    }
+
+    /// The devices that belong to the brain here.
+    fn active(&self) -> BTreeSet<DeviceId> {
+        let active = self.store.state().membership.active();
+        active.map(|(id, _)| id.clone()).collect()
     }
 
     fn text(&self, item: &ItemId) -> Option<String> {
@@ -332,7 +361,7 @@ fn a_removed_device_can_read_nothing_new_into_the_brain() {
     world.devices[2].put(&item, Kind::Fact, "before", false);
     world.sync_all();
     let thief = world.id(2);
-    let last = world.devices[0].store.heights()[&thief];
+    let remove = world.devices[0].removal(&thief);
     // The thief goes on, also adds another device, before anybody notices.
     world.devices[2].put(&item, Kind::Fact, "after", false);
     let extra = SecretKey::generate();
@@ -347,15 +376,17 @@ fn a_removed_device_can_read_nothing_new_into_the_brain() {
     world.send(2, 1);
     let other = ItemId::random();
     world.devices[1].put(&other, Kind::Fact, "honest", false);
-    let device = thief.clone();
-    world.devices[0].write(|w| w.add(Action::DeviceRemove { device, last }));
+    world.devices[0].write(|w| w.add(remove));
     world.sync_all();
     for device in &world.devices[..2] {
         assert_eq!(device.text(&item).as_deref(), Some("before"));
         assert_eq!(device.text(&other).as_deref(), Some("honest"));
+        assert_eq!(device.active(), BTreeSet::from([world.id(0), world.id(1)]));
+        // The person can see that there was another one, and who let it in.
         let membership = &device.store.state().membership;
-        assert_eq!(membership.active().count(), 2);
-        assert!(!membership.members.contains_key(&extra.public().id()));
+        let extra = &membership.members[&extra.public().id()];
+        assert_eq!((&extra.name[..], &extra.added.by), ("extra", &thief));
+        assert_eq!((extra.out.len(), &extra.out[0].who), (1, &thief));
         assert!(membership.epochs.iter().all(|epoch| !epoch.is_clean));
     }
     // Its own program notices as well and refuses to go on.
@@ -378,15 +409,8 @@ fn a_key_is_clean_if_its_maker_knew_about_every_removal() {
         key.id().clone()
     };
     let remove = |world: &mut World, device: usize, other: usize| {
-        let other = world.id(other);
-        let heights = world.devices[device].store.heights();
-        let last = heights.get(&other).copied().unwrap_or(0);
-        world.devices[device].write(|w| {
-            w.add(Action::DeviceRemove {
-                device: other,
-                last,
-            })
-        });
+        let removal = world.devices[device].removal(&world.id(other));
+        world.devices[device].write(|w| w.add(removal));
     };
     let clean = |world: &World| {
         let epochs = |device: &Device| {
@@ -412,10 +436,7 @@ fn a_key_is_clean_if_its_maker_knew_about_every_removal() {
     remove(&mut world, 0, 2);
     announce(&mut world, 0);
     let new = SecretKey::generate();
-    let replace = Action::RecoverySet {
-        key: new.public(),
-        proof: recovery_proof(world.devices[1].store.vault(), &new),
-    };
+    let replace = world.devices[1].new_kit(&new);
     world.devices[1].write(|w| w.add(replace));
     announce(&mut world, 1);
     world.sync_all();
@@ -429,24 +450,14 @@ fn a_key_is_clean_if_its_maker_knew_about_every_removal() {
 fn the_recovery_kit_decides_when_two_devices_remove_each_other() {
     let mut world = World::new(2);
     let (a, b) = (world.id(0), world.id(1));
-    let heights = world.devices[0].store.heights();
-    let last = |id: &DeviceId| heights.get(id).copied().unwrap_or(0);
-    let remove_b = Action::DeviceRemove {
-        device: b.clone(),
-        last: last(&b),
-    };
-    let remove_a = Action::DeviceRemove {
-        device: a.clone(),
-        last: last(&a),
-    };
+    let remove_b = world.devices[0].removal(&b);
+    let remove_a = world.devices[1].removal(&a);
     world.devices[1].write(|w| w.add(remove_a));
     let recovery = world.recovery.clone();
     world.devices[0].write(|w| w.add_as(&recovery, remove_b));
     world.sync_all();
     for device in &world.devices {
-        let active: Vec<_> = device.store.state().membership.active().collect();
-        assert_eq!(active.len(), 1);
-        assert_eq!(*active[0].0, a);
+        assert_eq!(device.active(), BTreeSet::from([a.clone()]));
     }
 }
 
@@ -454,25 +465,17 @@ fn the_recovery_kit_decides_when_two_devices_remove_each_other() {
 fn a_new_recovery_kit_replaces_the_old_one() {
     let mut world = World::new(2);
     let new = SecretKey::generate();
-    let key = new.public();
-    let proof = recovery_proof(world.devices[1].store.vault(), &new);
-    world.devices[1].write(|w| w.add(Action::RecoverySet { key, proof }));
+    let replace = world.devices[1].new_kit(&new);
+    world.devices[1].write(|w| w.add(replace));
     world.sync_all();
     let old = world.recovery.clone();
-    let target = world.id(1);
-    let remove = Action::DeviceRemove {
-        device: target,
-        last: 0,
-    };
+    let remove = world.devices[0].removal(&world.id(1));
     let result = world.devices[0]
         .store
         .write(|w| w.add_as(&old, remove.clone()).map(|_| ()));
     assert!(matches!(result, Err(StoreError::WrongKey)));
     world.devices[0].write(|w| w.add_as(&new, remove));
-    assert_eq!(
-        world.devices[0].store.state().membership.active().count(),
-        1
-    );
+    assert_eq!(world.devices[0].active(), BTreeSet::from([world.id(0)]));
 }
 
 #[test]
@@ -480,9 +483,8 @@ fn a_replaced_recovery_kit_can_do_nothing_more() {
     let mut world = World::new(3);
     let old = world.recovery.clone();
     let new = SecretKey::generate();
-    let key = new.public();
-    let proof = recovery_proof(world.devices[0].store.vault(), &new);
-    world.devices[0].write(|w| w.add(Action::RecoverySet { key, proof }));
+    let replace = world.devices[0].new_kit(&new);
+    world.devices[0].write(|w| w.add(replace));
     // Somebody with the old kit acts as if they had not seen that. Device 2 is offline and does
     // not know about the new kit either, so it lets them in at first.
     let extra = SecretKey::generate();
@@ -492,10 +494,13 @@ fn a_replaced_recovery_kit_can_do_nothing_more() {
     };
     world.devices[2].write(|w| w.add_as(&old, add));
     let extra = extra.public().id();
+    assert!(world.devices[2].active().contains(&extra));
     let is_in = |world: &World, i: usize| {
         let membership = &world.devices[i].store.state().membership;
-        assert_eq!(membership.recovery_id, new.public().id());
-        membership.members.contains_key(&extra)
+        let kits: Vec<_> = membership.valid_kits().map(|(id, _)| id).collect();
+        assert_eq!(kits, [&new.public().kit_id()]);
+        assert!(!membership.is_contested(&extra));
+        membership.belongs(&extra)
     };
     world.send(0, 1);
     world.send(2, 1);
@@ -506,28 +511,29 @@ fn a_replaced_recovery_kit_can_do_nothing_more() {
     for i in 0..3 {
         assert!(!is_in(&world, i));
         let membership = &world.devices[i].store.state().membership;
-        assert!(membership.gone().contains(&old.public().id()));
+        assert!(membership.is_out(&old.public().kit_id()));
         assert!(!membership.holders().contains_key(&old.public().id()));
     }
 }
 
+/// The thief pretends to have removed the honest computer long ago, before that one did anything.
+/// So everybody whom it has added is in the quarrel as well. All computers see the same, also one
+/// that gets everything at once.
 #[test]
-fn a_new_computer_knows_from_the_start_who_was_removed() {
+fn a_thief_who_strikes_back_causes_a_quarrel_and_the_kit_ends_it() {
     let mut world = World::new(3);
+    let item = ItemId::random();
+    world.devices[2].put(&item, Kind::Fact, "before", false);
+    world.sync_all();
     let (honest, thief) = (world.id(0), world.id(2));
-    let last = world.devices[0].store.heights().get(&thief).copied();
-    let remove = Action::DeviceRemove {
-        device: thief.clone(),
-        last: last.unwrap_or(0),
-    };
-    // The thief pretends to have removed the honest computer first.
+    let remove = world.devices[0].removal(&thief);
     world.devices[2].store.set_clock(|| 1);
     let lie = Action::DeviceRemove {
         device: honest.clone(),
-        last: 0,
+        last: Heads::new(),
     };
     world.devices[2].write(|w| w.add(lie));
-    world.devices[0].write(|w| w.add(remove));
+    world.devices[0].write(|w| w.add(remove.clone()));
     let new = SecretKey::generate();
     let add = Action::DeviceAdd {
         key: new.public(),
@@ -536,18 +542,33 @@ fn a_new_computer_knows_from_the_start_who_was_removed() {
     world.devices[0].write(|w| w.add(add));
     let genesis = world.devices[0].store.signed_genesis().clone();
     world.join(new, &genesis);
-    let limits = world.devices[0].store.cuts();
-    assert_eq!(limits.keys().collect::<Vec<_>>(), [&thief]);
-    world.devices[3].store.set_limits(limits).unwrap();
-    // Everything arrives at once, the lies of the thief as well.
     let mut incoming = world.devices[2].everything();
     incoming.ops.extend(world.devices[0].everything().ops);
     let report = world.devices[3].store.ingest(incoming).unwrap();
-    assert!(report.cut.contains_key(&thief));
-    let membership = &world.devices[3].store.state().membership;
-    let active: Vec<_> = membership.active().map(|(id, _)| id.clone()).collect();
-    assert!(active.contains(&honest) && !active.contains(&thief));
-    assert!(active.contains(&world.id(3)));
+    assert!(report.left.ops.is_empty() && report.refused == 0);
+    world.sync_all();
+    let kit = world.recovery.clone();
+    for device in &mut world.devices {
+        let membership = &device.store.state().membership;
+        assert_eq!(membership.members.len(), 4);
+        for id in membership.members.keys() {
+            assert!(membership.is_contested(id) && !membership.belongs(id));
+        }
+        assert!(membership.belongs(&kit.public().kit_id()));
+        assert!(membership.epochs.iter().all(|epoch| !epoch.is_clean));
+        let result = device.store.write(|w| w.add(remove.clone()));
+        assert!(matches!(result, Err(StoreError::Removed)));
+    }
+
+    // It works on every computer. Everything is back that honest computers did in the meantime.
+    world.devices[1].write(|w| w.add_as(&kit, remove));
+    world.sync_all();
+    let honest = BTreeSet::from([honest, world.id(1), world.id(3)]);
+    for device in &world.devices {
+        assert_eq!(device.active(), honest);
+        assert!(!device.store.state().membership.is_contested(&thief));
+        assert_eq!(device.text(&item).as_deref(), Some("before"));
+    }
 }
 
 #[test]
@@ -632,7 +653,7 @@ fn forged_copies_do_no_harm_to_the_real_changes() {
         .max_by_key(|op| op.seq);
     let last = last.unwrap();
     let later = Op {
-        seq: last.seq + 7,
+        prev: Heads::from([OpId::of(b"this one never comes")]),
         ..last
     };
     let sig = "0".repeat(128);
@@ -700,46 +721,36 @@ fn missing_changes_are_noticed() {
     assert_eq!(world.devices[2].text(&item).as_deref(), Some("two"));
 }
 
+/// Somebody copies all files to another computer, and both go on.
 #[test]
-fn a_copied_computer_is_noticed() {
+fn everything_counts_that_a_copied_computer_does() {
     let mut world = World::new(2);
-    let item = ItemId::random();
     let twin_dir = tempfile::tempdir().unwrap();
     copy(world.devices[1].store.dir(), twin_dir.path());
     let key = world.devices[1].store.key().clone();
-    let mut twin = Store::open(twin_dir.path(), key).unwrap();
-    world.devices[1].put(&item, Kind::Fact, "original", false);
-    world.send(1, 0);
-    let body = Body::default();
-    for _ in 0..3 {
-        twin.write(|w| {
-            let body = w.add_body(&body)?;
-            w.add(Action::Put {
-                item: item.clone(),
-                kind: Kind::Fact,
-                parents: vec![],
-                body,
-                ok: false,
-                hold: false,
-            })
-        })
-        .unwrap();
+    let twin = Store::open(twin_dir.path(), key).unwrap();
+    world.devices.push(Device {
+        store: twin,
+        _dir: twin_dir,
+    });
+    let (one, two) = (ItemId::random(), ItemId::random());
+    world.devices[1].put(&one, Kind::Fact, "original", false);
+    world.devices[2].put(&two, Kind::Fact, "copy", false);
+    world.devices[2].put(&two, Kind::Fact, "copy again", false);
+    world.sync_all();
+    let id = world.id(1);
+    for device in &world.devices {
+        assert_eq!(device.text(&one).as_deref(), Some("original"));
+        assert_eq!(device.text(&two).as_deref(), Some("copy again"));
+        assert_eq!(device.last(&id).len(), 2);
     }
-    let ops = twin.signed_after(twin.me(), 0).to_vec();
-    let report = world.devices[0]
-        .store
-        .ingest(Incoming {
-            ops,
-            blobs: HashMap::new(),
-        })
-        .unwrap();
-    // None of its changes will ever be of use, so nothing waits for them.
-    let expected = Ingested {
-        forked: BTreeSet::from([world.id(1)]),
-        ..Ingested::default()
-    };
-    assert_eq!(report, expected);
-    assert_eq!(world.devices[0].text(&item).as_deref(), Some("original"));
+    // The next change comes after both of them.
+    world.devices[2].put(&one, Kind::Fact, "both", false);
+    world.sync_all();
+    for device in &world.devices {
+        assert_eq!(device.text(&one).as_deref(), Some("both"));
+        assert_eq!(device.last(&id).len(), 1);
+    }
 }
 
 #[test]
