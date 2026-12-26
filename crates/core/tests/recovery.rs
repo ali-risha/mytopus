@@ -218,8 +218,15 @@ fn a_kit_is_tested_with_the_copy() {
     assert!(!opens(&SecretKey::generate(), &desk));
 
     let new = SecretKey::generate();
+    let before = current_key(&desk);
     setup::replace_kit(&mut desk.opened.store, &desk.opened.ring, &new).unwrap();
-    assert!(!opens(&new, &desk), "the copy does not know it yet");
+    let membership = &desk.opened.store.state().membership;
+    assert!(
+        desk.opened.ring.current(membership).is_none(),
+        "the old kit has the last key"
+    );
+    let is_known = kit_opens(&remote, &new, &vault, &before).unwrap();
+    assert!(!is_known, "the copy does not know it yet");
     desk.sync(&remote);
     assert!(opens(&new, &desk));
     assert!(!opens(&kit, &desk));

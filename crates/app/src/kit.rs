@@ -264,16 +264,13 @@ impl Inner {
                 problem: None,
             });
         }
-        let opened = (|| {
-            let newest = newest.ok_or_else(|| {
-                ApiError::new(
-                    Code::NotReady,
-                    "This computer can't read the newest changes, so it can't test the copy.",
-                )
-                .hint("Test the kit on another one of your computers.")
-            })?;
-            Ok(kit_opens(&*self.remote(&config)?, &key, &vault, &newest)?)
-        })();
+        let opened = match newest {
+            // After a new kit, the next copy brings a new vault key. Until then there is none.
+            None => Ok(false),
+            Some(newest) => self
+                .remote(&config)
+                .and_then(|remote| Ok(kit_opens(&*remote, &key, &vault, &newest)?)),
+        };
         let problem = match opened {
             Ok(true) => None,
             Ok(false) => {

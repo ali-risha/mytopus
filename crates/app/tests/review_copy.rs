@@ -1,5 +1,4 @@
-//! Problems with the encrypted copy, and what the person gets to know about them. Each test says
-//! what should happen, so each one fails as long as the problem is there.
+//! Problems with the encrypted copy, and what the person gets to know about them.
 
 mod common;
 
@@ -171,9 +170,7 @@ fn the_kit_helps_when_the_keys_of_this_computer_are_gone() {
     assert_eq!(state["phase"], "locked");
     let hint = state["notices"][0]["hint"].as_str().unwrap();
     assert!(hint.contains("recovery kit"), "{hint}");
-    let request = json!({"key": two.kit, "place": two.place, "computer_name": "Desk again"});
-    let answer = desk.app.call("setup.recover", request);
-    assert_eq!(answer.map_err(|e| e.message), Ok(json!({})));
+    desk.recover("Desk again", &two.kit, &two.place, &["Desk"]);
     assert_eq!(desk.titles(), ["Coffee"]);
 }
 
@@ -189,9 +186,7 @@ fn the_kit_helps_when_the_brain_on_this_computer_is_damaged() {
     let text = fs::read_to_string(&log).unwrap();
     fs::write(&log, text.replacen('{', "[", 1)).unwrap();
     let desk = restarted(two.desk);
-    let request = json!({"key": two.kit, "place": two.place, "computer_name": "Desk again"});
-    let answer = desk.app.call("setup.recover", request);
-    assert_eq!(answer.map_err(|e| e.message), Ok(json!({})));
+    desk.recover("Desk again", &two.kit, &two.place, &["Desk"]);
     assert_eq!(desk.titles(), ["Coffee"]);
 }
 
