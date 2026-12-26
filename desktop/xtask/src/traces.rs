@@ -55,13 +55,16 @@ fn short_name(_: &Path) -> Option<PathBuf> {
 }
 
 /// Settings for Cargo, with which the compilers for C leave out these folders.
+///
+/// They have to count more than what is already in the environment. That can be the last settings:
+/// Cargo hands them on to this program, and this program to the Cargo that it starts.
 pub fn settings(folders: &[PathBuf], targets: &[&str]) -> Result<String, String> {
     let mut lines = vec![
         "# Made by `cargo xtask prepare`. It names folders of this computer: never put it into Git."
             .to_owned(),
         "[env]".to_owned(),
         // Names of folders may contain spaces.
-        "CC_SHELL_ESCAPED_FLAGS = \"1\"".to_owned(),
+        "CC_SHELL_ESCAPED_FLAGS = { value = \"1\", force = true }".to_owned(),
     ];
     for target in targets {
         let flags: Vec<String> = folders.iter().map(|f| leave_out(target, f)).collect();
@@ -69,7 +72,9 @@ pub fn settings(folders: &[PathBuf], targets: &[&str]) -> Result<String, String>
         let flags = serde_json::to_string(&flags.join(" ")).map_err(|e| e.to_string())?;
         let target = target.replace('-', "_");
         for language in ["CFLAGS", "CXXFLAGS"] {
-            lines.push(format!("{language}_{target} = {flags}"));
+            lines.push(format!(
+                "{language}_{target} = {{ value = {flags}, force = true }}"
+            ));
         }
     }
     Ok(lines.join("\n") + "\n")
@@ -238,12 +243,13 @@ mod tests {
             r"'-ffile-prefix-map=/home/Mia O'\\''Neil/.cargo/=' '-ffile-prefix-map=/code/='";
         assert!(
             text.contains(&format!(
-                "\nCFLAGS_x86_64_unknown_linux_gnu = \"{flags}\"\n"
+                "\nCFLAGS_x86_64_unknown_linux_gnu = {{ value = \"{flags}\", force = true }}\n"
             )),
             "{text}"
         );
         let text = settings(&["C:\\a b".into()], &["x86_64-pc-windows-msvc"]).unwrap();
-        let line = r#"CXXFLAGS_x86_64_pc_windows_msvc = "'/d1trimfile:C:\\a b\\'""#;
+        let line =
+            r#"CXXFLAGS_x86_64_pc_windows_msvc = { value = "'/d1trimfile:C:\\a b\\'", force"#;
         assert!(text.contains(line), "{text}");
     }
 
