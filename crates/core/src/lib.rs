@@ -19,6 +19,7 @@ pub mod names;
 pub mod op;
 pub mod pack;
 pub mod pairing;
+pub mod programs;
 pub mod remote;
 pub mod ring;
 pub mod screen;

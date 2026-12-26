@@ -10,6 +10,8 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use mytopus_core::programs;
+
 /// Error texts are only searched for a few well-known words, so the beginning is enough.
 const MAX_COMPLAINTS: usize = 64 * 1024;
 /// How often to look after the program.
@@ -52,7 +54,7 @@ pub(crate) struct Finished {
 
 /// Run a program until it ends or breaks a limit. An error means that it could not be started.
 pub(crate) fn run(run: &Run) -> io::Result<Finished> {
-    let mut command = Command::new(run.program);
+    let mut command = programs::of_the_system(run.program);
     command
         .args(run.args)
         .current_dir(run.dir)

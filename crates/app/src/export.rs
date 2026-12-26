@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use mytopus_agents::Os;
 use mytopus_core::chat::{Message, Role};
@@ -14,6 +13,7 @@ use mytopus_core::files;
 use mytopus_core::folder;
 use mytopus_core::items::Who;
 use mytopus_core::names::slug;
+use mytopus_core::programs;
 use mytopus_core::store::now_ms;
 use serde::{Deserialize, Serialize};
 
@@ -160,7 +160,7 @@ impl Inner {
             Os::Mac => "/usr/bin/open",
             Os::Linux => "xdg-open",
         };
-        let started = Command::new(program).arg(folder).spawn();
+        let started = programs::of_the_system(program).arg(folder).spawn();
         started.map(|_| ()).map_err(|_| {
             ApiError::new(Code::Internal, "The folder can't be shown.")
                 .hint(format!("You find it here: {}", folder.display()))
