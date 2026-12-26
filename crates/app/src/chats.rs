@@ -1,6 +1,7 @@
 //! Saved chats of all agents, and saving new ones.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use mytopus_agents::{ChatReader, ChatRef};
 use mytopus_core::chat::Role;
@@ -18,10 +19,13 @@ use crate::config::Status;
 use crate::error::{Answer, ApiError};
 use crate::items::page;
 use crate::show::Show;
-use crate::{Brain, Inner, Move};
+use crate::{Brain, Inner, Move, hold};
 
 /// Chats that are saved together. Other programs wait in the meantime.
 const TOGETHER: usize = 20;
+/// In the background, the chats of one agent are read for so long at most. The rest follows the
+/// next time.
+const LONGEST_ROUND: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -277,15 +281,28 @@ impl Inner {
         let mut found = reader.list(machine)?;
         let changed = chats.changed(reader.agent(), &stamps(&found), also_old)?;
         found.retain(|chat| changed.contains(&chat.session));
+        // One that can't be read must not stand in the way of the others.
+        let name = |chat: &ChatRef| (reader.agent().to_owned(), chat.session.clone());
+        let is_bad = |chat: &ChatRef| hold(&self.unreadable).contains(&name(chat));
+        found.sort_by_cached_key(is_bad);
         let spaces = brain.store.spaces();
         let mut saved = 0;
         let mut problem = None;
+        let start = Instant::now();
+        let is_over = || !also_old && start.elapsed() > LONGEST_ROUND;
         for some in found.chunks(TOGETHER) {
             let mut list = Vec::new();
             for chat in some {
+                if is_over() {
+                    break;
+                }
                 let content = match reader.read(machine, chat) {
-                    Ok(content) => content,
+                    Ok(content) => {
+                        hold(&self.unreadable).remove(&name(chat));
+                        content
+                    }
                     Err(e) => {
+                        hold(&self.unreadable).insert(name(chat));
                         problem = Some(ApiError::from(e));
                         continue;
                     }

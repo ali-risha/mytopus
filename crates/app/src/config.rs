@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mytopus_core::files;
+use mytopus_core::ids::DeviceId;
+use mytopus_core::state::Membership;
 use mytopus_core::store::lock;
 use mytopus_storage::Place;
 use serde::de::DeserializeOwned;
@@ -57,6 +59,24 @@ impl Default for Options {
     }
 }
 
+/// Who can open the brain, as far as the person knows. Everybody else gives a notice, because it
+/// could be somebody who has stolen a computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownKeys {
+    pub computers: BTreeSet<DeviceId>,
+    /// The recovery kit.
+    pub kit: DeviceId,
+}
+
+impl KnownKeys {
+    pub(crate) fn all_of(now: &Membership) -> Self {
+        Self {
+            computers: now.members.keys().cloned().collect(),
+            kit: now.recovery_id.clone(),
+        }
+    }
+}
+
 /// `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +95,8 @@ pub struct Config {
     pub approve_on_each_computer: bool,
     /// The person has shown that they saved the recovery kit.
     pub kit_saved: bool,
+    /// Missing only until somebody looks at the brain for the first time.
+    pub known_keys: Option<KnownKeys>,
     /// The file was damaged, and the settings started again from the beginning.
     pub was_reset: bool,
 }
@@ -91,6 +113,7 @@ impl Default for Config {
             language: "en".into(),
             approve_on_each_computer: false,
             kit_saved: false,
+            known_keys: None,
             was_reset: false,
         }
     }

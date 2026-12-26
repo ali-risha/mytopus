@@ -220,7 +220,8 @@ fn a_plain_agent_uses_the_web(pc: &Computer, server: &Python, options: &[&str]) 
         assert_eq!(message["params"]["progressToken"], "steps", "{message}");
         steps += 1;
     };
-    assert_eq!(answer["result"]["content"][0]["text"], "done");
+    let text = &answer["result"]["content"][0]["text"];
+    assert_eq!(text, "done", "{answer}");
     // A single JSON text has no room for anything but the answer.
     assert_eq!(steps, if options.contains(&"json") { 0 } else { 3 });
     assert_eq!(agent.end().code, Some(0));

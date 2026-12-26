@@ -404,7 +404,9 @@ impl Worker {
     }
 
     fn chats(&mut self) {
+        let start = Instant::now();
         let _ = self.with(|app, brain| app.save_chats(brain, false));
-        self.chats_at = Instant::now() + CHATS_EVERY;
+        // Huge chats must not keep this computer busy all the time.
+        self.chats_at = Instant::now() + CHATS_EVERY.max(start.elapsed() * 10);
     }
 }

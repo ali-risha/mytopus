@@ -108,7 +108,19 @@ def locked(app):
             await send({"type": "http.response.start", "status": 401, "headers": []})
             await send({"type": "http.response.body"})
         else:
-            await app(scope, receive, send)
+            held = []
+
+            async def hold(message):
+                # The library says that it has a message before it has really taken it. On a busy
+                # computer, the next request can be faster then, and is refused.
+                if held or message.get("status") == 202:
+                    held.append(message)
+                else:
+                    await send(message)
+
+            await app(scope, receive, hold)
+            for message in held:
+                await send(message)
 
     return check
 

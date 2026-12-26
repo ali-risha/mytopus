@@ -42,7 +42,7 @@ const MOST_COPIED: u64 = 256 * 1024 * 1024;
 
 /// Longest time for one visit to a database. Even one with many gigabytes needs only a few
 /// seconds. But a database can be built so that a query would go on for years.
-const LONGEST_VISIT: Duration = Duration::from_secs(5 * 60);
+const LONGEST_VISIT: Duration = Duration::from_secs(60);
 /// After how many steps of a query SQLite looks at the clock. That is less than a millisecond.
 const STEPS: i32 = 10_000;
 
