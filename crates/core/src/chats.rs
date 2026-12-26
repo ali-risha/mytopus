@@ -1,6 +1,6 @@
 //! Saved chats.
 //!
-//! Each chat is one file: compressed, signed by the computer that wrote it, then encrypted. The
+//! Each chat is one file: signed by the computer that wrote it, compressed, then encrypted. The
 //! same bytes are kept on this computer and in the storage. A changed chat gets the next number,
 //! and the file with the old number is deleted. Nothing readable is written to the disk, also not
 //! the list of titles.

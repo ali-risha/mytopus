@@ -332,10 +332,12 @@ code behind it is random and not chosen by a person.
 
 ### Known limits
 
-- **A brain can be filled up.** It takes at most 5,000 changes about members and keys, and 512 MB of changes altogether.
-  Normal use does not get there in many years. But whoever has the key of a computer, also of a removed one, and can
-  write into the storage, could send so many. Then your computers take in nothing more and tell you, and you need
-  [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not affected.
+- **A brain can be filled up.** It takes at most 2,000 changes about members and keys, and 512 MB of changes altogether.
+  Normal use stays far away from that: fifty saves a day need about 100 MB in ten years, and replacing a computer takes
+  three changes about members and keys. But whoever has the key of a computer, also of a removed one, and can write into
+  the storage, could send so many. Mytopus warns you from 80 percent on. When it is full, your computers take in nothing
+  more and tell you, and you need [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not
+  affected.
 - **Whoever is shut out may not hear how it ended.** A computer that you decided against can go on saying that you have
   to decide. The page **Computers** on another one has the right answer.
 - **There is no forward secrecy.** Whoever gets the key of a computer or the kit, and the files from the storage, can
