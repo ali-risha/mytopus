@@ -263,7 +263,12 @@ A no always counts, also while a yes is still on its way or right after it. So t
 have the answer to the no. On the old computer, `refused` means that nothing was shared. `withdrawn` means that the other
 computer had been let in already: it is shut out again, but it could have copied something. On the new computer, the error
 `exists` says that the no came too late, because this computer has just become a part of the brain. If the person does not
-want that, they have to remove it on another one. After every other error, the question is still open.
+want that, they have to remove it on another one. `not_ready` says that it is not joining any more, so there is nothing
+left to stop. After every other error, the question is still open.
+
+Somebody who goes away says no as well. The screens send it when the page is left or the window is closed, also while only
+the code is shown, so a no has to end the code in every state. Only on the old computer, a yes stays a yes then, because
+the program goes on there without the screens. When the window is closed, nobody hears the answer any more.
 
 ## Where the copy is kept
 

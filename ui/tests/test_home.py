@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
+from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT, SHUT_OUT_AGAIN
 from mock.program import DAY, HOUR, MINUTE, Problem, agent, person
 
 
@@ -167,21 +167,27 @@ def notice(app, about):
 
 def test_notices_that_the_person_has_to_see(open_app):
     def prepare(app):
-        app.program.notices = [NEW_COMPUTER, NEW_KIT, FOREIGN_CHANGES]
+        app.program.notices = [NEW_COMPUTER, NEW_KIT, SHUT_OUT_AGAIN, FOREIGN_CHANGES]
 
     app = open_app(prepare=prepare)
-    app.title("Please look at these 3 things")
-    app.sees(NEW_COMPUTER["message"], NEW_COMPUTER["hint"], NEW_KIT["message"], NEW_KIT["hint"])
+    app.title("Please look at these 4 things")
+    app.sees(NEW_COMPUTER["message"], NEW_COMPUTER["hint"], NEW_KIT["message"], NEW_KIT["hint"], SHUT_OUT_AGAIN["message"], SHUT_OUT_AGAIN["hint"])
     expect(app.page.locator("main .button.main")).to_have_text(["Look at all 4"])  # nothing here is only to be clicked away
     # Computers and kits are something that only the person may add, so there it is a question. The rest is only news.
-    for one, seen, has_way in ((NEW_COMPUTER, "That was me", True), (NEW_KIT, "That was me", True), (FOREIGN_CHANGES, "Got it", False)):
+    for one, seen, has_way in (
+        (NEW_COMPUTER, "That was me", True),
+        (NEW_KIT, "That was me", True),
+        (SHUT_OUT_AGAIN, "Got it", True),
+        (FOREIGN_CHANGES, "Got it", False),
+    ):
         box = notice(app, one["message"])
         expect(box.get_by_role("button")).to_have_text([seen])
         expect(box.get_by_role("link")).to_have_text(["Look at my computers"] if has_way else [])
-    notice(app, FOREIGN_CHANGES["message"]).get_by_role("button", name="Got it").click()
-    app.title("Please look at these 2 things")
-    app.misses(FOREIGN_CHANGES["message"])
-    assert app.asked("notices.close") == {"id": "refused"}
+    for left, one in ((3, FOREIGN_CHANGES), (2, SHUT_OUT_AGAIN)):
+        notice(app, one["message"]).get_by_role("button", name="Got it").click()
+        app.title(f"Please look at these {left} things")
+        app.misses(one["message"])
+        assert app.asked("notices.close", times=4 - left) == {"id": one["id"]}
     notice(app, "New laptop").get_by_role("link").click()
     app.title("Computers and recovery")
     app.go("#/home")

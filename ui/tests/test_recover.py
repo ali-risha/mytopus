@@ -14,6 +14,7 @@ AGENTS = "Which agents should share the memory?"
 KEY = "Type in your recovery key"
 MINE, GONE, THIS = "I still have it", "It is gone, or I don’t know it", "It is this computer, set up again"
 OFFLINE = Problem("offline", "Google Drive can't be reached right now.", "Check your internet connection.")
+UNREAD = "Some files in the place of your copy can’t be read yet, so nobody knows what is in them."
 
 
 def to_key(app, name="New desk"):
@@ -181,12 +182,49 @@ def test_not_everything_has_arrived(open_app):
     assert first == second == third
 
 
-def test_go_on_without_the_rest(open_app):
+def test_files_that_cannot_be_read_yet(open_app):
+    """Nobody can say from which computer they are, so there are no names."""
     app = open_app("new")
-    app.program.missing = [["Desktop"]]
+    app.program.unread = [True, True, False]
     open_copy(app)
     app.title(MISSING)
-    app.sees("the rest of it stays out for good")
+    app.has_focus(MISSING)
+    app.sees(UNREAD, "Is this place a cloud drive? Then it may still be copying.")
+    app.misses("Something that")
+    expect(app.page.locator(".names")).to_have_count(0)
+    app.click("Look again")
+    app.news("Something is still missing.")
+    app.title(MISSING)
+    app.click("Look again")
+    app.title(WHICH)
+    assert len(app.program.called("setup.recover_open")) == 3
+
+
+def test_both_at_once(open_app):
+    """Names that are known, and files of which nobody knows anything: one page says both."""
+    app = open_app("new")
+    app.program.missing = [["Desktop"], ["Desktop"], []]
+    app.program.unread = [True, False, True]
+    names = app.page.locator(".names li")
+    open_copy(app)
+    app.title(MISSING)
+    app.sees("Something that this computer has saved is still missing in the place of your copy:", UNREAD)
+    expect(names).to_have_text(["Desktop"])
+    app.click("Look again")
+    expect(app.page.get_by_text(UNREAD)).to_have_count(0)
+    expect(names).to_have_text(["Desktop"])
+    app.click("Look again")
+    app.sees(UNREAD)
+    expect(names).to_have_count(0)
+
+
+@pytest.mark.parametrize(("missing", "is_unread"), [(["Desktop"], False), ([], True), (["Desktop"], True)])
+def test_go_on_without_the_rest(open_app, missing, is_unread):
+    app = open_app("new")
+    app.program.missing, app.program.unread = [missing], [is_unread]
+    open_copy(app)
+    app.title(MISSING)
+    app.sees("if you say in the next step that one of your computers is gone, what is still missing of it stays out for good.")
     app.click("Go on without it")
     app.title(WHICH)
     assert len(app.program.called("setup.recover_open")) == 1
@@ -239,24 +277,56 @@ def test_the_copy_cannot_be_reached(open_app):
     assert first == second == {"computer_name": "New desk", "remove": ["old-1"]}
 
 
-@pytest.mark.parametrize("code", ["not_ready", "not_found"])
-def test_the_program_was_started_again_in_the_meantime(open_app, code):
+@pytest.mark.parametrize("last", ["the same", "others"])
+def test_other_answers_after_an_error(open_app, last):
+    """The first try may have arrived all the same. What counts is what the person says in the end."""
+    app = open_app("new")
+    app.expects("setup.recover")
+    app.program.errors["setup.recover"] = [OFFLINE]
+    open_copy(app)
+    app.answer("Laptop", GONE)
+    app.answer("Desktop", MINE)
+    app.click("Next")
+    app.sees(OFFLINE.body["message"])
+    if last == "others":
+        app.answer("Laptop", MINE)
+        app.answer("Desktop", GONE)
+    app.click("Next")
+    app.title(AGENTS)
+    first, second = (request["remove"] for request in app.program.called("setup.recover"))
+    assert (first, second) == (["old-1"], ["old-2"] if last == "others" else ["old-1"])
+    app.news("Desktop is shut out." if last == "others" else "Laptop is shut out.")
+
+
+AGAIN = "Your copy has to be opened once more. Mytopus was started again in the meantime, or a set-up began in a second window."
+CHANGED = "Something has changed in your copy since you looked. Open it once more and check the list."
+
+
+@pytest.mark.parametrize(("code", "why"), [("not_ready", AGAIN), ("not_found", AGAIN), ("changed", CHANGED)])
+def test_the_copy_has_to_be_opened_once_more(open_app, code, why):
     app = open_app("new")
     app.expects("setup.recover")
     open_copy(app)
     app.answer("Laptop", MINE)
     app.answer("Desktop", GONE)
-    app.program.errors["setup.recover"] = [Problem(code, "No brain was opened with a recovery kit.", "Enter your recovery key again.")]
+    app.program.errors["setup.recover"] = [Problem(code, "This is not as it was shown.", "Enter your recovery key again.")]
     app.click("Next")
     app.title(KEY)
-    app.sees("Your copy has to be opened once more.", "Mytopus was started again in the meantime")
     app.has_focus("Recovery key")
-    expect(app.field("Recovery key")).to_have_accessible_description(re.compile("^Careful: Your copy has to be opened once more. Mytopus was started again in the meantime"))
+    expect(app.field("Recovery key")).to_have_accessible_description(re.compile(f"^Careful: {re.escape(why)} "))
+    expect(app.field("Recovery key")).to_have_value(app.program.key)
+    # A computer that was not in the list before is not answered yet.
+    one = {**app.program.old_computers[0], "id": "old-3", "name": "Tablet"}
+    app.program.old_computers = [*app.program.old_computers, one]
     app.press("Enter")
     app.title(WHICH)
-    assert answers(app) == [MINE, GONE]
+    assert answers(app) == [MINE, GONE, None]
+    app.click("Next")
+    app.sees("Choose an answer.")
+    app.answer("Tablet", GONE)
     app.click("Next")
     app.title(AGENTS)
+    assert app.asked("setup.recover", times=2)["remove"] == ["old-2", "old-3"]
 
 
 def test_the_kit_was_replaced_in_the_meantime(open_app):

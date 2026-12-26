@@ -79,6 +79,50 @@ def in_the_background(app):
     app.page.add_init_script("Object.defineProperty(document, 'hidden', { get: () => true })")
 
 
+class Held:
+    """Requests that wait on their way to the program, in the order in which the page has sent them. So a test can look at
+    the page meanwhile, and decide what arrives first, and which answer.
+    """
+
+    def __init__(self, app, method):
+        self.app = app
+        self.requests = []
+        self.answers = {}
+        self.is_over = False
+        app.page.route(f"**/api/{method}", self.keep)
+
+    def keep(self, route):
+        if self.is_over:
+            route.continue_()
+            return
+        # settle() would wait for it for ever.
+        self.app.running.discard(route.request)
+        self.requests.append(route)
+
+    def wait_for(self, count):
+        """Until there are so many."""
+        for _ in range(120):
+            if len(self.requests) >= count:
+                return
+            self.app.page.wait_for_timeout(50)
+        raise AssertionError(f"There are {len(self.requests)} requests and not {count}.")
+
+    def arrive(self, number):
+        """The program gets this one, but the page does not hear the answer yet."""
+        self.answers[number] = self.requests[number].fetch()
+
+    def answer(self, number):
+        """Now the page hears it."""
+        self.requests[number].fulfill(response=self.answers[number])
+
+    def let_go(self):
+        """All that still wait, and from now on nothing waits any more."""
+        self.is_over = True
+        for number, request in enumerate(self.requests):
+            if number not in self.answers:
+                request.continue_()
+
+
 class App:
     """`scene` names the invented data. `prepare(app)` can change the program or the page before it opens.
 
@@ -208,9 +252,12 @@ class App:
     def settle(self):
         """Wait until the page has all its data."""
         quiet = 0
-        while quiet < 2:
+        for _ in range(1000):
             self.page.wait_for_timeout(30)
             quiet = 0 if self.running else quiet + 1
+            if quiet == 2:
+                return
+        raise AssertionError(f"These requests never end: {[request.url for request in self.running]}")
 
     # ---- what a person sees ----
 
@@ -267,6 +314,10 @@ class App:
         "places" for foreign texts that look like a text of ours without its value.
         """
         self.expected.update(methods)
+
+    def hold(self, method):
+        """From now on, what the page asks with this method waits until the test lets it go."""
+        return Held(self, method)
 
     def silence(self, is_silent=True):
         """The program does not answer any more, as if it was closed."""
