@@ -1,0 +1,84 @@
+name: Something doesn't work
+description: Mytopus does something wrong, or you don't know how to go on.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us! You don't need to know anything about programming. Write in any language you like.
+
+        ### ⚠️ Everybody on the internet can read this
+
+        Please don't paste anything private:
+
+        - nothing from your memory, and no pictures of it
+        - nothing from your recovery kit
+        - no passwords or keys, no names, no addresses
+
+        If you want to show an example, make one up.
+
+        Could strangers use the problem to get at somebody's memory? Then please don't write it here. [Tell us in private](https://github.com/ali-risha/mytopus/security/advisories/new) instead.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, and what did Mytopus do then? One step after the other helps most.
+      placeholder: |
+        1. I opened …
+        2. I clicked on …
+        3. Then I saw …
+    validations:
+      required: true
+
+  - type: textarea
+    id: instead
+    attributes:
+      label: What should have happened?
+    validations:
+      required: false
+
+  - type: textarea
+    id: message
+    attributes:
+      label: Was there a message?
+      description: Its exact words help a lot. Take out everything private first.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: system
+    attributes:
+      label: What kind of computer do you use?
+      options:
+        - Windows
+        - Mac
+        - Linux
+        - I don't know
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Which version of Mytopus do you have?
+      description: It is in the settings, under "About Mytopus".
+      placeholder: '0.1.0'
+    validations:
+      required: false
+
+  - type: input
+    id: agent
+    attributes:
+      label: Is it about a certain AI agent?
+      placeholder: For example Claude, Codex or Gemini
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: I read it once more, and there is nothing private in it.
+          required: true
