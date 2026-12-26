@@ -13,6 +13,8 @@ use tauri::{
 };
 
 use crate::bounds::{self, Bounds, SMALLEST, Screen, Size};
+#[cfg(debug_assertions)]
+use crate::test_door;
 use crate::{Desktop, dialogs, texts};
 
 pub const MAIN: &str = "main";
@@ -93,6 +95,8 @@ fn create(app: &AppHandle, desktop: &Desktop) -> tauri::Result<()> {
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny);
+    #[cfg(debug_assertions)]
+    let builder = test_door::collect_problems(builder);
     let window = builder.build()?;
 
     // Only now it is known whether the system is dark.

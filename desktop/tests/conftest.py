@@ -4,11 +4,12 @@ Build it first with `cargo build`. Only a build for developers lets a test look 
 Windows. `test_start.py` is for all systems.
 """
 
+import json
 import os
-import socket
+import queue
 import subprocess
 import sys
-from contextlib import contextmanager
+import threading
 from pathlib import Path
 
 import pytest
@@ -27,8 +28,22 @@ APP = Path(os.environ.get("MYTOPUS_DESKTOP", TARGET / "debug" / NAME))
 OTHER_HOMES = (
     "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
 )
-PAGE = "http://tauri.localhost/"
 WINDOW = "Mytopus"
+# So begins an answer, see src/test_door.rs.
+ANSWER = "the page says "
+PRESS = """async (name) => {
+  const { default: words } = await import('/strings/en.js');
+  const things = [...document.querySelectorAll('button, a, label, summary')].filter((thing) => thing.checkVisibility());
+  const found = things.find((thing) => thing.innerText.trim().startsWith(words[name]));
+  if (!found || found.disabled) return false;
+  found.click();
+  return true;
+}"""
+WRITE = """([field, text]) => {
+  const found = document.querySelector(field);
+  found.value = text;
+  found.dispatchEvent(new Event('input', { bubbles: true }));
+}"""
 
 sys.dont_write_bytecode = True
 
@@ -59,16 +74,29 @@ class Home:
 class Running:
     """The app while it runs."""
 
-    def __init__(self, home, *args, program=APP, is_finished=False):
-        variables = home.variables()
-        # The finished app would start itself again without this variable.
-        if not is_finished:
-            with socket.socket() as free:
-                free.bind(("127.0.0.1", 0))
-                self.port = free.getsockname()[1]
-            variables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={self.port}"
+    def __init__(self, home, *args, program=APP):
         self.home = home
-        self.process = subprocess.Popen([program, *args], env=variables, cwd=home.folder)
+        self.process = subprocess.Popen(
+            [program, *args], env={**home.variables(), "MYTOPUS_TEST_DOOR": "open"}, cwd=home.folder,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
+        )
+        self.answers = queue.Queue()
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self):
+        for line in self.process.stdout:
+            if line.startswith(ANSWER):
+                self.answers.put(json.loads(line.removeprefix(ANSWER)))
+
+    def evaluate(self, source):
+        """What JavaScript says in the page. None if there is no page, or if it does not answer."""
+        self.process.stdin.write(json.dumps(source) + "\n")
+        self.process.stdin.flush()
+        return self.answers.get(timeout=30)
+
+    def look_inside(self):
+        self.shows_window()
+        return Page(self)
 
     @property
     def window(self):
@@ -99,14 +127,29 @@ class Running:
 class Page:
     """What is in the window."""
 
-    def __init__(self, page):
-        self.page = page
-        self.console, self.requests = [], []
-        page.on("console", lambda message: self.console.append(message.text))
-        page.on("request", lambda request: self.requests.append(request.url))
+    def __init__(self, app):
+        self.app = app
+        self.asked = 0
+        is_there = "document.readyState === 'complete' && document.querySelector('h1') !== null"
+        native.wait_until(lambda: app.evaluate(is_there), "the page is there", 60)
 
     def run(self, source, argument=None):
-        return self.page.evaluate(source, argument)
+        """The value of an expression. A function, which begins with ( or async, gets called with the argument."""
+        if source.startswith(("(", "async")):
+            source = f"({source})({json.dumps(argument)})"
+        self.asked += 1
+        answer = f"window.answer{self.asked}"
+        self.app.evaluate(
+            f"""{answer} = null;
+            (async () => ({source}))().then(
+              (value) => {{ {answer} = {{ value }}; }},
+              (error) => {{ {answer} = {{ problem: String(error) }}; }},
+            );
+            0"""
+        )
+        said = native.wait_until(lambda: self.app.evaluate(answer), f"an answer to {source}")
+        assert "problem" not in said, said["problem"]
+        return said.get("value")
 
     def ask(self, command, **arguments):
         """Ask the app like the screens do. An error comes back as {'error': …}."""
@@ -122,6 +165,27 @@ class Page:
         """The first steps of a new person, without the screens."""
         kit = self.call("setup.create", computer_name="Desk")["kit"]
         self.call("recovery.confirm", typed=kit["key"][-6:])
+
+    def press(self, name):
+        """Clicks on what has this name in ui/app/strings/en.js, as soon as it is there."""
+        native.wait_until(lambda: self.run(PRESS, name), f"{name} can be pressed")
+
+    def write(self, field, text):
+        """Writes into a field, as if a person typed it."""
+        self.run(WRITE, [field, text])
+
+    def says(self, name):
+        """Waits for the text that has this name in ui/app/strings/en.js."""
+        self.shows(self.run("async (name) => (await import('/strings/en.js')).default[name]", name))
+
+    def shows(self, text):
+        """Waits until a person can read it."""
+        native.wait_until(lambda: self.run("(text) => document.body.innerText.includes(text)", text), f"it says {text}")
+
+    @property
+    def problems(self):
+        """What a developer would see in the console."""
+        return self.run("window.problems")
 
 
 @pytest.fixture
@@ -145,30 +209,3 @@ def start(home):
         if app.is_running():
             app.process.kill()
             app.process.wait()
-
-
-@pytest.fixture(scope="session")
-def playwright():
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        yield playwright
-
-
-@pytest.fixture
-def look_into(playwright):
-    @contextmanager
-    def look(app):
-        app.shows_window()
-        address = f"http://127.0.0.1:{app.port}"
-        browser = playwright.chromium.connect_over_cdp(address, timeout=60_000)
-        try:
-            pages = [page for context in browser.contexts for page in context.pages]
-            page = next(page for page in pages if page.url.startswith(PAGE))
-            page.set_default_timeout(20_000)
-            page.locator("h1").first.wait_for()
-            yield Page(page)
-        finally:
-            browser.close()
-
-    return look

@@ -26,6 +26,13 @@ TRAY_MESSAGE = 6002
 IDOK, IDCANCEL = 1, 2
 
 
+def short_name(folder):
+    """What old programs call a folder, for example JOHNSM~1."""
+    path = ctypes.create_unicode_buffer(512)
+    ctypes.windll.kernel32.GetShortPathNameW(str(folder), path, 512)
+    return path.value.rpartition("\\")[2]
+
+
 def text_of(window):
     text = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(window, text, 512)
@@ -126,16 +133,21 @@ def press(dialog, number):
     wait_until(lambda: is_gone(dialog), "the message goes away")
 
 
+def field_of(dialog):
+    """Where a person types a path in a dialog for files or folders. It comes a moment after the dialog."""
+    fields = wait_until(lambda: [f for f in children_of(dialog, "Edit") if is_visible(f)], "the dialog has a field")
+    return fields[0]
+
+
 def choose_path(dialog, path):
     """Type a path into a dialog for files or folders, and press its main button."""
-    field = next(f for f in children_of(dialog, "Edit") if is_visible(f))
-    send_text(field, str(path))
+    send_text(field_of(dialog), str(path))
     post(dialog, WM_COMMAND, IDOK)
 
 
 def name_in(dialog):
     """The name that a dialog for files suggests."""
-    return content_of(next(f for f in children_of(dialog, "Edit") if is_visible(f)))
+    return content_of(field_of(dialog))
 
 
 def words_in(dialog):
