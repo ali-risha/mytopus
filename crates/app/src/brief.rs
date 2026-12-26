@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use mytopus_agents::{Limits, Skill, Tool, Wanted};
+use mytopus_core::body::How;
 use mytopus_core::items::{View, Who};
 use mytopus_core::names::same_file_name;
 use mytopus_core::op::Kind;
@@ -174,12 +175,8 @@ fn text(
     let mut has_heading = false;
     let facts: Vec<&View> = personal(Kind::Fact).collect();
     for fact in facts.iter().take(MAX_FACTS) {
-        let heading = if has_heading {
-            ""
-        } else {
-            "\n## Known facts\n\n"
-        };
-        if !out.add(&format!("{heading}- {}\n", fact_line(fact))) {
+        let heading = if has_heading { "" } else { FACTS_HEADING };
+        if !out.add(&format!("{heading}- {}{}\n", fact_line(fact), source(fact))) {
             break;
         }
         has_heading = true;
@@ -211,7 +208,18 @@ fn text(
     out.text
 }
 
+/// Who wrote something, if it was not the person.
+pub(crate) fn source(view: &View) -> String {
+    let by = &view.body.by;
+    match (by.how, &by.agent) {
+        (How::Agent, Some(agent)) => format!(" (noted by {agent})"),
+        _ => String::new(),
+    }
+}
+
 /// A fact in one line. The title is often the beginning of the text.
+pub(crate) const FACTS_HEADING: &str = "\n## Known facts\n\n";
+
 pub(crate) fn fact_line(fact: &View) -> String {
     let text = crate::show::short(&fact.body.text, FACT_LETTERS);
     let name = fact.body.name.trim_end_matches('…');

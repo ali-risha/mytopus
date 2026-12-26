@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::areas::keeps_chats;
-use crate::brief::{Brief, SKILL_FILE, brief, extra_data, tools_for};
+use crate::brief::{Brief, FACTS_HEADING, SKILL_FILE, brief, extra_data, tools_for};
 use crate::config::{Config, Options, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{StillSeen, plain_words};
@@ -128,6 +128,10 @@ struct ShownThing {
     preview: String,
     path: String,
     known: bool,
+    /// What looks odd in it. It waits for the person's OK then, also after it was brought in.
+    reasons: Vec<String>,
+    /// Files besides the text, for a skill.
+    files: Vec<String>,
     problem: Option<String>,
 }
 
@@ -142,6 +146,8 @@ pub(crate) struct BringInRequest {
 #[derive(Debug, Serialize)]
 pub(crate) struct BroughtIn {
     saved: usize,
+    /// How many of them wait for the person's OK, because something looks odd.
+    waiting: usize,
     skipped: Vec<Skipped>,
 }
 
@@ -267,6 +273,16 @@ struct Thing {
     text: String,
     files: BTreeMap<String, Vec<u8>>,
     path: PathBuf,
+}
+
+/// What an agent knows without asking, as plain words.
+#[derive(Debug, Default)]
+pub(crate) struct AlreadyReads {
+    /// Only rules and what the person wrote for this agent. A fact that quotes a rule does not
+    /// stand for the rule.
+    pub rules: String,
+    /// All of it.
+    pub facts: String,
 }
 
 impl Thing {
@@ -469,22 +485,27 @@ impl Inner {
         )
     }
 
-    /// What an agent reads at the start of each chat anyway, from its own instruction files, as
-    /// plain words. Agents that Mytopus does not know read nothing by themselves.
-    pub(crate) fn already_reads(&self, brain: &Brain, agent: &str) -> String {
+    /// What an agent reads at the start of each chat anyway, from its own instruction files.
+    /// Agents that Mytopus does not know read nothing by themselves.
+    pub(crate) fn already_reads(&self, brain: &Brain, agent: &str) -> AlreadyReads {
         let options = brain.config.agents.get(agent).copied();
         let (Some(options), Ok(connector)) = (options, self.known.connector(agent)) else {
-            return String::new();
+            return AlreadyReads::default();
         };
         let last = self.connection(agent).unwrap_or_default();
-        let mut text = self.brief(brain, connector, options, &last).wanted.text;
+        let text = self.brief(brain, connector, options, &last).wanted.text;
+        let (rules, facts) = text.split_at(text.rfind(FACTS_HEADING).unwrap_or(text.len()));
+        let mut rules = rules.to_owned();
         for found in self.found(connector, &last).unwrap_or_default() {
             if let FoundItem::Instructions { text: own } = found.what {
-                text.push('\n');
-                text.push_str(&own);
+                rules.push('\n');
+                rules.push_str(&own);
             }
         }
-        plain_words(&text)
+        AlreadyReads {
+            facts: plain_words(&format!("{rules}\n{facts}")),
+            rules: plain_words(&rules),
+        }
     }
 
     fn plan(
@@ -809,19 +830,27 @@ impl Inner {
         let things = self.things(connector)?;
         let known = self.brain(|brain| Ok(known_senses(brain)))?;
         let who = Who::Import { agent: id.into() };
-        let found = things.into_iter().map(|thing| ShownThing {
-            key: thing.key(),
-            kind: kind_name(thing.kind),
-            title: thing.title.clone(),
-            preview: redact(&preview(thing.kind, &thing.text)),
-            path: thing.path.display().to_string(),
-            known: known.contains(&thing.own_sense(id)),
-            problem: {
-                let checked = thing
-                    .draft(id, mytopus_core::spaces::PERSONAL)
-                    .dry_run(&who);
-                checked.err().map(|e| e.to_string())
-            },
+        let found = things.into_iter().map(|thing| {
+            let mut shown = ShownThing {
+                key: thing.key(),
+                kind: kind_name(thing.kind),
+                title: thing.title.clone(),
+                preview: redact(&preview(thing.kind, &thing.text)),
+                path: thing.path.display().to_string(),
+                known: known.contains(&thing.own_sense(id)),
+                reasons: Vec::new(),
+                files: match thing.kind {
+                    Kind::Skill => thing.files.keys().cloned().collect(),
+                    _ => Vec::new(),
+                },
+                problem: None,
+            };
+            let draft = thing.draft(id, mytopus_core::spaces::PERSONAL);
+            match draft.dry_run(&who) {
+                Ok(reasons) => shown.reasons = reasons,
+                Err(e) => shown.problem = Some(e.to_string()),
+            }
+            shown
         });
         Ok(Knows {
             found: found.collect(),
@@ -837,23 +866,41 @@ impl Inner {
         };
         let mut result = BroughtIn {
             saved: 0,
+            waiting: 0,
             skipped: Vec::new(),
         };
         self.own_brain(|brain| {
             let mut known = known_senses(brain);
-            for thing in things {
-                let title = thing.title.clone();
-                let named = matches!(thing.kind, Kind::Skill | Kind::Tool);
+            let members = &brain.store.state().membership.members;
+            let me = members.get(brain.store.me());
+            let computer = me.map_or_else(String::new, |m| m.name.clone());
+            for mut thing in things {
                 let is_new = known.insert(thing.own_sense(&request.id));
-                let twin = brain.store.find_named(thing.kind, &request.area, &title);
+                let is_taken = |title: &str| {
+                    let store = &brain.store;
+                    let agent = Some(request.id.as_str());
+                    thing.kind != Kind::Fact
+                        && store
+                            .find_named(thing.kind, &request.area, title, agent)
+                            .is_some()
+                };
+                if is_new && thing.kind == Kind::Instruction && is_taken(&thing.title) {
+                    // The same agent on another computer has instructions of its own.
+                    thing.title = format!("{} on {computer}", thing.title);
+                }
+                let title = thing.title.clone();
                 let why = if !is_new {
                     Some("It is already in your brain.".to_owned())
-                } else if named && twin.is_some() {
+                } else if is_taken(&title) {
                     Some("There is already something else with this name.".to_owned())
                 } else {
-                    let draft = thing.draft(&request.id, &request.area);
+                    let mut draft = thing.draft(&request.id, &request.area);
+                    draft.ask = draft.dry_run(&who).is_ok_and(|reasons| !reasons.is_empty());
                     match brain.store.save(&who, draft) {
-                        Ok(_) => None,
+                        Ok(saved) => {
+                            result.waiting += usize::from(saved.waiting);
+                            None
+                        }
                         Err(e @ (BrainError::Store(_) | BrainError::NoArea)) => {
                             return Err(e.into());
                         }
