@@ -15,7 +15,7 @@ use mytopus_core::keychain::{self, Keychain, KeychainKind};
 use mytopus_core::keys::PairCode;
 use mytopus_core::pairing::{Joining, Step, Stop, VALID_MS};
 use mytopus_core::remote::Remote;
-use mytopus_core::setup::{self, Opened, Recovery, SetupError};
+use mytopus_core::setup::{self, Answers, Opened, Recovery, SetupError};
 use mytopus_core::store::{Lock, StoreError, lock, now_ms};
 use mytopus_core::take_over::take_over;
 use mytopus_storage::Place;
@@ -86,7 +86,10 @@ pub(crate) struct OpenRequest {
 /// What the kit has opened.
 #[derive(Debug, Serialize)]
 pub(crate) struct Recoverable {
+    /// Those that belong to the brain, and those that are contested.
     computers: Vec<Computer>,
+    /// Others that somebody has removed, and that can be in again if the person says so.
+    removed: Vec<Computer>,
     /// Names of computers whose changes have not arrived completely.
     missing: Vec<String>,
     /// There are files that can't be read yet. Nobody knows what is in them.
@@ -99,6 +102,9 @@ pub(crate) struct RecoverRequest {
     computer_name: String,
     /// The computers that the person does not have any more.
     remove: Vec<String>,
+    /// Removed computers that still belong to the person.
+    #[serde(default)]
+    back: Vec<String>,
 }
 
 /// Where a new brain is made. What is there now stays as it is until the new one is complete, and
@@ -136,8 +142,9 @@ pub(crate) struct Recovering {
     remote: Box<dyn Remote>,
     place: Place,
     secret: Option<Zeroizing<String>>,
-    /// The computers that the person is asked about.
-    asked: BTreeSet<DeviceId>,
+    /// All computers that the brain knew when the person looked, and those that were contested.
+    seen: BTreeSet<DeviceId>,
+    contested: BTreeSet<DeviceId>,
     put_aside: bool,
     room: Room,
 }
@@ -565,17 +572,27 @@ impl Inner {
         let recovery = Recovery::open(&room.path, &*keychain, &*remote, &key)?;
 
         let store = recovery.store().ok_or(SetupError::Changed)?;
-        let members = &store.state().membership.members;
+        let membership = &store.state().membership;
+        let members = &membership.members;
         let missing = recovery.missing().iter().filter_map(|id| members.get(id));
-        let mut answer = Recoverable {
-            computers: computers_of(store),
+        let is_in = |ids: &BTreeSet<DeviceId>, one: &Computer| {
+            DeviceId::parse(&one.id).is_some_and(|id| ids.contains(&id))
+        };
+        let all = computers_of(store).into_iter();
+        let (computers, others): (Vec<_>, Vec<_>) =
+            all.partition(|one| is_in(recovery.computers(), one));
+        let removed = others.into_iter();
+        let removed = removed.filter(|one| is_in(recovery.removed(), one));
+        let answer = Recoverable {
+            computers,
+            removed: removed.collect(),
             missing: missing.map(|member| member.name.clone()).collect(),
             incomplete: recovery.is_incomplete(),
         };
-        let is_open = |computer: &Computer| !computer.removed || computer.contested;
-        answer.computers.retain(is_open);
+        let contested = members.keys().filter(|id| membership.is_contested(id));
         *slot = Some(Recovering {
-            asked: members.keys().cloned().collect(),
+            seen: members.keys().cloned().collect(),
+            contested: contested.cloned().collect(),
             recovery,
             remote,
             place,
@@ -595,15 +612,25 @@ impl Inner {
             ApiError::new(Code::NotReady, "No brain was opened with a recovery kit.")
                 .hint("Enter your recovery key again.")
         })?;
-        let ids = request.remove.iter().map(|id| DeviceId::parse(id));
-        let gone: Option<BTreeSet<DeviceId>> = ids.collect();
-        let gone = gone.filter(|gone| gone.is_subset(&open.asked));
-        let gone = gone.ok_or_else(ApiError::not_found)?;
+        let among = |ids: &[String], shown: &BTreeSet<DeviceId>| {
+            let ids: Option<BTreeSet<DeviceId>> =
+                ids.iter().map(|id| DeviceId::parse(id)).collect();
+            let ids = ids.filter(|ids| ids.is_subset(shown));
+            ids.ok_or_else(ApiError::not_found)
+        };
+        let gone = among(&request.remove, open.recovery.computers())?;
+        let mut back = among(&request.back, open.recovery.removed())?;
+        // The person was asked about these as well, and still has them.
+        back.extend(open.contested.difference(&gone).cloned());
+        let answers = Answers {
+            computer: request.computer_name,
+            gone,
+            back,
+        };
         // Maybe the brain that is here works again.
         self.may_set_up(open.put_aside)?;
         let keychain = keychain::open(&self.places.home)?;
-        let name = &request.computer_name;
-        let result = open.recovery.finish(&*keychain, &*open.remote, name, &gone);
+        let result = open.recovery.finish(&*keychain, &*open.remote, &answers);
         let store = match result {
             Ok(store) => store,
             Err(error) => {
@@ -616,7 +643,7 @@ impl Inner {
         };
         let mut known = KnownKeys::all_of(&store.state().membership);
         // The person has not heard of the others.
-        let is_known = |id: &DeviceId| id == store.me() || open.asked.contains(id);
+        let is_known = |id: &DeviceId| id == store.me() || open.seen.contains(id);
         known.computers.retain(is_known);
         let begin = Begin {
             place: Some(open.place.clone()),

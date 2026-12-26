@@ -4,8 +4,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::thread;
-use std::time::Duration;
 
 use mytopus_core::keys::SecretKey;
 use mytopus_core::setup::{kit_fits, kit_opens, replace_kit};
@@ -17,8 +15,9 @@ use zeroize::Zeroizing;
 
 use crate::brain::check_member;
 use crate::config::Config;
+use crate::copy::Told;
 use crate::error::{Answer, ApiError, Code};
-use crate::{Brain, Inner, hold};
+use crate::{Inner, hold};
 
 const START: &str = "AGE-SECRET-KEY-PQ-1";
 /// Letters after the start.
@@ -215,7 +214,7 @@ impl Inner {
         Ok(NewKitAnswer { kit })
     }
 
-    pub(crate) fn recovery_confirm(&self, request: ConfirmRequest) -> Answer<()> {
+    pub(crate) fn recovery_confirm(&self, request: ConfirmRequest) -> Answer<Told> {
         self.check_ready()?;
         let mut waiting = hold(&self.kit);
         let Some(kit) = &*waiting else {
@@ -233,39 +232,28 @@ impl Inner {
             );
         }
         let home = &self.places.home;
+        let mut told = Told { told: true };
         if !kit.is_first {
-            self.own_brain(|brain| {
-                // Without the storage, the others hear of it later.
-                let _ = self.catch_up(brain);
-                check_member(brain.store)?;
-                // Perhaps only the last step has failed before.
-                if !kit_fits(brain.store, &kit.key) {
-                    replace_kit(brain.store, brain.ring, &kit.key)?;
-                }
-                // The person knows about it, so this computer does not have to tell them.
-                Config::change(home, |config| {
-                    if let Some(known) = &mut config.known_keys {
-                        known.kits = BTreeSet::from([kit.key.public().kit_id()]);
+            told = self.own_brain(|brain| {
+                self.change_members(brain, |brain| {
+                    check_member(brain.store)?;
+                    // Perhaps only the last step has failed before.
+                    if !kit_fits(brain.store, &kit.key) {
+                        replace_kit(brain.store, brain.ring, &kit.key)?;
                     }
+                    // The person knows about it, so this computer does not have to tell them.
+                    Config::change(home, |config| {
+                        if let Some(known) = &mut config.known_keys {
+                            known.kits = BTreeSet::from([kit.key.public().kit_id()]);
+                        }
+                    })
                 })
             })?;
             self.signal.changed();
         }
         Config::change(home, |config| config.kit_saved = true)?;
         *waiting = None;
-        Ok(())
-    }
-
-    /// Hear of what was changed on other computers. If another program is doing that right now, it
-    /// waits for that one, but not for long.
-    pub(crate) fn catch_up(&self, brain: &mut Brain) -> Answer<()> {
-        for _ in 0..20 {
-            if brain.config.place.is_none() || self.bring_copy_up_to_date(brain)? {
-                break;
-            }
-            thread::sleep(Duration::from_millis(500));
-        }
-        Ok(())
+        Ok(told)
     }
 
     pub(crate) fn recovery_test(&self, request: TestRequest) -> Answer<TestAnswer> {

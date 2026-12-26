@@ -357,7 +357,8 @@ that belongs and has no clean key makes a new one at the next sync.
 
 The announcement of a key can stop counting, because the one who made it is shut out from an earlier time on. A device
 that is added later never gets that key. So everybody who still has what is in such packs and chats writes it again with
-a clean key.
+a clean key. The old file is deleted if nothing else is in it. Otherwise whoever comes later would always be told that
+something is missing.
 
 **10. Limits.** This is too much: more than 5,000 changes about members and vault keys, more than 10 of them that bring
 in the same signer, more than 1,000 changes that no other change names, or more than 512 MB of changes altogether. A

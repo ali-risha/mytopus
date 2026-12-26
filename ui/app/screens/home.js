@@ -16,9 +16,10 @@ const GROUPS = 6;
 const SHOWN_CHANGES = 5;
 const MORE_CHANGES = 50;
 const SHOWN_WAITING = 3;
-// What the id of a notice starts with. The first two say that something happened which only the person may do.
-const WAS_THAT_YOU = /^(?:computer|kit):/;
-const ABOUT_COMPUTERS = /^(?:computer|kit|twice|withdrawn):/;
+// What the id of a notice starts with. These say that something happened which only the person may do.
+const WAS_THAT_YOU = /^(?:computer|removed|kit):/;
+// Notices about one computer or kit have its name in their id, the others are about several of them.
+const ABOUT_COMPUTERS = /^(?:(?:computer|removed|kit|twice|withdrawn):|(?:computers|removed|kits|contested|no-kit|full)$)/;
 
 export class Home extends Screen {
   pages = 1;
@@ -121,7 +122,9 @@ class Weather extends Part {
     const { state } = live;
     const { copy, notices, kit_saved: kitSaved, waiting } = state;
     const bad = copy.problem || notices.some((notice) => notice.level === 'problem');
-    const unseen = notices.filter((notice) => notice.level === 'warn' && notice.can_close).length;
+    // The others that can't be closed stay for weeks, for example a file that can't be taken in.
+    const isNews = ({ id, level, can_close: canClose }) => level === 'warn' && (canClose || ABOUT_COMPUTERS.test(id));
+    const unseen = notices.filter(isNews).length;
     const [art, title] = bad
       ? ['worried', t('home.trouble')]
       : !kitSaved

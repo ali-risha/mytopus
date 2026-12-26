@@ -8,6 +8,7 @@ from mock.program import Problem
 from window import in_the_background
 
 HOME = "4 things wait for your OK"
+CONTESTED = "This computer is shut out until you decide"
 CODE = "0123456789ABCDEFGHJKMNPQR"
 
 
@@ -150,7 +151,8 @@ def test_set_up_again_with_the_kit(closed_app):
     app.title(HOME)
     app.go("#/computers")
     app.sees("Desktop")
-    app.fold("One removed computer").click()
+    app.fold("2 removed computers").click()
+    app.sees("Old laptop")
 
 
 def test_set_up_again_from_another_computer(closed_app):
@@ -211,7 +213,9 @@ def test_this_computer_was_removed(open_app):
 
     app = open_app(prepare=prepare)
     app.title("This computer was removed")
-    app.sees("What is stored here stays here, but nothing new comes in.", "If that was a mistake, add this computer again.")
+    app.sees("Desktop removed it on", "What is stored here stays here, but nothing new comes in.", "If that was a mistake, add this computer again.")
+    # A thief can do this too, so the person hears what to do then.
+    app.sees("Was that not you?", "Then first change the password of the place where your copy is", "Somebody else may be using that computer.")
     app.click("Add this computer again")
     app.title("What is this computer called?")
     app.click("Next")
@@ -224,6 +228,108 @@ def test_this_computer_was_removed(open_app):
     app.title("Which agents should share the memory?")
     asked = app.asked("setup.join_start")
     assert (asked["place"], "put_aside" in asked) == ({"type": "folder", "path": ONE_DRIVE}, False)
+
+
+def test_removed_with_a_recovery_kit(open_app):
+    def prepare(app):
+        app.program.phase = "removed"
+        app.program.removed_by = [{"id": "kit-1", "name": None, "at": app.program.now()}]
+
+    app = open_app(prepare=prepare)
+    app.sees("It was removed with a recovery kit on", "Somebody else may have your recovery kit. Make a new kit on another one of your computers")
+    app.misses("Somebody else may be using")
+
+
+def test_the_recovery_kit_on_a_removed_computer(open_app):
+    """Somebody who has no other computer left gets their brain back here."""
+
+    def prepare(app):
+        app.program.phase = "removed"
+
+    app = open_app(prepare=prepare)
+    app.click("Use my recovery kit")
+    app.title("What is this computer called?")
+    app.click("Next")
+    app.title("Where is your copy?")
+    app.tick("OneDrive")
+    app.click("Next")
+    app.field("Recovery key").fill(app.program.key)
+    app.click("Next")
+    app.title("Which of these computers do you still have?")
+    assert app.asked("setup.recover_open")["place"] == {"type": "folder", "path": ONE_DRIVE}
+
+
+def test_a_removed_computer_is_in_again(open_app):
+    """Another computer has brought it back while the person was about to set it up."""
+
+    def prepare(app):
+        app.program.phase = "removed"
+
+    app = open_app(prepare=prepare)
+    app.click("Add this computer again")
+    app.title("What is this computer called?")
+    app.program.phase = "ready"
+    app.look()
+    app.title(HOME)
+    app.news("Mytopus can open your brain again, so there is nothing to set up.")
+
+
+def test_a_shut_out_computer_that_cannot_reach_the_copy(open_app):
+    """Then it can't hear that it is in again."""
+
+    def prepare(app):
+        app.program.phase = "contested"
+        app.program.copy_problem = {"code": "offline", "message": "OneDrive is away for a moment.", "hint": "Look at your connection."}
+
+    app = open_app(prepare=prepare)
+    app.title(CONTESTED)
+    app.sees("OneDrive is away for a moment.", "Look at your connection.")
+
+
+def test_a_computer_in_a_quarrel(open_app):
+    """It is out until the person decides on another computer. This one asks the copy whether that has happened."""
+
+    def prepare(app):
+        app.program.phase = "contested"
+        app.program.after_a_look = ["contested", "ready"]
+
+    app = open_app(prepare=prepare)
+    app.title(CONTESTED)
+    app.sees("Desktop removed it on", "Whoever removed it was shut out too", "Open Mytopus on another one of your computers and remove the wrong one there.")
+    app.misses("Was that not you?")
+    app.click("Try again")
+    app.news("This computer is still shut out.")
+    app.title(CONTESTED)
+    app.click("Try again")
+    app.title(HOME)
+    assert len(app.program.called("copy.now")) == 2
+
+
+def test_the_person_has_decided_for_another_computer(open_app):
+    def prepare(app):
+        app.program.phase = "contested"
+        app.program.after_a_look = ["removed"]
+
+    app = open_app(prepare=prepare)
+    app.click("Try again")
+    app.title("This computer was removed")
+    app.misses("This computer is still shut out.")
+
+
+def test_nobody_decides_about_the_quarrel(open_app):
+    """Without another computer, the recovery kit decides."""
+
+    def prepare(app):
+        app.program.phase = "contested"
+
+    app = open_app(prepare=prepare)
+    app.click("Set up this computer again")
+    app.button("Use my recovery kit", exact=False).click()
+    app.title("What is this computer called?")
+    app.click("Back")
+    app.click("Back")
+    app.title(CONTESTED)
+    app.has_focus(CONTESTED)
 
 
 def test_a_removed_computer_that_stays_removed(open_app):

@@ -1,11 +1,12 @@
 //! The person's computers: adding one, and removing one that was lost.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mytopus_core::ids::DeviceId;
+use mytopus_core::keys::SecretKey;
 use mytopus_core::membership::{Event, Membership};
 use mytopus_core::op::{Action, Heads};
 use mytopus_core::pairing::{Guest, Invitation, Refusal, VALID_MS};
@@ -17,6 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::brain::{Access, check_member};
 use crate::config::{Alarm, Config, KnownKeys, Status};
+use crate::copy::Told;
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{qr, read_key};
 use crate::{Inner, hold};
@@ -35,7 +37,7 @@ pub(crate) struct Computers {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Computer {
-    id: String,
+    pub id: String,
     name: String,
     this: bool,
     added: i64,
@@ -133,7 +135,7 @@ struct Named {
 struct Removal {
     id: DeviceId,
     since: Option<i64>,
-    back: Vec<DeviceId>,
+    back: BTreeSet<DeviceId>,
 }
 
 impl Removal {
@@ -166,21 +168,39 @@ impl Removal {
         store.last_to_count(&self.id, until, &keep)
     }
 
-    fn action(&self, store: &Store, signer: &DeviceId) -> Action {
-        Action::DeviceRemove {
+    /// Everything that has to be signed for it. Nobody comes in again who is not in `back`.
+    fn actions(&self, store: &Store, signer: &DeviceId) -> Vec<Action> {
+        let first = Action::DeviceRemove {
             device: self.id.clone(),
             last: self.last(store, signer),
-        }
+        };
+        store.removals(signer, first, &self.back)
     }
 
     /// Whether it is out already, and nobody else would come in or go out.
-    fn is_done(&self, store: &Store, signer: &DeviceId) -> bool {
+    fn is_done(&self, store: &Store, after: &Membership) -> bool {
         let now = &store.state().membership;
-        if self.since.is_some() || !now.is_out(&self.id) || now.is_contested(&self.id) {
-            return false;
-        }
-        let after = store.preview(signer, &self.action(store, signer));
-        KnownKeys::all_of(&after) == KnownKeys::all_of(now)
+        self.since.is_none()
+            && now.is_out(&self.id)
+            && !now.is_contested(&self.id)
+            && KnownKeys::all_of(after) == KnownKeys::all_of(now)
+    }
+
+    /// With this, the person must not shut out themself.
+    fn check(&self, store: &Store, signer: &DeviceId, after: &Membership) -> Answer<()> {
+        let me = store.me();
+        let message = if !after.belongs(me) && store.state().membership.belongs(me) {
+            "This computer was let in after that time, so it would be shut out as well."
+        } else if !after.belongs(signer) {
+            "Your recovery kit was made after that time, so it would not work any more."
+        } else {
+            return Ok(());
+        };
+        let hint = match self.since {
+            Some(_) => "Nothing was changed. Choose a later time.",
+            None => "Nothing was changed. Remove it on another one of your computers.",
+        };
+        Err(ApiError::new(Code::NotAllowed, message).hint(hint))
     }
 }
 
@@ -661,7 +681,7 @@ impl Inner {
         guest.filter(|_| is_present).map(|(guest, _)| guest.id())
     }
 
-    pub(crate) fn computers_remove(&self, request: RemoveRequest) -> Answer<()> {
+    pub(crate) fn computers_remove(&self, request: RemoveRequest) -> Answer<Told> {
         let RemoveRequest {
             id,
             since,
@@ -669,46 +689,60 @@ impl Inner {
             key,
         } = request;
         let kit = key.map(|typed| read_key(&typed)).transpose()?;
-        self.with_any(&mut Access::new(&self.places.home), |brain| {
+        let told = self.with_any(&mut Access::new(&self.places.home), |brain| {
             let removal = Removal::new(brain.store, &id, since, &back)?;
-            // Take in what it has changed so far. If the storage can't be reached, go on: a stolen
-            // computer has to be shut out now.
-            let _ = self.catch_up(brain);
-            let store = &mut *brain.store;
-            let signer = match &kit {
-                None => {
-                    check_member(store)?;
-                    store.me().clone()
-                }
-                Some(kit) if kit_fits(store, kit) => kit.public().kit_id(),
-                Some(_) => {
-                    let message = "This recovery kit does not belong to your brain, or it was \
-                                   replaced.";
-                    return Err(ApiError::new(Code::Wrong, message)
-                        .hint("Check whether you have a newer one."));
-                }
-            };
-            if removal.is_done(store, &signer) {
-                return Ok(());
+            self.change_members(brain, |brain| {
+                self.shut_out_by(brain.store, &removal, kit.as_ref())
+            })
+        })?;
+        self.signal.copy_now();
+        Ok(told)
+    }
+
+    /// Sign with the recovery kit if there is one, and with this computer otherwise.
+    fn shut_out_by(
+        &self,
+        store: &mut Store,
+        removal: &Removal,
+        kit: Option<&SecretKey>,
+    ) -> Answer<()> {
+        let signer = match kit {
+            None => {
+                check_member(store)?;
+                store.me().clone()
             }
-            let before = store.write(|w| {
-                let before = w.store().state().membership.clone();
-                let action = removal.action(w.store(), &signer);
-                match &kit {
+            Some(kit) if kit_fits(store, kit) => kit.public().kit_id(),
+            Some(_) => {
+                let message = "This recovery kit does not belong to your brain, or it was \
+                               replaced.";
+                return Err(
+                    ApiError::new(Code::Wrong, message).hint("Check whether you have a newer one.")
+                );
+            }
+        };
+        let before = store.write(|w| {
+            let store = w.store();
+            let before = store.state().membership.clone();
+            let actions = removal.actions(store, &signer);
+            let after = store.preview_all(&signer, &actions);
+            if removal.is_done(store, &after) {
+                return Ok(before);
+            }
+            removal.check(store, &signer, &after)?;
+            for action in actions {
+                match kit {
                     Some(kit) => w.add_as(kit, action)?,
                     None => w.add(action)?,
                 };
-                Ok::<_, StoreError>(before)
-            })?;
-            let after = &store.state().membership;
-            self.person_knows(|known| {
-                known.learn(&before, after);
-                // It could have been out already, for example because of a quarrel.
-                known.computers.remove(&removal.id);
-            });
-            Ok(())
+            }
+            Ok::<_, ApiError>(before)
         })?;
-        self.signal.copy_now();
+        let after = &store.state().membership;
+        self.person_knows(|known| {
+            known.learn(&before, after);
+            // It could have been out already, for example because of a quarrel.
+            known.computers.remove(&removal.id);
+        });
         Ok(())
     }
 
@@ -771,7 +805,7 @@ fn deeds_of(store: &Store, removal: &Removal) -> Deeds {
         });
     }
     if by.is_some() {
-        let after = store.preview(signer, &removal.action(store, signer));
+        let after = store.preview_all(signer, &removal.actions(store, signer));
         let [now, after] = [membership, &after].map(|m| KnownKeys::all_of(m).computers);
         let named = |id: &DeviceId| Named {
             id: id.to_string(),
@@ -855,6 +889,35 @@ mod tests {
 
     fn messages(storage: &Path) -> usize {
         fs::read_dir(storage.join("pair")).unwrap().count()
+    }
+
+    /// The storage goes away right after something was changed.
+    #[test]
+    fn it_is_honest_when_the_others_do_not_know_yet() {
+        let storage = tempfile::tempdir().unwrap();
+        let [folder, aside] = ["drive", "aside"].map(|name| storage.path().join(name));
+        fs::create_dir(&folder).unwrap();
+        let desk = Pc::new();
+        desk.ask("setup.create", json!({"computer_name": "Desk"}));
+        let inner = &desk.app.inner;
+        let change = |work: &dyn Fn()| {
+            let told = inner.own_brain(|brain| {
+                inner.change_members(brain, |_| {
+                    work();
+                    Ok(())
+                })
+            });
+            told.map(|told| told.told)
+        };
+        // Without a copy, there is nobody else.
+        assert!(change(&|| ()).unwrap());
+        let place = json!({"type": "folder", "path": folder});
+        desk.ask("copy.set", json!({"place": place}));
+        assert!(change(&|| ()).unwrap());
+        assert!(!change(&|| fs::rename(&folder, &aside).unwrap()).unwrap());
+        let refused = change(&|| panic!("the storage is not there")).unwrap_err();
+        assert_eq!(refused.code, Code::Offline);
+        assert!(refused.hint.unwrap().starts_with("Nothing was changed, "));
     }
 
     /// The tests in `tests/computers.rs` can't wait for half an hour.

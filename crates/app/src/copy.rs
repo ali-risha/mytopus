@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
+use std::thread;
+use std::time::Duration;
 
 use mytopus_core::chats::Chats;
 use mytopus_core::ids::{DeviceId, hex, random_bytes};
@@ -58,6 +60,14 @@ pub(crate) struct SetRequest {
     place: Option<Shown>,
     #[serde(default)]
     secret: Option<Zeroizing<String>>,
+}
+
+/// What became of a change to who can open the brain.
+#[derive(Debug, Serialize)]
+pub(crate) struct Told {
+    /// It is in the copy, so the other computers hear of it. With `false`, the copy could not be
+    /// reached any more. Mytopus goes on trying.
+    pub told: bool,
 }
 
 /// Whether this computer knows the key of an SSH server.
@@ -267,12 +277,53 @@ impl Inner {
         Ok(())
     }
 
-    /// Bring this computer and the copy to the same state. Returns `false` if another program is
-    /// doing it at the moment.
+    /// Hear of what was changed on other computers, and tell them what was changed here. If another
+    /// program is doing that right now, it waits for that one, but not for long.
+    pub(crate) fn catch_up(&self, brain: &mut Brain) -> Answer<()> {
+        for _ in 0..20 {
+            if brain.config.place.is_none() || self.bring_copy_up_to_date(brain, false)? {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        let message = "Mytopus is still busy with the encrypted copy.";
+        Err(ApiError::new(Code::Busy, message).hint("Try again in a minute."))
+    }
+
+    /// Do something that changes who can open the brain. This computer hears of everything that the
+    /// others have done right before that, and tells them right after it. Otherwise two computers
+    /// could decide without knowing of each other, and one of them would shut out whom the other
+    /// one has just let in.
+    pub(crate) fn change_members(
+        &self,
+        brain: &mut Brain,
+        work: impl FnOnce(&mut Brain) -> Answer<()>,
+    ) -> Answer<Told> {
+        self.catch_up(brain).map_err(|problem| {
+            let then = match (problem.code, &problem.hint) {
+                (Code::Offline, _) | (_, None) => {
+                    "Connect this computer to your storage and try again. If you don't have that \
+                     storage any more, choose another place for the copy first."
+                }
+                (_, Some(hint)) => hint,
+            };
+            let hint = format!(
+                "Nothing was changed, because your other computers would not hear of it. {then}"
+            );
+            ApiError::new(problem.code, problem.message).hint(hint)
+        })?;
+        work(brain)?;
+        Ok(Told {
+            told: self.catch_up(brain).is_ok(),
+        })
+    }
+
+    /// Bring this computer and the copy to the same state, with `chats` also the chats, which can
+    /// take much longer. Returns `false` if another program is doing it at the moment.
     ///
     /// Also a computer that is shut out does this. It tells the others whom it had removed itself
     /// before that, and it hears if the person lets it in again.
-    pub(crate) fn bring_copy_up_to_date(&self, brain: &mut Brain) -> Answer<bool> {
+    pub(crate) fn bring_copy_up_to_date(&self, brain: &mut Brain, chats: bool) -> Answer<bool> {
         let home = &self.places.home;
         let result = self.remote(&brain.config).and_then(|remote| {
             let report = sync::sync(brain.store, brain.ring, &*remote)?;
@@ -285,7 +336,7 @@ impl Inner {
                     status.found(twice, report.refused);
                 })?;
             }
-            if !(report.busy || report.removed) {
+            if chats && !(report.busy || report.removed) {
                 Chats::new(brain.store, brain.ring).sync(&*remote)?;
             }
             Ok(report)

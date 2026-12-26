@@ -28,12 +28,22 @@ CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 CLOSED = {
     "locked": ("The keychain of this computer can't be used right now: it is locked.", "Unlock it or restart the computer, then try again."),
     "removed": ("This computer was removed from the brain.", "To use it here again, add this computer from another one."),
+    "contested": (
+        "This computer is shut out until you decide.",
+        "It was removed by a computer that was removed itself, and Mytopus can't tell which of them is still yours. Open Mytopus on another one"
+        " of your computers, and remove the wrong one there. If you have no other one, use your recovery kit. If you have decided already, and"
+        " not for this computer, it stays shut out until you add it again.",
+    ),
     "damaged": (
         "The brain on this computer is damaged. This file can't be read: C:\\Users\\sam\\.mytopus\\vault\\genesis.json.",
         "Your other computers and the encrypted copy are not affected. You can set up this computer again from there.",
     ),
     "newer": ("The brain was changed by a newer Mytopus. Please update Mytopus on this computer.", None),
 }
+
+# Another computer has shut this one out. The brain is here, but it can only be looked at.
+SHUT_OUT = ("removed", "contested")
+WHEN_SHUT_OUT = {"computers.list", "computers.look", "computers.remove", "copy.now"}
 
 EVERYTHING = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
 NOTHING = dict.fromkeys(EVERYTHING, False)
@@ -171,12 +181,17 @@ class Program:
         self.known = {}  # agent id: what the agent already knows
         self.chats = {}
         self.warnings = []
-        self.computers = [
-            {"id": "computer-1", "name": "Laptop", "this": True, "added": self.ago(90 * DAY), "last_seen": self.ago(0), "removed": False}
-        ]
+        self.computers = [self.new_computer("computer-1", "Laptop", added=self.ago(90 * DAY), this=True)]
+        self.removed_by = []  # who has shut out this computer
+        # id of a computer: what it did to others, as far as it is not nothing. "out" and "changes" are what is lost if a
+        # computer that it had removed is in again.
+        self.deeds = {}
+        self.told = True  # whether the other computers hear of a change at once
+        self.after_a_look = []  # the phases in which this computer is after each look at the storage
         self.key = self.new_key()
         self.next_key = None
         self.old_computers = []  # what the recovery kit finds in the copy
+        self.old_removed = []  # those of them that were shut out before
         self.missing = [[]]  # whose changes have not all arrived there, for one look after the other
         self.unread = [False]  # whether there are files that can't be read yet, also for one look after the other
         self.opened = None  # the place of the copy that the kit has opened
@@ -246,6 +261,25 @@ class Program:
             "chats": chats,
             "folders": list(folders),
             "built_in": built_in,
+        }
+
+    @staticmethod
+    def new_computer(computer_id, name, added, last_seen=None, this=False, added_by=None, removed_by=None, contested=False):
+        """Somebody who has done something is (id, name, time). Without a name it is a recovery kit."""
+
+        def doer(one):
+            return one and dict(zip(("id", "name", "at"), one))
+
+        return {
+            "id": computer_id,
+            "name": name,
+            "this": this,
+            "added": added,
+            "added_by": doer(added_by),
+            "last_seen": Program.now() if this else last_seen,
+            "removed": removed_by is not None,
+            "removed_by": doer(removed_by),
+            "contested": contested,
         }
 
     def add(self, kind, area, title, text, by=None, at=None, tags=(), files=(), fields=None, waiting=False, reasons=(), logged=True):
@@ -330,7 +364,9 @@ class Program:
             raise self.errors[method].pop(0)
         if method in self.always:
             raise self.always[method]
-        if self.phase != "ready" and method not in self.before_setup:
+        if self.phase in SHUT_OUT and method not in self.before_setup | WHEN_SHUT_OUT:
+            raise Problem("not_allowed", *CLOSED[self.phase])
+        if self.phase not in ("ready", *SHUT_OUT) and method not in self.before_setup:
             raise Problem("not_ready", "Nothing is set up yet.", "Set up Mytopus first.")
         answer = getattr(self, "do_" + method.replace(".", "_"))(**params)
         return {} if answer is None else answer
@@ -348,13 +384,14 @@ class Program:
         if not is_open:
             message, hint = CLOSED.get(self.phase, (None, None))
             notices = [{"id": self.phase, "level": "problem", "message": message, "hint": hint, "can_close": False}] if message else []
-        has_place = is_open and self.place is not None
+        has_place = (is_open or self.phase in SHUT_OUT) and self.place is not None
         return {
             "version": self.version,
             "os": self.os,
             "phase": self.phase,
             "revision": self.revision,
             "computer": self.computer if is_open else None,
+            "removed_by": self.removed_by if self.phase in SHUT_OUT else [],
             "waiting": len(self.waiting_versions()) + len(self.choices()) if is_open else 0,
             "kit_saved": is_open and self.kit_saved,
             "copy": {
@@ -388,7 +425,7 @@ class Program:
         self.revision += 1
         # Also if this computer had a brain before, it is a new one for the brain that it gets now.
         self.computer = {"id": self.new_id("computer"), "name": computer_name}
-        self.computers = [{**self.computer, "this": True, "added": self.now(), "last_seen": self.now(), "removed": False}]
+        self.computers = [self.new_computer(self.computer["id"], computer_name, added=self.now(), this=True)]
 
     def may_set_up(self, put_aside):
         if self.phase == "ready":
@@ -396,10 +433,10 @@ class Program:
         if self.phase == "newer" or (self.phase in ("locked", "damaged") and not put_aside):
             raise Problem("internal", *CLOSED[self.phase])
 
-    def do_setup_create(self, computer_name, put_aside=False, take_over=False):
+    def do_setup_create(self, computer_name, put_aside=False, take_over=False, without=None):
         if not take_over:
             self.may_set_up(put_aside)
-        elif self.phase in CLOSED and self.phase != "removed":
+        elif self.phase in CLOSED and self.phase not in SHUT_OUT:
             raise Problem("internal", *CLOSED[self.phase])
         elif self.phase == "new":
             raise Problem("not_ready", "There is no brain on this computer.", "Set up Mytopus in the app first.")
@@ -428,16 +465,35 @@ class Program:
         if read != self.key:
             raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
         self.opened = place
-        return {"computers": self.old_computers, "missing": next_of(self.missing), "incomplete": next_of(self.unread)}
+        return {
+            "computers": self.old_computers,
+            "removed": self.old_removed,
+            "missing": next_of(self.missing),
+            "incomplete": next_of(self.unread),
+        }
 
-    def do_setup_recover(self, computer_name, remove):
+    def do_setup_recover(self, computer_name, remove, back=()):
         if self.opened is None:
             raise NOT_OPENED
-        if not set(remove) <= {computer["id"] for computer in self.old_computers}:
+        shown = [{one["id"] for one in some} for some in (self.old_computers, self.old_removed)]
+        if not (set(remove) <= shown[0] and set(back) <= shown[1]):
             raise Problem("not_found", "This doesn't exist any more.")
+        staying = {one["id"] for one in self.old_computers if one["id"] not in remove} | set(back)
+        by = {one["removed_by"]["id"] for one in self.old_computers + self.old_removed if one["id"] in staying and one["removed_by"]}
+        if by & staying:
+            raise Problem(
+                "invalid",
+                "With these answers, not all computers that you want to keep would be in the brain.",
+                "One of them has removed another one. Say that one of these two is gone, and add it again afterwards.",
+            )
         self.start(computer_name)
         self.kit_saved = True
-        self.computers += [{**computer, "removed": computer["id"] in remove} for computer in self.old_computers]
+        kit = {"id": "kit-1", "name": None, "at": self.now()}
+        for computer in self.old_computers + self.old_removed:
+            is_out = computer["id"] not in staying
+            self.computers.append(
+                {**computer, "removed": is_out, "removed_by": (computer["removed_by"] or kit) if is_out else None, "contested": False}
+            )
         self.use_place(self.opened)
         self.opened = None
 
@@ -1093,12 +1149,11 @@ class Program:
                 raise NO_CODE
             if check != self.number:
                 raise OTHER_NUMBER
-            self.computers.append(
-                {"id": self.new_id("computer"), "name": name, "this": False, "added": self.now(), "last_seen": self.now(), "removed": False}
-            )
+            new = self.new_computer(self.new_id("computer"), name, added=self.now(), last_seen=self.now(), added_by=self.me())
+            self.computers.append(new)
             state = "done"
         elif state == "done":
-            self.computers[-1]["removed"] = True
+            self.shut_out(self.computers[-1])
             state = "withdrawn"
         elif state in ("waiting", "asking"):
             state = "refused"
@@ -1107,13 +1162,41 @@ class Program:
         self.revision += 1
         return self.adding()
 
-    def do_computers_remove(self, id):
+    def me(self):
+        return self.computer["id"], self.computer["name"], self.now()
+
+    def shut_out(self, computer):
+        doer = dict(zip(("id", "name", "at"), self.me()))
+        computer.update(removed=True, removed_by=doer, contested=False)
+
+    def need_computer(self, computer_id):
         for computer in self.computers:
-            if computer["id"] == id and not computer["this"]:
-                computer["removed"] = True
-                self.revision += 1
-                return
+            if computer["id"] == computer_id:
+                if computer["this"]:
+                    raise Problem("not_allowed", "This is the computer you are using right now.", "Remove it from another one of your computers.")
+                return computer
         raise Problem("not_found", "This computer is not in your brain.")
+
+    def do_computers_look(self, id, since=None, back=()):
+        self.need_computer(id)
+        deeds = {"added": [], "removed": [], "kits": [], "changes": 0, "out": [], **self.deeds.get(id, {})}
+        if not set(back) <= {one["id"] for one in deeds["removed"]}:
+            raise Problem("not_found", "This doesn't exist any more.")
+        if not (since or back):
+            deeds |= {"changes": 0, "out": []}
+        again = [{"id": one["id"], "name": one["name"]} for one in deeds["removed"] if one["id"] in back]
+        return {**deeds, "back": again, "by": "this" if self.phase == "ready" else "kit"}
+
+    def do_computers_remove(self, id, since=None, back=(), key=None):
+        seen = self.do_computers_look(id, since, back)
+        for one in seen["back"]:
+            self.need_computer(one["id"]).update(removed=False, removed_by=None, contested=False)
+        for one in [{"id": id}, *seen["out"]]:
+            self.shut_out(self.need_computer(one["id"]))
+        if not any(one["contested"] for one in self.computers):
+            self.notices = [notice for notice in self.notices if notice["id"] != "contested"]
+        self.revision += 1
+        return {"told": self.told}
 
     def kit(self, key):
         rest = key[len(KEY_START) :]
@@ -1140,6 +1223,7 @@ class Program:
         self.key, self.next_key = self.next_key, None
         self.kit_saved = True
         self.revision += 1
+        return {"told": self.told}
 
     def do_recovery_test(self, key):
         if self.read_key(key) != self.key:
@@ -1239,6 +1323,9 @@ class Program:
         self.copy_busy_until = self.now() + 1200
         self.copied = self.copy_busy_until
         self.copy_problem = None
+        if self.phase in SHUT_OUT and self.after_a_look:
+            self.phase = self.after_a_look.pop(0)
+            self.revision += 1
 
     # ---- settings ----
 

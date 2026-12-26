@@ -120,7 +120,7 @@ def test_what_to_do_about_a_computer_that_somebody_else_could_have(open_app):
     app.answer("Desktop", THIS)
     app.misses("Could somebody else have it now?")
     app.answer("Desktop", GONE)
-    app.sees("Could somebody else have it now?", "Then also change the password of the place where your copy is")
+    app.sees("Could somebody else have it now?", "Then first change the password of the place where your copy is")
     app.answer("Desktop", MINE)
     app.misses("Could somebody else have it now?")
     app.click("Next")

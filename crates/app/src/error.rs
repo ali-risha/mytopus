@@ -241,6 +241,10 @@ impl From<SetupError> for ApiError {
             ),
             SetupError::Changed => Self::new(Code::Changed, message)
                 .hint("Enter your recovery key again to see how it is now."),
+            SetupError::Contradiction => Self::new(Code::Invalid, message).hint(
+                "One of them has removed another one. Say that one of these two is gone, and add it \
+                 again afterwards.",
+            ),
             SetupError::NotLetIn => {
                 Self::new(Code::Changed, message).hint("Start again to get a new code.")
             }

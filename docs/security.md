@@ -15,6 +15,7 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 - [Who could do what?](#who-could-do-what)
 - [What you can do](#what-you-can-do)
 - [What Mytopus does not protect against](#what-mytopus-does-not-protect-against)
+- [If computers shut out each other](#if-computers-shut-out-each-other)
 - [If somebody had your old recovery kit](#if-somebody-had-your-old-recovery-kit)
 - [In detail](#in-detail)
 
@@ -33,12 +34,12 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 | Who | What stops them | What they can still do |
 |---|---|---|
 | **The company that runs your cloud drive or server**, or somebody who gets in there | The copy is encrypted, and every change in it is signed by one of your computers. Mytopus ignores everything else. | See how many files there are, about how big they are and when they change, and work out how many computers you have. Delete the copy, or hold back new files. |
-| **Somebody who has your computer** | The password of your computer and the encryption of its disk. Neither comes from Mytopus. | Without these two: read everything on it, and act in your name until you [remove this computer](guide.md#a-computer-is-lost-or-broken). They could even remove your other computers first. |
-| **Somebody who has your recovery kit** | The kit alone opens nothing. They need the files of the copy, too. | With both: read everything, and add a computer of their own. You would see it on the page **Computers**. |
+| **Somebody who has your computer** | The password of your computer and the encryption of its disk. Neither comes from Mytopus. | Without these two: read everything on it, and act in your name until you [remove this computer](guide.md#a-computer-is-lost-or-broken). They could also [shut out your other computers](#if-computers-shut-out-each-other). |
+| **Somebody who has your recovery kit** | The kit alone opens nothing. They need the files of the copy, too. | With both: read everything, add a computer of their own, or shut out yours. Mytopus tells you when that happens. |
 | **Somebody who saw the code** with which you add a computer | They also have to get into the place of your copy. And both computers show a number that you compare. | Nothing, if you say no when the numbers are different. |
 | **Somebody with another account on your computer** | They can't read the files of Mytopus, unless they are an administrator. The page of `mytopus ui` opens only with a code that works once. | See that Mytopus runs. |
 | **Somebody in the same network**, for example in a café | The connection to the place of the copy is encrypted, and Mytopus opens no door into the network. | See which server you use. |
-| **A computer that you removed** | It gets no new keys, and what it sends does not count any more. | Keep what was on it before. |
+| **A computer that you removed** | It gets no new keys, and nothing that it saves counts any more. | Keep what was on it before. As long as it gets into the place of your copy, [shut out your other computers](#if-computers-shut-out-each-other) until you decide. |
 | **A web page, an e-mail or a document** with a hidden order that one of your agents reads | Rules, skills and connections wait for your OK. Mytopus looks for typical orders in every text that an agent wants to save. | Get a false fact into your memory, or an order that Mytopus does not recognize. You see on the first page what was saved, and can undo it. |
 | **A skill or a tool that wants to do harm** | It waits for your OK, and Mytopus shows what it starts and where it connects to. | After your OK: everything that your agent can do. |
 | **A harmful program on your computer** | Nothing in Mytopus. | Everything that you can do yourself. |
@@ -54,7 +55,7 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
    understand something, say no. Do the same before you bring in what an agent already knows.
 5. **Look at the first page now and then.** There you see what your agents saved.
 6. **Look at the page Computers now and then.** Remove every computer that you don't know or don't use any more. A lost
-   one should go at once.
+   one should go at once. If somebody else could have it, first change the password of the place where your copy is.
 7. **Give an agent only the areas that it needs**, and don't put anything into your memory that an agent must never see.
    Passwords belong in a password manager.
 
@@ -81,13 +82,33 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
   computer can't tell the difference. Take it only from the page with the releases.
 - **Losing everything at once.** Without your computers and without your recovery kit, nobody can open the copy.
 
+## If computers shut out each other
+
+All your computers have the same rights. You can remove a stolen one from each of the others, and whoever has it can
+remove yours. Mytopus can't know who of you is right, and clocks can be wrong. So it keeps to this:
+
+- **Whoever was removed gets nothing new, and can let nobody in.** The only thing that still works is to shut out
+  others, and only from a computer that gets into the place of your copy.
+- **If one removed computer has removed another one, both are shut out until you decide.** On such a computer, Mytopus
+  says **This computer is shut out until you decide**. What is stored there stays there.
+- **You decide on a computer that nobody has removed.** The first page tells you about it. Go to **Computers**, remove
+  the wrong one, and tick the ones that you still have. They are in again, and what the wrong one did after removing
+  them does not count any more. Did that include all your computers? Then use your recovery kit on one of them.
+- **Until then, your agents don't get what one of these computers has changed**, because it could be from somebody else.
+
+So **first change the password of the place where your copy is**, and then remove a stolen computer. Whoever gets in
+there can shut out your computers again, and also your recovery kit. They can never read anything new that way. But if
+nobody is left who can decide, you need a new brain, as in the next part. What is on your computers is not lost.
+
 ## If somebody had your old recovery kit
 
 You can make a new recovery kit at any time. After that, the old one opens nothing that is saved from then on, and it
-can't add a computer any more. Two things can't be taken back:
+can't add a computer any more. Three things can't be taken back:
 
 - **What was there before.** Whoever had the old kit, and the files of the copy while this kit was valid, could read all
   of it and could have kept it.
+- **Shutting out your computers.** Somebody who had the old kit *and* the files from that time, and who can still change
+  files in this place today, can [shut out all your computers](#if-computers-shut-out-each-other).
 - **A trick with a computer that starts from nothing.** If you ever have to use your new recovery kit on a new computer,
   this computer knows nothing yet. It has to believe what it finds in the place of the copy. Somebody who had the old
   kit *and* the files from that time, and who can still change files in this place today, could show it an older state,
@@ -130,10 +151,13 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - Each computer has one secret: an [age](https://age-encryption.org) identity with a post-quantum hybrid key. Its
   Ed25519 key for signatures is derived from the text of this identity with HKDF-SHA256.
 - The recovery kit is a key of the same kind. So the printed text is all that is needed.
-- The id of a computer or a kit is a hash of both public keys. Nobody can use a known id with another key.
+- The id of a computer or a kit is a hash of both public keys and of which of the two it is. So nobody can use a known
+  id with another key, or a kit as if it was a computer.
 - A vault key is an age identity, too. All files with your data are encrypted for the newest one.
-- A new vault key is made after each removal and for each new kit. Older vault keys stay, because the older files need
-  them. Those files are not encrypted again.
+- A new vault key is made as soon as somebody is out who could have the newest one, so after a removal and for each new
+  kit. Older vault keys stay, because the older files need them. Those files are not encrypted again.
+- A vault key is only used after a computer that belongs to the brain has announced it in a signed change, with a proof
+  that nobody can make without this key.
 - A computer passes a vault key on only when it knows everything that the maker of this key knew, also who was removed.
   A computer that has not heard of a removal yet still uses the older key. So whoever has the removed one could read
   what this computer writes until then.
@@ -146,40 +170,42 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
   and the exact text of the change. So nothing that is signed can be used in another brain or for another purpose.
 - A change names its content only by the SHA-256. Each content starts with 32 random bytes, so the hash says nothing
   about it, and a content can be erased without breaking a signature.
-- Each computer numbers its changes, and each one has the hash of the one before. Two different changes with the same
-  number are noticed (“The computer … seems to exist twice.”). The one that was slower then sends nothing any more until
-  it is added again.
-- Each change says which changes of the other computers its author had seen. It is used only when all of them are there.
-  If one is missing, Mytopus says whose changes are still on their way.
+- Each change names the one before it, and the newest changes of the other computers that its author had seen, by their
+  hashes. It is used only when all of them are there. If one is missing, Mytopus says whose changes are still on their
+  way. So nobody can take a change out of the middle, or put one in later as if it had been there before.
+- If the files of a computer were copied and both copies go on, the changes of both count, and you are told that this
+  computer seems to exist twice. Whoever has the copy can do everything in its name, until you remove this computer and
+  add it again. A copy that only reads can't be noticed.
 - Changes are signed, then compressed, then filled up with zeros to a rounded size, then encrypted. The names of these
   files are random.
 
 ### Who belongs to the brain
 
 - The first record is signed by the first computer and the first recovery kit. Its hash is the id of the brain.
-- From then on, every computer of the brain can add and remove computers and replace the kit.
-  **All of them have the same rights.** So somebody who can use one of your computers as you do can also remove the
-  others and make a new kit. Your memory is still on your other computers then, but you have to
-  [start a new brain](#if-somebody-had-your-old-recovery-kit). That is why a lost computer should be removed at once.
+- From then on, every computer of the brain can add and remove computers and replace the kit, and so can whoever has the
+  kit. **All of them have the same rights.** Each computer works out by itself who belongs to the brain, from the signed
+  changes alone. All of them get the same result, no matter in which order they hear of the changes. The exact rules are
+  in [How Mytopus works](design.md#who-belongs-to-the-brain).
 - **Adding a computer.** Both computers leave messages for each other in the storage, encrypted with a one-time code
   that has 125 random bits and works for 30 minutes. In case somebody saw this code, both computers also show a number
   with six digits, and the person has to say yes on both. The number depends on all messages, and on a random value that
   the first computer keeps to itself until it has settled on one new computer. So somebody in between can't try until
   their number fits. They have one chance in a million. The first computer signs its answer with the key that is part of
-  this number. The answer also has the list of removed computers and replaced kits, so the new computer can't be shown a
-  state in which one of them still belongs.
-- **Removing a computer.** The change names the last change of the removed one that still counts. Everything later is
-  ignored, and so is a computer that it added later. The encrypted keys for it are deleted from the storage. Its id can
-  never come back.
-- **If two computers remove each other**, for example because a stolen one removes the others, each of your computers
-  keeps to the removal that it hears of first. If it hears of both at the same time, chance decides. Then your computers
-  don't agree any more about who belongs to the brain, and you have to start a new one. So after you removed a lost
-  computer, open Mytopus on all your others soon. A removal that is signed with the recovery kit would always win, but
-  the app can't make one yet.
+  this number. The answer also names the newest changes that the first computer knows. The new one waits for all of them,
+  so nobody can show it a state in which a removed computer still belongs.
+- **Removing a computer.** The change names the last changes of the removed one that still count. What it signs beyond
+  them does not count, and neither does a computer that it adds there. The encrypted keys for it are deleted from the
+  storage. The other computers have to hear of a removal, so it only works while the storage can be reached: Mytopus
+  gets everything new from there, signs the removal, and sends it at once. The same goes for a new kit.
+- **If computers remove each other**, a removal by somebody who is out does not count, but it still *holds*: whoever it
+  names stays out, too. It becomes void as soon as somebody decides against it who knows of it and is not out, or who
+  has the recovery kit. Whoever is out can't make anything void, and can't let anybody in. So a thief who can write into
+  the storage can stop your computers, but gets no new key. An addition or a new kit by somebody who is out does nothing.
 - **Restoring with the kit.** The new computer opens the vault keys with the kit, and checks that this kit belongs to
   this brain, that it was not replaced, and all signatures. Until then, nothing changes in the storage. Now you say for
   each of your computers whether you still have it. Those that are gone are removed with the key of the kit before there
-  is a new vault key, so they never get it. What had not arrived from them by then does not count later either.
+  is a new vault key, so they never get it. What had not arrived from them by then does not count later either. If your
+  computers had shut out each other, those that you still have are in again.
 
 ### The storage
 
@@ -204,7 +230,7 @@ What the storage provider can do:
   is decided.
 - **Slow your computers down, or stop the copy.** Whoever can write there can also leave thousands of useless files, or a
   file that says that the copy was made by a newer Mytopus. Then your computers ask for an update and send nothing until
-  this file is gone, not even that you removed a computer. Your memory on them is not affected.
+  this file is gone, and you can't remove a computer until then. Your memory on them is not affected.
 - **Hold back files.** Mytopus notices this as soon as a later change arrives whose author had seen the missing one. It
   can't notice newest changes that nobody else has seen, and it does not check chats for this.
 - **Show an old state** to a computer that is restored with nothing but the recovery kit. This computer can't know that
@@ -306,6 +332,12 @@ code behind it is random and not chosen by a person.
 
 ### Known limits
 
+- **A brain can be filled up.** It takes at most 5,000 changes about members and keys, and 512 MB of changes altogether.
+  Normal use does not get there in many years. But whoever has the key of a computer, also of a removed one, and can
+  write into the storage, could send so many. Then your computers take in nothing more and tell you, and you need
+  [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not affected.
+- **Whoever is shut out may not hear how it ended.** A computer that you decided against can go on saying that you have
+  to decide. The page **Computers** on another one has the right answer.
 - **There is no forward secrecy.** Whoever gets the key of a computer or the kit, and the files from the storage, can
   open everything that was encrypted while this key was valid, and everything from before.
 - **The signatures are not post-quantum.** Encrypted files that somebody collects today should also be safe from a

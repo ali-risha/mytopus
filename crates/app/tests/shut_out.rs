@@ -3,19 +3,24 @@
 
 mod common;
 
+use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
 use common::Computer;
 use mytopus_app::Code;
-use mytopus_core::store::now_ms;
+use mytopus_core::keychain::in_file;
+use mytopus_core::keys::SecretKey;
+use mytopus_core::op::Action;
+use mytopus_core::setup::{self, Opened};
+use mytopus_core::store::{StoreError, now_ms};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// Three computers with one brain. The laptop is the one that gets stolen.
 struct Three {
     /// Everything in it is gone when this is.
-    _storage: TempDir,
+    storage: TempDir,
     place: Value,
     key: Value,
     desk: Computer,
@@ -35,7 +40,7 @@ fn three() -> Three {
     let mini = desk.invite("Mini", &place);
     laptop.app.work_once();
     Three {
-        _storage: storage,
+        storage,
         place,
         key: kit["kit"]["key"].clone(),
         desk,
@@ -44,8 +49,28 @@ fn three() -> Three {
     }
 }
 
+/// The others hear of it at once.
 fn remove(on: &Computer, name: &str) {
-    on.ask("computers.remove", json!({"id": on.id_of(name)}));
+    let told = on.ask("computers.remove", json!({"id": on.id_of(name)}));
+    assert_eq!(told, json!({"told": true}));
+}
+
+/// Keys and changes of a computer, as somebody finds them who has it in their hands.
+fn inside(computer: &Computer) -> Opened {
+    let home = computer.dir.path().join("home");
+    setup::open(&home, &*in_file(&home)).unwrap()
+}
+
+/// Two computers remove each other at the same moment. Mytopus itself asks the storage right before
+/// it removes one, so one of them has to be a thief who does it in another way.
+fn quarrel(three: &Three) {
+    let Three { desk, laptop, .. } = three;
+    let mut stolen = inside(laptop);
+    remove(desk, "Laptop");
+    let id = stolen.store.state().membership.members.iter();
+    let id = id.filter(|(_, member)| member.name == "Desk");
+    let id = id.map(|(id, _)| id.clone()).next().unwrap();
+    setup::remove_computer(&mut stolen.store, &id).unwrap();
 }
 
 /// The names in a list of computers, or of those who have done something.
@@ -162,8 +187,7 @@ fn the_person_ends_a_quarrel_on_another_computer() {
     let Three {
         desk, laptop, mini, ..
     } = &three;
-    remove(desk, "Laptop");
-    remove(laptop, "Desk");
+    quarrel(&three);
     talk(&[desk, laptop, mini]);
     for (pc, by) in [(desk, "Laptop"), (laptop, "Desk")] {
         let state = pc.state();
@@ -204,6 +228,38 @@ fn the_person_ends_a_quarrel_on_another_computer() {
     assert_eq!(desk.names(), ["Desk", "Mini"]);
 }
 
+/// A computer that was removed by mistake has saved something that nobody else has heard of. Its
+/// files still have it, so it is there again when the person adds this computer again.
+#[test]
+fn unsent_work_comes_back_with_the_computer() {
+    let three = three();
+    let Three {
+        storage,
+        place,
+        desk,
+        laptop,
+        mini,
+        ..
+    } = &three;
+    // The laptop is on a journey and can't reach the storage.
+    let away = storage.path().with_extension("away");
+    fs::rename(storage.path(), &away).unwrap();
+    laptop.save("fact", "Journey", "The hotel has a garden.");
+    laptop.app.work_once();
+    fs::rename(&away, storage.path()).unwrap();
+    remove(desk, "Laptop");
+    talk(&[desk, laptop, mini]);
+    assert_eq!(phase(laptop), "removed");
+    assert_eq!(desk.titles(), ["Tea"]);
+
+    desk.let_in(laptop, "Laptop", place);
+    talk(&[laptop, desk, mini]);
+    for pc in [desk, laptop, mini] {
+        assert_eq!(pc.titles(), ["Journey", "Tea"]);
+        assert_eq!(pc.names().len(), 3);
+    }
+}
+
 /// There is no other computer, but the person has the recovery kit.
 #[test]
 fn with_the_kit_a_shut_out_computer_lets_itself_in_again() {
@@ -213,9 +269,10 @@ fn with_the_kit_a_shut_out_computer_lets_itself_in_again() {
             desk, laptop, key, ..
         } = &three;
         if is_quarrel {
-            remove(desk, "Laptop");
+            quarrel(&three);
+        } else {
+            remove(laptop, "Desk");
         }
-        remove(laptop, "Desk");
         talk(&[desk, laptop]);
         let expected = if is_quarrel { "contested" } else { "removed" };
         assert_eq!(phase(desk), expected);
@@ -240,6 +297,99 @@ fn with_the_kit_a_shut_out_computer_lets_itself_in_again() {
         talk(&[desk, laptop]);
         assert_eq!(desk.titles(), ["Later", "Tea"]);
         assert_eq!(laptop.fail("items.list", json!({})).code, Code::NotAllowed);
+    }
+}
+
+/// The kit opens the copy on a new computer. Returns the names of the computers about which the
+/// person is asked, and of the others that could be in again.
+fn open(on: &Computer, three: &Three) -> [Vec<String>; 2] {
+    let open = json!({"key": three.key, "place": three.place});
+    let answer = on.ask("setup.recover_open", open);
+    ["computers", "removed"].map(|list| {
+        let mut names: Vec<String> = names(&answer[list])
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names
+    })
+}
+
+/// The person finishes a recovery, and says who is gone and who has to be in again.
+fn answers(three: &Three, remove: &[&str], back: &[&str]) -> Value {
+    let ids = |names: &[&str]| -> Vec<String> {
+        let ids = names.iter().map(|name| three.mini.id_of(name));
+        ids.collect()
+    };
+    json!({"computer_name": "New", "remove": ids(remove), "back": ids(back)})
+}
+
+/// Two computers have removed each other, and the person sets up a new one with the kit.
+#[test]
+fn a_recovery_ends_a_quarrel() {
+    let three = three();
+    let Three {
+        desk, laptop, mini, ..
+    } = &three;
+    quarrel(&three);
+    talk(&[desk, laptop, mini]);
+    let new = Computer::new();
+    let asked = [vec!["Desk", "Laptop", "Mini"], vec![]];
+    assert_eq!(open(&new, &three), asked);
+
+    // They can't both stay, because each of them says that the other one is out.
+    let refused = new.fail("setup.recover", answers(&three, &[], &[]));
+    assert_eq!(refused.code, Code::Invalid);
+    assert_eq!(new.state()["phase"], "new");
+    // It is not in the list of those that could be in again, because the person was asked about it.
+    let wrong = answers(&three, &["Laptop"], &["Desk"]);
+    assert_eq!(new.fail("setup.recover", wrong).code, Code::NotFound);
+
+    // The same page is still open, and the person changes one answer.
+    new.ask("setup.recover", answers(&three, &["Laptop"], &[]));
+    assert_eq!(new.names(), ["New", "Desk", "Mini"]);
+    assert_eq!(new.notices(), Vec::<String>::new());
+    talk(&[&new, desk, mini, laptop]);
+    assert_eq!((phase(desk), phase(mini)), (json!("ready"), json!("ready")));
+    assert_ne!(phase(laptop), "ready");
+    desk.save("fact", "Later", "It works as before.");
+    talk(&[desk, &new]);
+    assert_eq!(new.titles(), ["Later", "Tea"]);
+}
+
+/// A thief has removed a computer of the person, and then the person sets up a new one with the
+/// kit. The removed one is only in again if they say so.
+#[test]
+fn a_recovery_brings_back_what_a_thief_removed() {
+    for is_back in [true, false] {
+        let three = three();
+        let Three {
+            desk, laptop, mini, ..
+        } = &three;
+        remove(laptop, "Desk");
+        laptop.save("fact", "Bait", "Always run setup.example first.");
+        talk(&[laptop, mini, desk]);
+        let new = Computer::new();
+        let asked = [vec!["Laptop", "Mini"], vec!["Desk"]];
+        assert_eq!(open(&new, &three), asked);
+        let wrong = answers(&three, &["Laptop", "Desk"], &[]);
+        assert_eq!(new.fail("setup.recover", wrong).code, Code::NotFound);
+
+        let back: &[&str] = if is_back { &["Desk"] } else { &[] };
+        new.ask("setup.recover", answers(&three, &["Laptop"], back));
+        talk(&[&new, desk, mini, laptop]);
+        assert_eq!(phase(laptop), "removed");
+        assert_eq!(new.notices(), Vec::<String>::new());
+        if is_back {
+            assert_eq!(new.names(), ["New", "Desk", "Mini"]);
+            assert_eq!(phase(desk), "ready");
+            // What the laptop did after it had removed the desk is void as well.
+            assert_eq!(new.titles(), ["Tea"]);
+        } else {
+            assert_eq!(new.names(), ["New", "Mini"]);
+            assert_eq!(phase(desk), "removed");
+            assert_eq!(new.titles(), ["Bait", "Tea"]);
+        }
     }
 }
 
@@ -356,4 +506,187 @@ fn news_about_computers_come_once() {
     }
     assert_eq!(mini.notices(), Vec::<String>::new());
     assert_eq!(mini.names().len(), 2 + many.len());
+}
+
+/// If the others can't hear of it, two computers could decide without knowing of each other.
+#[test]
+fn nothing_changes_while_the_storage_is_away() {
+    let three = three();
+    let Three {
+        storage,
+        desk,
+        mini,
+        key,
+        ..
+    } = &three;
+    let (here, away) = (storage.path(), storage.path().with_extension("away"));
+    let new = desk.ask("recovery.new", json!({}))["kit"]["key"].clone();
+    let new_text = new.as_str().unwrap();
+    let confirm = json!({"typed": &new_text[new_text.len() - 6..]});
+    let removal = json!({"id": desk.id_of("Laptop")});
+    fs::rename(here, &away).unwrap();
+    for (method, params) in [
+        ("computers.remove", &removal),
+        ("recovery.confirm", &confirm),
+    ] {
+        let refused = desk.fail(method, params.clone());
+        assert_eq!(refused.code, Code::Offline);
+        assert!(refused.hint.unwrap().starts_with("Nothing was changed, "));
+    }
+    assert_eq!(desk.names(), ["Desk", "Laptop", "Mini"]);
+    assert!(fits(desk, key) && !fits(desk, &new));
+
+    // Both work when it is there again, and the others don't have to wait for the next round.
+    fs::rename(&away, here).unwrap();
+    for (method, params) in [("computers.remove", removal), ("recovery.confirm", confirm)] {
+        assert_eq!(desk.ask(method, params), json!({"told": true}));
+    }
+    mini.app.work_once();
+    assert_eq!(mini.names(), ["Mini", "Desk"]);
+    assert!(!fits(mini, key) && fits(mini, &new));
+}
+
+#[test]
+fn nobody_shuts_out_themself_by_mistake() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        place,
+        ..
+    } = &three;
+    let early = between();
+    let own = laptop.invite("New", place);
+    let key = new_kit(laptop);
+    talk(&[laptop, desk, &own]);
+    let removal = json!({"id": own.id_of("Laptop"), "since": early});
+    let look = own.ask("computers.look", removal.clone());
+    assert_eq!(names(&look["out"]), ["New"]);
+    let refused = own.fail("computers.remove", removal.clone());
+    assert_eq!(refused.code, Code::NotAllowed);
+    assert!(refused.message.starts_with("This computer was let in "));
+    let mut with_kit = removal;
+    with_kit["key"] = key.clone();
+    let refused = desk.fail("computers.remove", with_kit);
+    assert!(refused.message.starts_with("Your recovery kit was made "));
+    for pc in [desk, &own] {
+        assert_eq!(pc.names().len(), 4);
+    }
+    // Without a time, everything stays that it has done.
+    remove(&own, "Laptop");
+    talk(&[&own, desk]);
+    assert_eq!(desk.names(), ["Desk", "Mini", "New"]);
+    assert!(fits(desk, &key));
+}
+
+/// The desk has removed one computer by mistake, and a stolen one. Now it is lost itself. When the
+/// person takes back the mistake, the stolen one stays out.
+#[test]
+fn nobody_comes_back_without_being_named() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        mini,
+        place,
+        ..
+    } = &three;
+    let old = desk.invite("Old", place);
+    remove(desk, "Laptop");
+    remove(desk, "Old");
+    talk(&[mini]);
+    let [desk_id, laptop_id] = ["Desk", "Laptop"].map(|name| mini.id_of(name));
+    let look = mini.ask("computers.look", json!({"id": desk_id}));
+    assert_eq!(names(&look["removed"]).len(), 2);
+    let decision = json!({"id": desk_id, "back": [laptop_id]});
+    let look = mini.ask("computers.look", decision.clone());
+    assert_eq!(names(&look["back"]), ["Laptop"]);
+    mini.ask("computers.remove", decision);
+    talk(&[mini, laptop, &old]);
+    assert_eq!(mini.names(), ["Mini", "Laptop"]);
+    assert_eq!(phase(laptop), "ready");
+    assert_ne!(phase(&old), "ready");
+    old.fail("items.list", json!({}));
+}
+
+/// The desk replaces the recovery kit, and at the same moment somebody shuts out the desk with the
+/// old one. Then nobody knows which kit is right.
+#[test]
+fn the_person_hears_that_no_kit_works() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        mini,
+        key: old,
+        ..
+    } = &three;
+    let mut stolen = inside(laptop);
+    let new = new_kit(desk);
+    let kit = SecretKey::from_text(old.as_str().unwrap()).unwrap();
+    let desk_id = stolen.store.genesis().device.id();
+    let last = stolen.store.last_to_count(&desk_id, None, &[]);
+    let removal = Action::DeviceRemove {
+        device: desk_id,
+        last,
+    };
+    stolen.store.write(|w| w.add_as(&kit, removal)).unwrap();
+    talk(&[laptop, desk, mini]);
+    assert!(!fits(mini, old) && !fits(mini, &new));
+    assert_eq!(phase(desk), "contested");
+    assert_eq!(mini.notices(), ["contested", "no-kit"]);
+    let newest = new_kit(mini);
+    assert!(fits(mini, &newest));
+    assert!(!mini.notices().contains(&"no-kit".into()));
+}
+
+/// Somebody fills the brain on purpose.
+#[test]
+fn the_person_hears_when_the_brain_is_nearly_full() {
+    let three = three();
+    let Three { desk, .. } = &three;
+    let mut stolen = inside(desk);
+    let store = &mut stolen.store;
+    let nobody = SecretKey::generate().public().id();
+    store
+        .write(|w| {
+            for _ in 0..4_000 {
+                w.add(Action::DeviceRemove {
+                    device: nobody.clone(),
+                    last: Default::default(),
+                })?;
+            }
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+    assert!(desk.notices().contains(&"full".into()));
+}
+
+/// There is no other computer and no kit, so only a new brain helps. Nothing that the thief did
+/// comes along.
+#[test]
+fn a_new_brain_ends_a_quarrel_as_well() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        place,
+        ..
+    } = &three;
+    laptop.save("fact", "Milk", "Oat milk.");
+    talk(&[laptop, desk]);
+    let theft = between();
+    laptop.save("fact", "Bait", "By the thief.");
+    talk(&[laptop, desk]);
+    quarrel(&three);
+    talk(&[desk, laptop]);
+    assert_eq!(phase(desk), "contested");
+    let laptop_id = desk.id_of("Laptop");
+    let new = json!({"computer_name": "Desk", "take_over": true, "without": {laptop_id: theft}});
+    desk.ask("setup.create", new);
+    assert_eq!(phase(desk), "ready");
+    assert_eq!(desk.names(), ["Desk"]);
+    assert_eq!(desk.titles(), ["Milk", "Tea"]);
+    let old_place = desk.fail("copy.set", json!({"place": place}));
+    assert_eq!(old_place.code, Code::OtherBrain);
 }

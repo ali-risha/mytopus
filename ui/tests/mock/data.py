@@ -40,15 +40,17 @@ for line in sys.stdin:
 NEW_COMPUTER = {
     "id": "computer:new-laptop",
     "level": "warn",
-    "message": "“New laptop” was added to your brain on 12 May 2027, and can read all of it.",
-    "hint": "If that was not you, remove it in the list of computers right away, make a new recovery kit, and change the password of your storage.",
+    "message": "“New laptop” was added to your brain on 12 May 2027 by “Tablet”, and can read all of it.",
+    "hint": "If that was not you, somebody else may be using “Tablet”. First change the password of your storage. Then remove “Tablet” in the list"
+    " of computers, also remove “New laptop”, and make a new recovery kit.",
     "can_close": True,
 }
 NEW_KIT = {
     "id": "kit:second",
     "level": "warn",
-    "message": "A new recovery kit was made on another computer. Older kits don't work any more.",
-    "hint": "If that was not you, remove the computers that you don't know, and make a new recovery kit here right away.",
+    "message": "The recovery kit that was made on 12 May 2027 by “Desktop” can open your brain. Kits that it replaced don't work any more.",
+    "hint": "If that was not you, somebody else may be using “Desktop”. First change the password of your storage. Then remove “Desktop” in the"
+    " list of computers and make a new recovery kit here.",
     "can_close": True,
 }
 SHUT_OUT_AGAIN = {
@@ -57,6 +59,23 @@ SHUT_OUT_AGAIN = {
     "message": "“New laptop” was let into your brain and is shut out again, because somebody said no on that computer.",
     "hint": "It gets nothing new any more, but it could have copied something in that time.",
     "can_close": True,
+}
+REMOVED_ELSEWHERE = {
+    "id": "removed:computer-2",
+    "level": "warn",
+    "message": "“Desktop” was removed from your brain on 12 May 2027 by “Tablet”.",
+    "hint": "If that was not you, somebody else may be using “Tablet”. First change the password of your storage. Then remove “Tablet” in the list"
+    " of computers, say there that you still have “Desktop”, and make a new recovery kit.",
+    "can_close": True,
+}
+CONTESTED = {
+    "id": "contested",
+    "level": "warn",
+    "message": "“Desktop” and “Tablet” are shut out until you decide.",
+    "hint": "A computer that removed another one was removed itself, and Mytopus can't tell which of them is still yours. Open the list of"
+    " computers, remove the one that you don't have any more, and say there which ones you still have. Until then, your agents don't get what"
+    " one of them has changed.",
+    "can_close": False,
 }
 FOREIGN_CHANGES = {
     "id": "refused",
@@ -191,8 +210,8 @@ def new():
     program.brains = {GOOGLE_DRIVE: "other"}
     program.suggestions[1]["has_brain"] = True
     program.old_computers = [
-        {"id": "old-1", "name": "Laptop", "this": False, "added": program.ago(500 * DAY), "last_seen": program.ago(2 * DAY), "removed": False},
-        {"id": "old-2", "name": "Desktop", "this": False, "added": program.ago(200 * DAY), "last_seen": program.ago(3 * HOUR), "removed": False},
+        program.new_computer("old-1", "Laptop", added=program.ago(500 * DAY), last_seen=program.ago(2 * DAY)),
+        program.new_computer("old-2", "Desktop", added=program.ago(200 * DAY), last_seen=program.ago(3 * HOUR), added_by=("old-1", "Laptop", program.ago(200 * DAY))),
     ]
     program.known = {
         "claude-code": [
@@ -248,11 +267,13 @@ def friendly():
     program.brains = {ONE_DRIVE: "same", "H:\\Other": "other"}
     program.copied = ago(2 * MINUTE)
     program.computers = [
-        {"id": "computer-1", "name": "Laptop", "this": True, "added": ago(90 * DAY), "last_seen": ago(MINUTE), "removed": False},
-        {"id": "computer-2", "name": "Desktop", "this": False, "added": ago(60 * DAY), "last_seen": ago(3 * HOUR), "removed": False},
-        {"id": "computer-3", "name": "Old laptop", "this": False, "added": ago(400 * DAY), "last_seen": ago(91 * DAY), "removed": True},
+        program.new_computer("computer-1", "Laptop", added=ago(90 * DAY), this=True, added_by=("computer-3", "Old laptop", ago(90 * DAY))),
+        program.new_computer("computer-2", "Desktop", added=ago(60 * DAY), last_seen=ago(3 * HOUR), added_by=("computer-1", "Laptop", ago(60 * DAY))),
+        program.new_computer("computer-3", "Old laptop", added=ago(400 * DAY), last_seen=ago(91 * DAY), removed_by=("computer-1", "Laptop", ago(89 * DAY))),
     ]
+    program.removed_by = [{"id": "computer-2", "name": "Desktop", "at": ago(2 * HOUR)}]
     program.old_computers = [{**one, "this": False} for one in program.computers if not one["removed"]]
+    program.old_removed = [one for one in program.computers if one["removed"]]
 
     add("instruction", "personal", "Ask before deleting files", "Ask me before you delete a file or a folder. Moving to the trash is fine.", person(), ago(80 * DAY), tags=["safety"])
     add("fact", "personal", "My time zone", "I live in Lisbon. Write dates as day, month, year, and use the 24-hour clock.", person(), ago(79 * DAY))
@@ -314,6 +335,27 @@ def friendly():
 
 # ---- hostile ----
 
+def quarrel(program):
+    """Somebody has found the tablet. They have removed the desktop with it, let in a phone, and made a new kit. The desktop
+    has removed the tablet as well. Now the person has to decide."""
+    ago = program.ago
+    by_desktop, by_tablet = ("computer-2", "Desktop", ago(2 * HOUR)), ("computer-4", "Tablet", ago(3 * HOUR))
+    program.need_computer("computer-2").update(removed=True, contested=True, removed_by=dict(zip(("id", "name", "at"), by_tablet)))
+    program.computers += [
+        program.new_computer("computer-4", "Tablet", ago(40 * DAY), ago(HOUR), added_by=("computer-1", "Laptop", ago(40 * DAY)), removed_by=by_desktop, contested=True),
+        program.new_computer("computer-5", "Phone", ago(HOUR), ago(HOUR), added_by=("computer-4", "Tablet", ago(HOUR))),
+    ]
+    phone = {"id": "computer-5", "name": "Phone"}
+    program.deeds["computer-4"] = {
+        "added": [{**phone, "at": ago(HOUR)}],
+        "removed": [{"id": "computer-2", "name": "Desktop", "at": ago(3 * HOUR)}],
+        "kits": [ago(HOUR)],
+        "changes": 3,
+        "out": [phone],
+    }
+    program.notices = [CONTESTED]
+
+
 SCRIPT = "<script>window.hacked = 'script'</script>"
 PICTURE = "<img src=x onerror=\"window.hacked = 'picture'\">"
 FRAME = "<iframe srcdoc=\"<script>parent.hacked = 'frame'</script>\"></iframe>"
@@ -342,10 +384,24 @@ def hostile():
     program = Program()
     ago = program.ago
     program.computer["name"] = PICTURE
+    # Every fifth one was removed, and the one after it is in a quarrel.
     program.computers = [
-        {"id": f"computer-{n}", "name": title, "this": n == 0, "added": ago(n * DAY), "last_seen": None if n % 2 else ago(n * HOUR), "removed": n % 5 == 4}
+        program.new_computer(
+            f"computer-{n}",
+            title,
+            added=ago(n * DAY),
+            last_seen=None if n % 2 else ago(n * HOUR),
+            this=n == 0,
+            added_by=("computer-0", TITLES[0], ago(n * DAY)),
+            removed_by=("computer-1", TITLES[n - 1], ago(n * HOUR)) if n and n % 5 in (0, 4) else None,
+            contested=n > 0 and n % 5 == 0,
+        )
         for n, title in enumerate(TITLES)
     ]
+    program.removed_by = [{"id": f"computer-{n}", "name": title, "at": ago(n * HOUR)} for n, title in enumerate(TITLES)]
+    touched = [{"id": f"computer-{n}", "name": title, "at": ago(n * HOUR)} for n, title in enumerate(TITLES) if n > 1]
+    out = [{"id": one["id"], "name": one["name"]} for one in touched[::2]]
+    program.deeds["computer-1"] = {"added": touched[::3], "removed": touched[1::2], "kits": [ago(HOUR)], "changes": 99_999, "out": out}
     program.agents = [
         {
             **an_agent((f"agent-{n}", title), ".claude", connected=n % 2 == 0, last_used=ago(n * HOUR), outdated=n % 3 == 0),
@@ -432,7 +488,7 @@ def hostile_new():
         one["connected"] = False
         one["options"] = None
     program.brains = {s["place"]["path"]: "same" for s in program.suggestions if s["has_brain"]}
-    program.old_computers = [{**one, "id": title, "this": False, "removed": False} for one, title in zip(program.computers, TITLES)]
+    program.old_computers = [{**one, "id": title, "this": False, "removed": False, "removed_by": None, "contested": False} for one, title in zip(program.computers, TITLES)]
     program.computers = program.computers[:1]
     program.missing = [TITLES, []]
     program.unread = [True, False]
@@ -441,4 +497,4 @@ def hostile_new():
 
 SCENES = {"new": new, "empty": empty, "friendly": friendly, "hostile": hostile, "hostile-new": hostile_new}
 
-__all__ = ["SCENES", "Problem", "empty", "friendly", "hostile", "hostile_new", "new"]
+__all__ = ["SCENES", "Problem", "empty", "friendly", "hostile", "hostile_new", "new", "quarrel"]

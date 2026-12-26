@@ -114,6 +114,12 @@ def test_dialogs(hostile):
     hostile.button("Remove: ", exact=False).first.click()
     hostile.sees("Remove this computer?")
     hostile.is_tidy()
+    hostile.dialog.get_by_role("checkbox").first.check()
+    hostile.sees("These computers are then out too:")
+    hostile.is_tidy()
+    hostile.click("Remove it")
+    hostile.news(f"{TITLES[1]} is removed.")
+    hostile.is_tidy()
 
 
 def test_adding_a_computer_with_a_hostile_name(hostile):
@@ -182,13 +188,16 @@ def test_set_up_with_hostile_names(open_app):
     app.page.locator(".weather").first.wait_for()
 
 
-def test_a_removed_computer_with_hostile_agents(open_app):
+@pytest.mark.parametrize("phase", ["removed", "contested"])
+def test_a_removed_computer_with_hostile_agents(open_app, phase):
     def prepare(app):
-        app.program.phase = "removed"
+        app.program.phase = phase
         for one in app.program.agents:
             one["problem"] = {"code": "agent_file", "message": f"{PICTURE} is not as expected.", "hint": SCRIPT}
 
     app = open_app("hostile", prepare=prepare)
+    app.sees(f"{PICTURE} removed it on")
+    app.is_tidy()
     app.click("Take Mytopus out of my agents")
     app.click("Take it out")
     expect(app.page.get_by_role("alert").first).to_contain_text(SCRIPT)

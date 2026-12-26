@@ -35,7 +35,8 @@ class App extends Part {
 
   async changed() {
     const isReady = live.state?.phase === 'ready';
-    if (isReady && this.settingUp === 'again' && !this.setup.hasBegun) {
+    // The brain here was locked, or this computer was shut out, and that is over by itself.
+    if (isReady && this.settingUp && this.settingUp !== 'start' && !this.setup.hasBegun) {
       this.settingUp = null;
       tell(t('setup.again.works'));
     }

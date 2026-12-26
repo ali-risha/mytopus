@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from mock.contract import ERROR_CODES, METHODS, check_answer, check_request, differences
-from mock.data import GOOGLE_DRIVE, SCENES, friendly, new
+from mock.data import GOOGLE_DRIVE, SCENES, friendly, new, quarrel
 from mock.program import EVERYTHING, Problem
 
 CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "app-api.md"
@@ -14,10 +14,11 @@ FOLDER = {"type": "folder", "path": "D:\\Somewhere"}
 
 
 def test_every_method_of_the_document_is_known():
-    """The table of methods in docs/app-api.md and the shapes in contract.py name the same methods."""
+    """The tables of methods in docs/app-api.md and the shapes in contract.py name the same methods."""
     text = CONTRACT.read_text(encoding="utf-8")
-    in_document = set(re.findall(r"^\|\s*`([a-z]+(?:\.[a-z_]+)?)`", text, re.MULTILINE))
-    assert in_document, "The document has no tables of methods any more, so this test must be changed."
+    tables = re.findall(r"^\| Method \|.*\n((?:\|.*\n)+)", text, re.MULTILINE)
+    assert tables, "The document has no tables of methods any more, so this test must be changed."
+    in_document = set(re.findall(r"^\|\s*`([a-z]+(?:\.[a-z_]+)?)`", "".join(tables), re.MULTILINE))
     assert set(METHODS) == in_document
 
 
@@ -117,6 +118,58 @@ def test_a_whole_life():
     assert program.call("items.list", {}) == memory
     assert [computer["name"] for computer in program.call("computers.list", {})["computers"]] == ["Laptop"]
     assert program.call("copy.get", {})["place"] is None
+    assert program.complaints == []
+
+
+def test_computers_that_shut_out_each_other():
+    program = friendly()
+    quarrel(program)
+    seen = program.call("computers.look", {"id": "computer-4"})
+    assert (seen["out"], seen["back"], seen["changes"], seen["by"]) == ([], [], 0, "this")
+    seen = program.call("computers.look", {"id": "computer-4", "back": ["computer-2"]})
+    assert ([one["name"] for one in seen["out"]], seen["changes"]) == (["Phone"], 3)
+    for wrong in ({"id": "nobody"}, {"id": "computer-4", "back": ["computer-3"]}):
+        with pytest.raises(Problem):
+            program.call("computers.remove", wrong)
+    assert program.call("computers.remove", {"id": "computer-4", "back": ["computer-2"]}) == {"told": True}
+    computers = program.call("computers.list", {})["computers"]
+    assert {one["name"] for one in computers if one["removed"]} == {"Old laptop", "Tablet", "Phone"}
+    assert not any(one["contested"] for one in computers)
+    assert program.call("state", {})["notices"] == []
+    assert program.complaints == []
+
+
+@pytest.mark.parametrize("phase", ["removed", "contested"])
+def test_a_computer_that_is_shut_out(phase):
+    program = friendly()
+    program.phase = phase
+    program.after_a_look = [phase, "ready"]
+    state = program.call("state", {})
+    assert (state["removed_by"][0]["name"], state["computer"], state["copy"]["on"]) == ("Desktop", None, True)
+    with pytest.raises(Problem) as problem:
+        program.call("items.list", {})
+    assert problem.value.body["code"] == "not_allowed"
+    assert program.call("computers.look", {"id": "computer-2"})["by"] == "kit"
+    for expected in (phase, "ready"):
+        program.call("copy.now", {})
+        assert program.call("state", {})["phase"] == expected
+    assert program.call("state", {})["removed_by"] == []
+    assert program.complaints == []
+
+
+def test_answers_that_do_not_fit_together():
+    program = new()
+    laptop, desktop = program.old_computers
+    laptop["removed_by"], laptop["removed"] = {"id": desktop["id"], "name": "Desktop", "at": program.now()}, True
+    program.old_computers, program.old_removed = [desktop], [laptop]
+    place = {"type": "folder", "path": GOOGLE_DRIVE}
+    found = program.call("setup.recover_open", {"key": program.key, "place": place})
+    assert ([one["name"] for one in found["computers"]], [one["name"] for one in found["removed"]]) == (["Desktop"], ["Laptop"])
+    with pytest.raises(Problem) as problem:
+        program.call("setup.recover", {"computer_name": "New", "remove": [], "back": [laptop["id"]]})
+    assert (problem.value.body["code"], program.phase) == ("invalid", "new")
+    program.call("setup.recover", {"computer_name": "New", "remove": [desktop["id"]], "back": [laptop["id"]]})
+    assert {one["name"] for one in program.computers if not one["removed"]} == {"New", "Laptop"}
     assert program.complaints == []
 
 
