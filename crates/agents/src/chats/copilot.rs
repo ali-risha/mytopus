@@ -33,7 +33,7 @@ impl ChatReader for Copilot {
         let Some(sessions) = files::below(&base, &["session-state"])? else {
             return Ok(Vec::new());
         };
-        let mut chats: Vec<ChatRef> = Vec::new();
+        let mut chats = Vec::new();
         let mut old = Vec::new();
         for entry in files::entries(&sessions) {
             if !entry.is_folder {
@@ -47,8 +47,7 @@ impl ChatReader for Copilot {
             }
         }
         // A chat that was moved to the new layout can still have its old file.
-        old.retain(|old| !chats.iter().any(|chat| chat.session == old.session));
-        chats.extend(old);
+        let mut chats = files::gather([Ok(chats), Ok(old)])?;
         chats.retain(|chat| is_own(&base, &chat.path));
         Ok(chats)
     }

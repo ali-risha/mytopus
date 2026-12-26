@@ -59,7 +59,7 @@ impl ChatReader for ClaudeCode {
             .flat_map(|project| files::entries(&project.path))
             .filter(|entry| !entry.is_folder)
             .filter_map(|entry| files::chat(session_of(&entry.name)?, &entry.path));
-        Ok(chats.collect())
+        Ok(files::newest(chats.collect()))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {

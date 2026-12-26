@@ -6,7 +6,7 @@
 //! do it. Where the title, the folder and the parent of a chat are stored is less certain, so a
 //! chat is also read without them.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use mytopus_core::chat::Chat;
@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 use super::builder::Builder;
 use super::lines::{self, Collector, Line, Lines, Seen};
+use super::protobuf::{Field, Message};
 use super::text::{self, text_at};
 use super::{database, files, time};
 use crate::{AgentError, ChatReader, ChatRef, Machine};
@@ -68,8 +69,7 @@ impl ChatReader for Antigravity {
 
     fn list(&self, machine: &Machine) -> Result<Vec<ChatRef>, AgentError> {
         let base = machine.dir("GEMINI_HOME", ".gemini");
-        // The same chat can be in the folders of several apps.
-        let mut newest = BTreeMap::new();
+        let mut chats = Vec::new();
         for app in APPS {
             let Some(app) = files::below(&base, &[app])? else {
                 continue;
@@ -83,15 +83,13 @@ impl ChatReader for Antigravity {
                     let title = files::fingerprint(title.as_bytes());
                     chat.stamp = format!("{}-{title}", chat.stamp);
                 }
-                let changed = files::changed(&chat.path);
-                let place = newest.entry(chat.session.clone()).or_insert((None, None));
-                if place.1.is_none() || place.0 < changed {
-                    *place = (changed, Some(chat));
-                }
+                chats.push(chat);
             }
         }
-        let chats = newest.into_values().filter_map(|(_, chat)| chat);
-        Ok(chats.filter(|chat| is_own(&base, chat)).collect())
+        // The same chat can be in the folders of several apps.
+        let mut chats = files::newest(chats);
+        chats.retain(|chat| is_own(&base, chat));
+        Ok(chats)
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
@@ -146,9 +144,12 @@ fn titles(base: &Path, app: &Path) -> HashMap<String, String> {
         let mut titles = HashMap::new();
         let columns = database.columns("conversation_summaries")?;
         if columns.have(&["conversation_id", "title"]) {
-            let query = "SELECT conversation_id, substr(title, 1, 1000)
-                         FROM conversation_summaries LIMIT 200000";
-            database.each(query, [], |row| {
+            let query = format!(
+                "SELECT {}, substr(title, 1, 1000) FROM conversation_summaries LIMIT {}",
+                columns.id("conversation_id"),
+                database::MOST_CHATS
+            );
+            database.each(&query, [], |row| {
                 if let (Some(id), Some(title)) = (database::text(row, 0), database::text(row, 1)) {
                     titles.insert(id, title);
                 }
@@ -171,7 +172,7 @@ fn folder_in_history(base: &Path, app: &Path, session: &str) -> Option<String> {
             && text_at(&entry, "/conversationId") == Some(session)
             && let Some(folder) = text_at(&entry, "/workspace")
         {
-            return Some(path_of(folder));
+            return Some(files::folder_of(folder));
         }
     }
     None
@@ -206,30 +207,20 @@ impl Origin {
         Some(Self::from(&data.ok()???))
     }
 
-    /// The data is a message in the format Protocol Buffers. Its field 5 is the id of the chat
-    /// that started this one, and field 1 describes the folder.
+    /// Field 5 of the data is the id of the chat that started this one, and field 1 describes
+    /// the folder.
     fn from(data: &[u8]) -> Self {
-        let mut origin = Self {
-            parent: None,
-            folder: None,
-        };
-        for (number, value) in fields(data) {
-            match number {
-                5 => {
-                    let id = std::str::from_utf8(value).ok().filter(|id| is_uuid(id));
-                    origin.parent = id.map(ToString::to_string);
-                }
-                1 => {
-                    let addresses = fields(value).into_iter();
-                    let folder = addresses
-                        .filter_map(|(_, value)| std::str::from_utf8(value).ok())
-                        .find(|text| text.starts_with("file://"));
-                    origin.folder = folder.map(path_of);
-                }
-                _ => {}
-            }
+        let data = Message::new(data);
+        let place = data.message(1);
+        let mut addresses = place.fields().iter().filter_map(|(_, field)| match field {
+            Field::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
+            Field::Number(_) => None,
+        });
+        let folder = addresses.find(|text| text.starts_with("file://"));
+        Self {
+            parent: Some(data.text(5)).filter(|id| is_uuid(id)),
+            folder: folder.map(files::folder_of),
         }
-        origin
     }
 }
 
@@ -239,69 +230,6 @@ fn is_uuid(text: &str) -> bool {
             8 | 13 | 18 | 23 => byte == b'-',
             _ => byte.is_ascii_hexdigit(),
         })
-}
-
-/// The texts and nested messages in a Protocol Buffers message, with their field numbers. Stops
-/// where the data makes no sense.
-fn fields(mut data: &[u8]) -> Vec<(u64, &[u8])> {
-    let mut found = Vec::new();
-    while let Some((key, rest)) = varint(data) {
-        let part = match key & 7 {
-            0 => varint(rest).map(|(_, rest)| (None, rest)),
-            1 => rest.split_at_checked(8).map(|(_, rest)| (None, rest)),
-            2 => varint(rest).and_then(|(length, rest)| {
-                let (value, rest) = rest.split_at_checked(usize::try_from(length).ok()?)?;
-                Some((Some(value), rest))
-            }),
-            5 => rest.split_at_checked(4).map(|(_, rest)| (None, rest)),
-            _ => None,
-        };
-        let Some((value, rest)) = part else { break };
-        found.extend(value.map(|value| (key >> 3, value)));
-        data = rest;
-    }
-    found
-}
-
-/// A number of variable length: seven bits per byte, the lowest first.
-fn varint(data: &[u8]) -> Option<(u64, &[u8])> {
-    let mut number = 0;
-    for (place, byte) in data.iter().take(10).enumerate() {
-        number |= u64::from(byte & 0x7F) << (7 * place);
-        if byte & 0x80 == 0 {
-            return Some((number, data.get(place + 1..)?));
-        }
-    }
-    None
-}
-
-/// A folder from an address such as `file:///C:/Users/Ana%20M`. Anything else stays as it is.
-fn path_of(address: &str) -> String {
-    let Some(path) = address.strip_prefix("file://") else {
-        return address.to_string();
-    };
-    let mut bytes = Vec::new();
-    let mut rest = path.as_bytes();
-    while let [first, after @ ..] = rest {
-        let code = match rest {
-            [b'%', a, b, ..] => std::str::from_utf8(&[*a, *b])
-                .ok()
-                .and_then(|code| u8::from_str_radix(code, 16).ok()),
-            _ => None,
-        };
-        bytes.push(code.unwrap_or(*first));
-        rest = match code {
-            Some(_) => after.get(2..).unwrap_or_default(),
-            None => after,
-        };
-    }
-    let path = String::from_utf8_lossy(&bytes).into_owned();
-    match path.as_bytes() {
-        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => {
-            path.trim_start_matches('/').replace('/', "\\")
-        }
-        _ => path,
-    }
 }
 
 struct Reading {
@@ -424,16 +352,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn addresses_become_folders() {
-        assert_eq!(path_of("file:///home/ana/B%C3%BCcher"), "/home/ana/Bücher");
-        assert_eq!(path_of("file:///c%3A/Users/Ana%20M"), r"c:\Users\Ana M");
-        assert_eq!(path_of("file:///a%2"), "/a%2");
-        assert_eq!(path_of("file:///100%/%zz"), "/100%/%zz");
-        assert_eq!(path_of("/plain/path"), "/plain/path");
-    }
-
-    #[test]
-    fn damaged_protocol_buffers_do_no_harm() {
+    fn a_damaged_origin_names_no_parent() {
         let message = [&[0x2A, 36][..], b"0f0f0f0f-1111-4222-8333-444455556666"].concat();
         let parent = Origin::from(&message).parent;
         assert_eq!(
@@ -443,11 +362,6 @@ mod tests {
         for end in 0..message.len() {
             assert_eq!(Origin::from(&message[..end]).parent, None);
         }
-        assert!(fields(&[0xFF; 50]).is_empty());
-        assert!(fields(&[0x0A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]).is_empty());
-        assert_eq!(
-            fields(&[0x08, 5, 0x12, 1, b'x', 0x1D, 1, 2, 3, 4]),
-            [(2, &b"x"[..])]
-        );
+        assert_eq!(Origin::from(&[0x2A, 1, b'x']).parent, None);
     }
 }

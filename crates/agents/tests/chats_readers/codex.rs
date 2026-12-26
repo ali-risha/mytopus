@@ -221,19 +221,19 @@ fn the_beginning_in_an_earlier_file_is_included() {
     );
 
     // Files that refer to each other in a circle, and a beginning that is gone.
-    home.write(
-        &format!("{DAY}/rollout-2026-05-01T08-00-00-a.jsonl"),
-        [meta("a", &base("r2", 9)), user("one")].join("\n"),
-    );
-    assert!(said(&home.read_one(AGENT)).contains(&"user: four".to_string()));
+    let note = "mytopus: Mytopus could not read the beginning of this chat.";
+    for id in ["r2", "r1"] {
+        home.write(
+            &format!("{DAY}/rollout-2026-05-01T08-00-00-a.jsonl"),
+            [meta("a", &base(id, 9)), user("one")].join("\n"),
+        );
+        assert_eq!(
+            said(&home.read_one(AGENT)),
+            [note, "user: one", "user: three", "user: four"]
+        );
+    }
     fs::remove_file(home.path(&format!("{DAY}/rollout-2026-05-01T09-00-00-a_r1.jsonl"))).unwrap();
-    assert_eq!(
-        said(&home.read_one(AGENT)),
-        [
-            "mytopus: Mytopus could not read the beginning of this chat.",
-            "user: four"
-        ]
-    );
+    assert_eq!(said(&home.read_one(AGENT)), [note, "user: four"]);
 }
 
 #[test]

@@ -260,8 +260,6 @@ fn an_unknown_database_is_reported() {
     let agent = home.database(DATABASE, &sample(AGENT, "new.sql"));
     let chat = &home.list(AGENT)[0];
     agent.execute_batch("DELETE FROM session_v2;").unwrap();
-    assert!(matches!(
-        home.read(AGENT, chat),
-        Err(AgentError::Unknown { .. })
-    ));
+    let error = home.read(AGENT, chat).unwrap_err();
+    assert!(matches!(error, AgentError::Changed(_)), "{error}");
 }

@@ -14,12 +14,14 @@ mod builder;
 mod claude_code;
 mod codex;
 mod copilot;
+mod cursor;
 mod database;
 mod dsh;
 mod files;
 mod hermes;
 mod lines;
 mod opencode;
+mod protobuf;
 mod text;
 mod time;
 
@@ -34,6 +36,7 @@ pub fn all() -> Vec<Box<dyn ChatReader>> {
         Box::new(hermes::Hermes),
         Box::new(dsh::Dsh),
         Box::new(copilot::Copilot),
+        Box::new(cursor::Cursor),
         Box::new(opencode::OpenCode),
     ]
 }

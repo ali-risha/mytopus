@@ -1,4 +1,4 @@
-use crate::support::{Home, assert_nothing_hidden, facts, said, sample};
+use crate::support::{Home, assert_nothing_hidden, facts, make_older, said, sample};
 
 const AGENT: &str = "claude-code";
 const FOLDER: &str = ".claude/projects/-home-sara-B-ckerei";
@@ -90,6 +90,18 @@ fn only_chats_of_the_person_are_listed() {
     home.write(".claude/projects/four.jsonl", line);
     home.write(".claude/projects/other/five.jsonl", line);
     assert_eq!(home.sessions(AGENT), ["five", "one"]);
+}
+
+#[test]
+fn a_chat_in_two_projects_is_listed_once() {
+    let home = Home::new();
+    let write = |project: &str, text: &str| {
+        let line = format!(r#"{{"type":"user","message":{{"role":"user","content":"{text}"}}}}"#);
+        home.write(&format!(".claude/projects/{project}/one.jsonl"), line)
+    };
+    write("a", "new");
+    make_older(&write("b", "old"));
+    assert_eq!(said(&home.read_one(AGENT)), ["user: new"]);
 }
 
 #[test]

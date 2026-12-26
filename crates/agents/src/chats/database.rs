@@ -17,6 +17,7 @@ use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
@@ -36,12 +37,18 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// From this try on, a database that can't be read beside the agent is copied instead.
 const COPY_FROM: u32 = 3;
 
-/// Largest database that is copied. SQLite never keeps data at this position, but locks it, and
-/// Windows then refuses to read it.
-const MOST_COPIED: u64 = 1024 * 1024 * 1024;
+/// Largest database that is copied. Every chat that is read needs a new copy, so that must not
+/// take long.
+const MOST_COPIED: u64 = 256 * 1024 * 1024;
+
+/// Longest time for one visit to a database. Even one with many gigabytes needs only a few
+/// seconds. But a database can be built so that a query would go on for years.
+const LONGEST_VISIT: Duration = Duration::from_secs(5 * 60);
 
 /// Largest single value that is read, in bytes. A message with pictures in it can be large.
 const LARGEST_VALUE: usize = 64 * 1024 * 1024;
+/// Longest id, in bytes. The ids of all chats are in memory at the same time.
+const LONGEST_ID: usize = 800;
 /// Most chats that are looked at in one database.
 pub const MOST_CHATS: usize = 200_000;
 
@@ -149,7 +156,7 @@ impl State {
 }
 
 /// The path of a file that SQLite keeps beside a database.
-fn beside(path: &Path, end: &str) -> PathBuf {
+pub fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(end);
     PathBuf::from(name)
@@ -235,13 +242,12 @@ fn is_damage(error: &rusqlite::Error) -> bool {
 }
 
 fn explain(path: &Path, error: &rusqlite::Error) -> AgentError {
-    match is_damage(error) {
-        true => files::unknown(
-            path,
-            "the database is damaged or was made by an unknown version",
-        ),
-        false => busy(path),
-    }
+    let why = match error.sqlite_error_code() {
+        Some(ErrorCode::OperationInterrupted) => "reading the database takes far too long",
+        _ if is_damage(error) => "the database is damaged or was made by an unknown version",
+        _ => return busy(path),
+    };
+    files::unknown(path, why)
 }
 
 fn busy(path: &Path) -> AgentError {
@@ -302,7 +308,32 @@ impl Database {
     /// Runs `work` in one transaction, so that all its queries see the same state.
     fn run<T>(&self, work: impl Fn(&Self) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
         let _transaction = self.connection.unchecked_transaction()?;
-        work(self)
+        self.within(LONGEST_VISIT, work)
+    }
+
+    /// Runs `work`, but stops its queries when the time is over.
+    fn within<T>(
+        &self,
+        time: Duration,
+        work: impl Fn(&Self) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let query = self.connection.get_interrupt_handle();
+        let (working, end) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            let watch = move || {
+                let mut pause = time;
+                // This only stops the query that runs at this moment, so it is repeated.
+                while end.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                    query.interrupt();
+                    pause = PAUSE;
+                }
+            };
+            // If the computer can't start one more thread, the work is done without a limit.
+            let _ = thread::Builder::new().spawn_scoped(scope, watch);
+            let result = work(self);
+            drop(working);
+            result
+        })
     }
 
     /// The columns of a table, or none if there is no such table. Agents add columns over time,
@@ -320,6 +351,19 @@ impl Database {
             })?;
         }
         Ok(Columns(names))
+    }
+
+    /// Whether a table has these columns, and values can be looked up by `key`. In a table that
+    /// was made to waste time, SQLite would have to go through all rows each time.
+    pub fn is_store(&self, table: &str, key: &str, value: &str) -> rusqlite::Result<bool> {
+        if !self.columns(table)?.have(&[key, value]) {
+            return Ok(false);
+        }
+        let index =
+            "SELECT 1 FROM pragma_index_list(?1) AS list, pragma_index_info(list.name) AS part
+                     WHERE list.\"unique\" = 1 AND list.partial = 0
+                     AND part.seqno = 0 AND part.name = ?2";
+        Ok(self.one(index, [table, key], |_| Ok(()))?.is_some())
     }
 
     /// Whether nothing was ever stored in it.
@@ -348,7 +392,8 @@ impl Database {
             let _ = write!(values, ", {function}(\"{column}\")");
         }
         let query = format!(
-            "SELECT \"{chat}\", {values} FROM \"{table}\" GROUP BY \"{chat}\" LIMIT {MOST_CHATS}"
+            "SELECT {}, {values} FROM \"{table}\" GROUP BY \"{chat}\" LIMIT {MOST_CHATS}",
+            columns.id(chat)
         );
         self.each(&query, [], |row| {
             if let Some(chat) = text(row, 0) {
@@ -407,11 +452,28 @@ impl Columns {
             false => "NULL".to_string(),
         }
     }
+
+    /// SQL for a column with ids. It gives `NULL` instead of a value that is too long for that.
+    pub fn id(&self, name: &str) -> String {
+        match self.have(&[name]) {
+            true => id(&format!("\"{name}\"")),
+            false => "NULL".to_string(),
+        }
+    }
 }
 
 /// SQL that gives `NULL` instead of a value that is too large to be read safely.
 pub fn limited(value: &str) -> String {
-    format!("CASE WHEN octet_length({value}) <= {LARGEST_VALUE} THEN {value} END")
+    at_most(LARGEST_VALUE, value)
+}
+
+/// SQL that gives `NULL` instead of a value that is too long for an id.
+pub fn id(value: &str) -> String {
+    at_most(LONGEST_ID, value)
+}
+
+fn at_most(bytes: usize, value: &str) -> String {
+    format!("CASE WHEN octet_length({value}) <= {bytes} THEN {value} END")
 }
 
 /// The path as SQLite wants it when there are parameters. Everything unusual is written as a
@@ -773,6 +835,46 @@ mod tests {
     }
 
     #[test]
+    fn a_query_without_end_is_stopped() {
+        let connection = Connection::open_in_memory().unwrap();
+        let database = Database { connection };
+        let endless =
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT max(x) FROM n";
+        let count = || database.one(endless, [], |row| row.get::<_, i64>(0));
+        // Neither the first query nor another one after it may run on.
+        let error = database.within(PAUSE, |_| count().or_else(|_| count()));
+        let error = explain(Path::new("a.db"), &error.unwrap_err());
+        assert!(error.to_string().contains("far too long"), "{error}");
+        let short = database.within(PAUSE, |database| {
+            database.one("SELECT 5", [], |row| row.get::<_, i64>(0))
+        });
+        assert_eq!(short.unwrap(), Some(5));
+    }
+
+    #[test]
+    fn a_store_needs_an_index() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE a(key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+                 CREATE TABLE b(key TEXT PRIMARY KEY, value BLOB);
+                 CREATE TABLE c(key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
+                 CREATE TABLE d(key TEXT, value BLOB);
+                 CREATE TABLE e(key TEXT, value BLOB, UNIQUE (value, key));
+                 CREATE TABLE f(key TEXT, value BLOB);
+                 CREATE UNIQUE INDEX part ON f(key) WHERE value = 1;",
+            )
+            .unwrap();
+        let database = Database { connection };
+        let found = ["a", "b", "c", "d", "e", "f", "g"].map(|table| {
+            let is_store = database.is_store(table, "key", "value");
+            is_store.unwrap()
+        });
+        assert_eq!(found, [true, true, true, false, false, false, false]);
+        assert!(!database.is_store("a", "key", "data").unwrap());
+    }
+
+    #[test]
     fn counts_follow_the_rows_of_each_chat() {
         let connection = Connection::open_in_memory().unwrap();
         let database = Database { connection };
@@ -793,6 +895,9 @@ mod tests {
         assert_eq!(counts()["b"], before["b"]);
         run("INSERT INTO t VALUES ('b', 1);");
         assert_ne!(counts()["b"], before["b"]);
+        // No id is that long.
+        run("INSERT INTO t VALUES (hex(zeroblob(1000)), 1);");
+        assert_eq!(counts().len(), 2);
     }
 
     #[test]

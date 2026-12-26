@@ -36,10 +36,10 @@ impl ChatReader for Dsh {
             .filter(|folder| !folder.name.contains("~deleting-"))
             .filter_map(|folder| {
                 let session = decoded(&folder.name).unwrap_or(folder.name);
-                let chat = newest(&session, files::entries(&folder.path))?;
+                let chat = newest_format(&session, files::entries(&folder.path))?;
                 is_own(&base, &chat.path).then_some(chat)
             });
-        Ok(chats.collect())
+        Ok(files::newest(chats.collect()))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
@@ -67,7 +67,7 @@ fn decoded(name: &str) -> Option<String> {
 
 /// The file with the newest format. When the program is updated, it writes a new file and leaves
 /// the old one where it is.
-fn newest(session: &str, entries: Vec<files::Entry>) -> Option<ChatRef> {
+fn newest_format(session: &str, entries: Vec<files::Entry>) -> Option<ChatRef> {
     let version = |entry: &files::Entry| {
         let name = entry.name.strip_prefix("session.")?;
         let name = name.strip_suffix(".zstd").unwrap_or(name);

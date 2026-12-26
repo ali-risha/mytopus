@@ -1,0 +1,10 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Friday, May 1, 2026, 10:00 AM (UTC+2)</timestamp>\n<system_reminder>INJECTED</system_reminder>\n<user_query>\nWhich bus goes to the sea? 🚌\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"I will look.\n\n[REDACTED]"},{"type":"tool_use","id":"t1","name":"Read","input":{"path":"/home/sara/bus.txt"}},{"type":"tool_use","name":"Shell","input":{"command":"date"}}]}}
+{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"INJECTED: this is not how the person writes"}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"INJECTED: a summary of what happened before"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"[REDACTED]"},{"type":"thinking","thinking":"HIDDEN"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Bus 12. الحافلة ١٢"}]}}
+{"type":"turn_ended","status":"success"}
+{"type":"something new","text":"PROGRAM"}
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Friday, May 1, 2026, 10:05 AM</timestamp>\n<user_query>And back?</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"half writ
