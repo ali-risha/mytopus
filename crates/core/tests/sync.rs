@@ -142,13 +142,13 @@ fn the_person_can_say_no_to_a_new_computer() {
     let remote = Memory::default();
     let (mut a, _) = Computer::first("A");
     a.sync(&remote);
-    let invitation = Invitation::new(&remote).unwrap();
+    let mut invitation = Invitation::new(&remote, a.opened.store.key().clone()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let keychain = in_file(dir.path());
     let mut joining = Joining::new(invitation.code().clone(), "Strange\n\u{7}computer");
     joining.step(dir.path(), &*keychain, &remote).unwrap();
-    let request = invitation.request(&remote).unwrap().unwrap();
-    assert_eq!(request.name, "Strange computer");
+    let guest = invitation.guest(&remote).unwrap().unwrap();
+    assert_eq!(guest.name(), "Strange computer");
     invitation.refuse(&remote).unwrap();
     let step = joining.step(dir.path(), &*keychain, &remote).unwrap();
     assert!(matches!(step, Step::Refused));

@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::brain::{Closed, is_member};
+use crate::computers::{Compared, check_number};
 use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{Kit, NewKit, NewKitAnswer, read_key};
@@ -79,9 +80,11 @@ pub(crate) struct JoinRequest {
     put_aside: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct JoinState {
     state: &'static str,
+    /// The number that the other computer has to show as well.
+    check: Option<String>,
 }
 
 /// This computer waits for another one to let it in.
@@ -93,6 +96,16 @@ pub(crate) struct Join {
     put_aside: bool,
     /// How it ended, if it did.
     end: Option<&'static str>,
+}
+
+impl Join {
+    fn state(&self, state: &'static str) -> JoinState {
+        let check = match self.end {
+            None => self.joining.number(),
+            Some(_) => None,
+        };
+        JoinState { state, check }
+    }
 }
 
 /// The name of this computer in its system settings.
@@ -283,14 +296,17 @@ impl Inner {
         let place = place::settle(request.place, &self.places)?;
         self.may_set_up(request.put_aside)?;
         let remote = open_existing(&place, request.secret.clone(), home)?;
-        *hold(&self.joining) = Some(Join {
+        let join = Join {
             joining: Joining::new(code, &request.computer_name),
             place,
             secret: request.secret,
             remote,
             put_aside: request.put_aside,
             end: None,
-        });
+        };
+        let mut slot = hold(&self.joining);
+        *hold(&self.joining_seen) = Some(join.state("waiting"));
+        *slot = Some(join);
         Ok(())
     }
 
@@ -298,19 +314,37 @@ impl Inner {
     /// that ask in the meantime get an answer at once.
     pub(crate) fn setup_join_status(&self) -> Answer<JoinState> {
         let Ok(mut slot) = self.joining.try_lock() else {
-            return Ok(JoinState { state: "waiting" });
+            return hold(&self.joining_seen).clone().ok_or_else(not_joining);
         };
-        let Some(join) = &mut *slot else {
-            return Err(
-                ApiError::new(Code::NotReady, "This computer is not joining a brain.")
-                    .hint("Enter the code from your other computer again."),
-            );
-        };
+        let join = slot.as_mut().ok_or_else(not_joining)?;
+        let state = self.join_step(join)?;
+        *hold(&self.joining_seen) = Some(state.clone());
+        Ok(state)
+    }
+
+    /// What the person says after they have compared the numbers of both computers.
+    pub(crate) fn setup_join_answer(&self, answer: Compared) -> Answer<()> {
+        let mut slot = hold(&self.joining);
+        let join = slot.as_mut().filter(|join| join.end.is_none());
+        let join = join.ok_or_else(not_joining)?;
+        if !answer.yes {
+            join.end = Some("refused");
+            // Here it is over in any case. If this does not arrive, the person can still say no on
+            // the other computer.
+            let _ = join.joining.stop(&*join.remote);
+            return Ok(());
+        }
+        check_number(answer.check.as_deref(), join.joining.number())?;
+        join.joining.say_yes(&answer.check.unwrap_or_default());
+        Ok(())
+    }
+
+    fn join_step(&self, join: &mut Join) -> Answer<JoinState> {
         if let Some(state) = join.end {
-            return Ok(JoinState { state });
+            return Ok(join.state(state));
         }
         let _lock = match self.hold_setup(Duration::ZERO) {
-            Err(e) if e.code == Code::Busy => return Ok(JoinState { state: "waiting" }),
+            Err(e) if e.code == Code::Busy => return Ok(join.state("waiting")),
             other => other?,
         };
         // Maybe it was set up in another way in the meantime.
@@ -318,7 +352,8 @@ impl Inner {
         let room = self.room()?;
         let keychain = keychain::open(&self.places.home)?;
         let state = match join.joining.step(&room, &*keychain, &*join.remote)? {
-            Step::Waiting => return Ok(JoinState { state: "waiting" }),
+            Step::Waiting => return Ok(join.state("waiting")),
+            Step::Compare => return Ok(join.state("asking")),
             Step::Done(opened) => {
                 drop(opened);
                 self.move_in(&room)?;
@@ -329,8 +364,13 @@ impl Inner {
             Step::Expired => "expired",
         };
         join.end = Some(state);
-        Ok(JoinState { state })
+        Ok(join.state(state))
     }
+}
+
+fn not_joining() -> ApiError {
+    ApiError::new(Code::NotReady, "This computer is not joining a brain.")
+        .hint("Enter the code from your other computer again.")
 }
 
 /// Rename something that another program may be reading just now.
