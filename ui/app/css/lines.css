@@ -1,0 +1,127 @@
+/* Long texts and differences, line by line. What is new or gone has a sign, not only a colour. */
+
+.lines {
+  display: grid;
+  gap: var(--s2);
+}
+
+.lines ol {
+  tab-size: 4;
+  white-space: pre-wrap;
+}
+
+.lines li {
+  min-block-size: 1.5em;
+}
+
+/* Every line starts at the side where its language starts. */
+.lines .line {
+  display: block;
+}
+
+.lines.page,
+.lines.has-signs {
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.lines.page > ol {
+  padding: var(--s3) var(--s4);
+}
+
+.lines.has-signs > ol {
+  padding-block: var(--s1);
+}
+
+.lines.has-signs li {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  padding-inline-end: var(--s3);
+}
+
+.sign {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-align: center;
+  user-select: none;
+}
+
+.lines .add {
+  background: var(--new-ground);
+}
+
+.lines .add > .sign {
+  color: var(--ok);
+}
+
+.lines .gone {
+  background: var(--gone-ground);
+}
+
+.lines .gone > .sign {
+  color: var(--problem);
+}
+
+/* When everything is new, the colour would only be noise. */
+.lines.all-new .add {
+  background: none;
+}
+
+.lines .skip,
+.lines .gap {
+  padding-block: var(--s1);
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: var(--text-s);
+}
+
+.lines.has-signs .skip {
+  display: block;
+  padding-inline: 1.75rem var(--s3);
+}
+
+.lines li > .button {
+  grid-column: 2;
+  justify-self: start;
+  margin-block: var(--s1);
+}
+
+.lines-rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  background: var(--warn-ground);
+}
+
+.lines-rest > p {
+  display: flex;
+  flex: 1 1 12rem;
+  gap: var(--s2);
+  font-weight: 600;
+}
+
+.changes {
+  display: grid;
+  gap: var(--s4);
+}
+
+.change {
+  display: grid;
+  gap: var(--s2);
+}
+
+.change-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  color: var(--muted);
+}
+
+.change-head .path {
+  color: var(--ink);
+}

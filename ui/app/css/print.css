@@ -1,0 +1,48 @@
+/* On paper: only the content, in black on white. The recovery kit gets a sheet of its own. */
+
+:root {
+  color-scheme: light;
+  --page: #ffffff;
+  --surface: #ffffff;
+  --ink: #000000;
+  --muted: #333333;
+}
+
+.side,
+.topbar,
+.skip,
+.setup-side,
+.setup-main > h1,
+.actions,
+.step-foot,
+.back,
+#news,
+.kit > :not(.kit-sheet) {
+  display: none !important;
+}
+
+.app,
+.setup,
+.kit-sheet {
+  display: block;
+}
+
+.only-print {
+  display: block;
+  margin-block-end: 1rem;
+}
+
+.kit-sheet {
+  padding: 0;
+  border: 0;
+}
+
+.kit-sheet .key {
+  margin-block-end: 1.5rem;
+}
+
+.kit-sheet .qr {
+  inline-size: 7cm;
+  block-size: 7cm;
+  margin-block-end: 1rem;
+}
