@@ -115,6 +115,7 @@ class Program:
         self.token = base64.urlsafe_b64encode(self.dice.randbytes(24)).decode().rstrip("=")
         self.calls = []  # every request: (method, params)
         self.complaints = []  # what was not as in the contract
+        self.problems = []  # every error that was answered: (method, code)
         self.errors = {}  # method: list of problems, one is used up by each call
         self.always = {}  # method: problem for every call
         self.slow = {}  # method: seconds
@@ -277,16 +278,23 @@ class Program:
             if wrong:
                 self.complaints += wrong
                 raise Problem("invalid", "The request makes no sense.")
-            if self.errors.get(method):
-                raise self.errors[method].pop(0)
-            if method in self.always:
-                raise self.always[method]
-            if self.phase != "ready" and method not in self.before_setup:
-                raise Problem("not_ready", "Nothing is set up yet.", "Set up Mytopus first.")
-            answer = getattr(self, "do_" + method.replace(".", "_"))(**params)
-            answer = {} if answer is None else answer
+            try:
+                answer = self.answer(method, params)
+            except Problem as problem:
+                self.problems.append((method, problem.body["code"]))
+                raise
             self.complaints += [f"answer: {d}" for d in check_answer(method, answer)]
             return answer
+
+    def answer(self, method, params):
+        if self.errors.get(method):
+            raise self.errors[method].pop(0)
+        if method in self.always:
+            raise self.always[method]
+        if self.phase != "ready" and method not in self.before_setup:
+            raise Problem("not_ready", "Nothing is set up yet.", "Set up Mytopus first.")
+        answer = getattr(self, "do_" + method.replace(".", "_"))(**params)
+        return {} if answer is None else answer
 
     def called(self, method):
         """The requests for one method, for the tests."""
@@ -419,7 +427,7 @@ class Program:
     def do_items_list(self, area=None, kind=None, query=None, deleted=False, offset=0, limit=50):
         words = (query or "").casefold().split()
         found = []
-        for item_id, item in self.items.items():
+        for item_id, item in reversed(self.items.items()):
             now = self.shown(item)
             if item["kind"] == "area":
                 continue
@@ -611,7 +619,8 @@ class Program:
     # ---- what happened ----
 
     def do_activity_list(self, before=None, limit=20):
-        entries = [e for e in sorted(self.log, key=lambda e: e[0], reverse=True) if before is None or e[0] < before]
+        newest_first = sorted(reversed(self.log), key=lambda e: e[0], reverse=True)
+        entries = [e for e in newest_first if before is None or e[0] < before]
         groups = []
         for at, item_id, version_id in entries:
             item = self.items[item_id]

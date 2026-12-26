@@ -339,6 +339,7 @@ def hostile():
     ]
     program.suggestions = [{"label": title, "place": {"type": "folder", "path": f"C:\\{title}"}, "has_brain": n % 2 == 0} for n, title in enumerate(TITLES)]
     program.place, program.place_label = program.suggestions[0]["place"], PICTURE
+    program.servers = {PICTURE: [{"kind": title, "fingerprint": title} for title in TITLES]}
     program.copied = ago(MINUTE)
     program.copy_problem = {"code": "offline", "message": PICTURE, "hint": SCRIPT}
     program.brain_folder = "C:\\" + "deep\\" * 60 + PICTURE

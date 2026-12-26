@@ -116,7 +116,7 @@ const count = (lines, sign) => lines.reduce((sum, line) => sum + (line.t === sig
 export const isLong = (diff) => diff.length > FIRST_FILES || diff.some(({ lines }) => !isShort(rowsOf(lines)));
 
 /** The number of hidden characters in what is new. */
-export const hiddenIn = (diff) =>
+const hiddenIn = (diff) =>
   diff.reduce((sum, { lines }) => sum + lines.reduce((n, line) => n + (line.t === '-' ? 0 : countHidden(line.s)), 0), 0);
 
 export function hiddenWarning(count) {

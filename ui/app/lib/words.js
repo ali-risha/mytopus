@@ -29,7 +29,7 @@ const COUNTS = new Map([
 export const isArea = (kind) => kind === 'area';
 export const MEMORY_KINDS = [...KINDS.keys()].filter((kind) => !isArea(kind));
 export const kindName = (kind) => (KINDS.has(kind) ? t(KINDS.get(kind)) : t('kind.other'));
-export const kindIcon = (kind) => icon(KINDS.has(kind) ? kind : 'fact');
+const kindIcon = (kind) => icon(KINDS.has(kind) ? kind : 'fact');
 /** "12 facts" */
 export const kindCount = (kind, n) => (COUNTS.has(kind) ? t(COUNTS.get(kind), { n }) : t('count.other', { n }));
 /** Whether a text of this kind is more like a program or a settings file than like prose. */

@@ -41,6 +41,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def refuse(self, status):
         """Like the real program: only a number for everybody who has no business here."""
+        self.server.refused.append((status, self.path))
         self.answer(status, "text/plain", b"")
 
     def do_GET(self):
@@ -88,6 +89,7 @@ class Server(ThreadingHTTPServer):
         self.policy = POLICY
         self.extra = {}  # further files for tests: path to text
         self.is_silent = False  # True: the program answers nothing any more, as if it was closed
+        self.refused = []  # what was not for this program: (status, path)
 
     @property
     def origin(self):
@@ -102,7 +104,7 @@ class Server(ThreadingHTTPServer):
         """A page that is closed in the middle of an answer is no problem."""
 
     def __enter__(self):
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
         return self
 
     def __exit__(self, *args):

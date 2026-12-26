@@ -233,7 +233,7 @@ setInterval(() => {
 }, 30_000);
 
 /** "3 minutes ago". Stays right while the page is open, and shows the full time when pointed at. */
-export class Ago extends Part {
+class Ago extends Part {
   opened() {
     clocks.add(this);
   }
