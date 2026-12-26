@@ -120,3 +120,31 @@ fn webdav_of_rclone() {
     let error = check(&*open_with("wrong".into())).unwrap_err();
     assert!(matches!(error, RemoteError::Denied(_)), "{error}");
 }
+
+#[test]
+fn s3_of_rclone() {
+    let Some(server) = Rclone::serve("s3", |dir, command| {
+        fs::create_dir(dir.join("served").join("my-bucket")).unwrap();
+        command.arg(format!("--auth-key=invented-id,{}", password()));
+    }) else {
+        return;
+    };
+    let open_with = |bucket: &str, secret: String| {
+        let place = Place::S3 {
+            endpoint: format!("http://127.0.0.1:{}", server.port),
+            region: String::new(),
+            bucket: bucket.into(),
+            prefix: "Mein Gehirn 🐙/Mytopus+".into(),
+            access_key_id: "invented-id".into(),
+            path_style: true,
+        };
+        open(&place, Some(Zeroizing::new(secret)), Path::new("-")).unwrap()
+    };
+    contract::run(&|| open_with("my-bucket", password()), Race::TwoComputers);
+    assert_eq!(server.files(), [""; 0]);
+
+    let error = check(&*open_with("my-bucket", "wrong".into())).unwrap_err();
+    assert!(matches!(error, RemoteError::Denied(_)), "{error}");
+    let error = check(&*open_with("other-bucket", password())).unwrap_err();
+    assert!(error.to_string().contains("no bucket called"), "{error}");
+}

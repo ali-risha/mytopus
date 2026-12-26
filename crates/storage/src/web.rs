@@ -7,7 +7,7 @@
 //! - Errors are written for people, and never repeat what the server said.
 
 use std::io::{self, ErrorKind};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -84,6 +84,24 @@ impl Address {
             host,
             port: port.unwrap_or(if https { 443 } else { 80 }),
             path: folders,
+        })
+    }
+
+    /// Can something be put before the name of the server? Not before a number or a name without
+    /// dots. And without encryption we are in a private network, where hardly anybody sets up
+    /// such names.
+    pub(crate) fn can_have_subdomains(&self) -> bool {
+        let is_number = self.host.starts_with('[') || self.host.parse::<Ipv4Addr>().is_ok();
+        self.https && self.host.contains('.') && !is_number
+    }
+
+    /// The same address with `name` before the name of the server.
+    pub(crate) fn subdomain(&self, name: &str) -> Result<Address, RemoteError> {
+        let host = format!("{name}.{}", self.host);
+        check_host(&host)?;
+        Ok(Address {
+            host: host.to_ascii_lowercase(),
+            ..self.clone()
         })
     }
 

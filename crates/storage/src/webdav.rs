@@ -19,6 +19,7 @@ use ureq::http::HeaderValue;
 use zeroize::Zeroizing;
 
 use crate::names::{self, Entry};
+use crate::turns::Turns;
 use crate::web::{self, Address, Answer, Ask, Client, Outcome, Trouble};
 use crate::xml::{self, Malformed};
 
@@ -42,6 +43,7 @@ pub(crate) struct WebDav {
     ready: Mutex<HashSet<String>>,
     /// Folders that were already searched for left-over files.
     cleaned: Mutex<HashSet<String>>,
+    turns: Turns,
 }
 
 impl WebDav {
@@ -56,6 +58,7 @@ impl WebDav {
             login: login(user, password.unwrap_or_default())?,
             ready: Mutex::default(),
             cleaned: Mutex::default(),
+            turns: Turns::default(),
         })
     }
 
@@ -373,6 +376,7 @@ impl Remote for WebDav {
     fn put_new(&self, name: &str, data: &[u8]) -> Result<(), RemoteError> {
         check_name(name)?;
         let taken = || RemoteError::AlreadyExists(name.into());
+        let _turn = self.turns.wait(name);
         // Only saves an upload in vain. The last step makes sure of it.
         let path = self.file_path(name);
         if web::patiently(|| self.is_folder(&path))?.is_some() {
@@ -505,6 +509,7 @@ fn read_items(answer: &[u8]) -> Result<Vec<Item>, Malformed> {
         else {
             return;
         };
+        let text = text.trim();
         match inner {
             [] => is_list = true,
             ["response"] => {

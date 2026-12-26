@@ -21,7 +21,7 @@ pub(crate) struct Tag {
 }
 
 /// Read a whole document. At the end of every element, `visit` gets the path from the outermost
-/// element down to this one, and the text directly inside it.
+/// element down to this one, and the text directly inside it, with all spaces and line ends.
 pub(crate) fn read(xml: &[u8], mut visit: impl FnMut(&[Tag], &str)) -> Result<(), Malformed> {
     let xml = std::str::from_utf8(xml).map_err(|_| Malformed)?;
     let mut reader = NsReader::from_str(xml.trim_start_matches('\u{feff}'));
@@ -46,7 +46,7 @@ pub(crate) fn read(xml: &[u8], mut visit: impl FnMut(&[Tag], &str)) -> Result<()
             }
             Event::End(_) => {
                 let text = texts.pop().ok_or(Malformed)?;
-                visit(&path, text.trim());
+                visit(&path, &text);
                 path.pop();
                 continue;
             }
@@ -90,7 +90,7 @@ mod tests {
                 .iter()
                 .map(|tag| format!("{}{}", if tag.dav { "D:" } else { "" }, tag.name))
                 .collect();
-            found.push((path.join("/"), text.to_string()));
+            found.push((path.join("/"), text.trim().to_string()));
         })?;
         Ok(found)
     }

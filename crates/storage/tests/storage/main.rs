@@ -5,4 +5,6 @@ mod dav_server;
 mod folder;
 mod http;
 mod real_servers;
+mod s3;
+mod s3_server;
 mod webdav;
