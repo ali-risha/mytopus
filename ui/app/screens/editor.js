@@ -37,6 +37,8 @@ export class Editor extends Part {
   constructor(props) {
     super(props);
     const { one, area } = props;
+    /** As it was when the person began. Somebody else can change it meanwhile. */
+    this.one = one;
     this.isNew = !one;
     this.heads = one?.heads;
     this.kind = one?.item.kind ?? 'fact';
@@ -64,7 +66,7 @@ export class Editor extends Part {
 
   /** Whether there is something to lose. */
   get isTouched() {
-    const { one } = this.props;
+    const { one } = this;
     if (!one) return Boolean(this.title.trim() || this.text.trim());
     return (
       this.title !== one.item.title ||
@@ -75,7 +77,8 @@ export class Editor extends Part {
     );
   }
 
-  view({ areas, one }) {
+  view({ areas }) {
+    const { one } = this;
     const isSkill = this.kind === 'skill';
     return h(
       'form',
@@ -165,7 +168,7 @@ export class Editor extends Part {
       toFirstWrong(this.node);
       return;
     }
-    const { one } = this.props;
+    const { one } = this;
     const request = {
       kind: this.kind,
       area: this.area,
@@ -190,7 +193,7 @@ export class Editor extends Part {
 
   /** Somebody else was faster. Show what they did, so that the person can decide. */
   async loadTheirs() {
-    const { id } = this.props.one.item;
+    const { id } = this.one.item;
     try {
       const newest = await call('items.get', { id });
       const { diff } = await call('items.version', { id, version: newest.heads.at(-1) });
@@ -221,7 +224,7 @@ export class Editor extends Part {
           }),
           button(t('editor.changed.theirs'), () => {
             keepSafe(false);
-            this.props.done(this.props.one.item.id);
+            this.props.done(this.one.item.id);
           }),
         ],
       );

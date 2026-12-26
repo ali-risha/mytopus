@@ -4,7 +4,7 @@
 // is gone as soon as this part is taken away.
 
 import { call, saveText } from '../bridge.js';
-import { copyText } from '../lib/copy.js';
+import { clearCopied, copyText } from '../lib/copy.js';
 import { h, Part, pictureAddress } from '../lib/dom.js';
 import { live } from '../lib/live.js';
 import { tell } from '../lib/news.js';
@@ -18,9 +18,15 @@ const KEY = /AGE-SECRET-KEY-PQ-1[02-9AC-HJ-NP-Z]{58}/;
 /** `kit` is from the program. `done()` is called when the person has proved that the kit is saved. */
 export class KitSteps extends Part {
   isChecking = false;
+  /** Whether the key could be in the clipboard. */
+  isCopied = false;
   typed = '';
   wrong = null;
   problem = null;
+
+  closed() {
+    this.clear();
+  }
 
   view({ kit }) {
     return h(
@@ -65,7 +71,7 @@ export class KitSteps extends Part {
         { class: 'actions', key: 'save' },
         button(t('kit.save'), () => this.save(kit), { sign: 'save' }),
         button(t('kit.print'), () => window.print(), { sign: 'print' }),
-        button(t('kit.copy'), () => copyText(kit.key, this.key), { sign: 'copy' }),
+        button(t('kit.copy'), () => this.copy(kit), { sign: 'copy' }),
       ),
       h('p', { class: 'hint', key: 'where' }, t('kit.where')),
       h('div', { class: 'step-foot', key: 'foot' }, button(t('kit.next'), () => this.turn(true), { kind: 'main' })),
@@ -98,6 +104,7 @@ export class KitSteps extends Part {
   }
 
   turn(isChecking) {
+    this.clear();
     this.isChecking = isChecking;
     this.typed = '';
     this.wrong = null;
@@ -108,6 +115,18 @@ export class KitSteps extends Part {
 
   async save({ file_name: name, file_text: text }) {
     if (await saveText(name, text)) tell(t('kit.saved'));
+  }
+
+  async copy({ key }) {
+    this.isCopied = true;
+    if (!(await copyText(key, this.key, t('kit.copied')))) this.isCopied = false;
+  }
+
+  /** The key stays in the clipboard only as long as the person needs it there. */
+  clear() {
+    if (!this.isCopied) return;
+    this.isCopied = false;
+    clearCopied();
   }
 
   async prove() {

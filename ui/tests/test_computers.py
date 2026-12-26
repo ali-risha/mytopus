@@ -229,11 +229,13 @@ def test_new_kit(open_app):
     app.click("Print")
     assert app.page.evaluate("window.printed") == 1
     app.click("Copy")
-    app.news("Copied")
+    app.news("Copied. Paste it into your password manager now. When you go on, the clipboard is cleared.")
     assert app.page.evaluate("navigator.clipboard.readText()") == key
 
     app.expects("recovery.confirm")
     app.click("I have saved it")
+    app.news("The key is out of the clipboard again.")
+    assert app.page.evaluate("navigator.clipboard.readText()") == ""
     app.field("Type the last 6 letters").fill("ABC123")
     app.click("Check")
     app.sees("These aren't the last 6 letters.")
@@ -247,12 +249,42 @@ def test_new_kit(open_app):
     app.is_nowhere(key.removeprefix(KEY_START)[:6])
 
 
+@pytest.mark.parametrize("is_allowed", [True, False])
+def test_a_copied_key_does_not_stay(open_app, is_allowed):
+    """Also when the person goes away. A browser can refuse it, for example if another window is in front of it."""
+
+    def prepare(app):
+        app.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app.server.origin)
+        app.page.add_init_script(
+            """if (navigator.clipboard) {
+              const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+              navigator.clipboard.writeText = async (text) => {
+                if (text === '' && window.mayNotClear) throw new DOMException('Not now', 'NotAllowedError');
+                return write(text);
+              };
+            }"""
+        )
+
+    app = open_app(path="#/computers", prepare=prepare)
+    key = new_kit(app)
+    app.click("Copy")
+    app.news("Copied.")
+    app.page.evaluate("isAllowed => { window.mayNotClear = !isAllowed }", is_allowed)
+    app.link("Home").click()
+    if is_allowed:
+        app.news("The key is out of the clipboard again.")
+    else:
+        app.news("The key is still in the clipboard, where other programs can read it. Copy something else now.")
+    assert app.page.evaluate("navigator.clipboard.readText()") == ("" if is_allowed else key)
+
+
 def test_a_new_kit_that_is_not_saved(computers):
     """Going away leaves the old kit as it is, and nothing of the new one stays in the page."""
     old = computers.program.key
     key = new_kit(computers)
     computers.link("Home").click()
     computers.title("4 things wait for your OK")
+    computers.misses("clipboard")  # nothing was copied, so what the person has in there is left alone
     computers.is_nowhere(key)
     computers.page.go_back()
     computers.title("Make a new recovery kit")
