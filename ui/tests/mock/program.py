@@ -127,7 +127,7 @@ class Program:
         self.revision = 1
         self.computer = {"id": "computer-1", "name": "Laptop"}
         self.kit_saved = True
-        self.before_setup = {name for name in METHODS if name == "state" or name == "copy.check" or name.startswith(("setup.", "settings."))}
+        self.before_setup = {name for name in METHODS if name in ("state", "copy.check", "agents.disconnect_all") or name.startswith(("setup.", "settings."))}
         self.notices = []
         self.brain_folder = "C:\\Users\\sam\\Mytopus"
         self.data_folder = "C:\\Users\\sam\\.mytopus"
@@ -829,6 +829,12 @@ class Program:
         self.need_known(id).update({"connected": False, "options": None})
         self.revision += 1
         return {"notes": []}
+
+    def do_agents_disconnect_all(self):
+        for one in self.agents:
+            one.update({"connected": False, "options": None})
+        self.revision += 1
+        return {"problems": []}
 
     def do_agents_look(self, id):
         self.need_agent(id)
