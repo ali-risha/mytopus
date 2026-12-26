@@ -1,0 +1,144 @@
+"""The pretend program keeps to the contract itself, in every set of invented data. These tests need no browser."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+from mock.contract import ERROR_CODES, METHODS, check_answer, check_request, differences
+from mock.data import SCENES, friendly, new
+from mock.program import EVERYTHING, Problem
+
+CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "app-api.md"
+FOLDER = {"type": "folder", "path": "D:\\Somewhere"}
+
+
+def test_every_method_of_the_document_is_known():
+    """The table of methods in docs/app-api.md and the shapes in contract.py name the same methods."""
+    text = CONTRACT.read_text(encoding="utf-8")
+    in_document = set(re.findall(r"^\|\s*`([a-z]+(?:\.[a-z_]+)?)`", text, re.MULTILINE))
+    assert in_document, "The document has no tables of methods any more, so this test must be changed."
+    assert set(METHODS) == in_document
+
+
+def test_every_error_code_of_the_document_is_known():
+    text = CONTRACT.read_text(encoding="utf-8")
+    missing = {code for code in ERROR_CODES if f"`{code}`" not in text}
+    assert not missing
+
+
+@pytest.mark.parametrize("scene", SCENES)
+def test_all_answers_fit_the_contract(scene):
+    program = SCENES[scene]()
+    calls = [("state", {}), ("setup.look", {}), ("settings.get", {}), ("copy.check", {"place": FOLDER})]
+    if program.phase == "ready":
+        calls += [
+            ("items.list", {}),
+            ("items.list", {"limit": 200, "offset": 30, "query": "a"}),
+            ("items.list", {"deleted": True}),
+            ("waiting.list", {}),
+            ("activity.list", {}),
+            ("areas.list", {}),
+            ("agents.list", {}),
+            ("secrets.list", {}),
+            ("tasks.list", {}),
+            ("chats.list", {}),
+            ("chats.list", {"query": "a", "limit": 5}),
+            ("computers.list", {}),
+            ("copy.get", {}),
+            ("export", {"path": "D:\\Export"}),
+            ("open", {"what": "brain_folder"}),
+        ]
+        # The settings of an area have no page of their own in the memory.
+        some = [(item_id, item) for item_id, item in program.items.items() if item["kind"] != "area"][:40]
+        items = [("items.get", {"id": item_id}) for item_id, _ in some]
+        versions = [("items.version", {"id": item_id, "version": item["versions"][-1]["version"]}) for item_id, item in some]
+        chats = [("chats.get", {"id": chat_id}) for chat_id in program.chats]
+        texts = [("chats.continue", {"id": chat_id}) for chat_id in program.chats]
+        previews = [("agents.preview", {"id": one["id"]}) for one in program.agents if not (one["connected"] and one["options"] is None)]
+        looks = [("agents.look", {"id": one["id"]}) for one in program.agents]
+        calls += items + versions + chats + texts + previews + looks
+    for method, params in calls:
+        program.call(method, params)
+    assert program.complaints == []
+
+
+def test_a_whole_life():
+    """One after the other: set up, connect, save, approve, move, undo, erase, and so on."""
+    program = new()
+    kit = program.call("setup.create", {"computer_name": "Laptop"})["kit"]
+    with pytest.raises(Problem):
+        program.call("recovery.confirm", {"typed": "nothing"})
+    program.call("recovery.confirm", {"typed": kit["key"][-6:]})
+    assert program.call("recovery.test", {"key": kit["key"]}) == {"works": True}
+
+    stamp = program.call("agents.preview", {"id": "claude-code"})["stamp"]
+    program.call("agents.connect", {"id": "claude-code", "options": EVERYTHING, "stamp": stamp})
+    program.call("agents.bring_in", {"id": "claude-code", "area": "personal", "keys": ["a", "d"]})
+    other = program.call("agents.other", {"name": "Kitchen helper"})
+    program.call("agents.forget", {"id": other["id"]})
+
+    area = program.call("areas.save", {"title": "Garden", "project": True})["id"]
+    one = program.call("items.save", {"kind": "fact", "area": area, "title": "Roses", "text": "Water them."})["id"]
+    program.call("items.move", {"ids": [one], "area": "personal"})
+    program.call("items.delete", {"ids": [one]})
+    program.call("items.restore", {"ids": [one]})
+    change = program.call("activity.list", {})["groups"][0]["changes"][0]
+    program.call("activity.undo", {"id": change["id"], "version": change["version"]})
+    program.call("items.erase", {"id": one})
+    program.call("areas.delete", {"id": area, "move_to": "personal"})
+
+    task = program.call("tasks.save", {"area": "personal", "title": "Dig", "text": ""})["id"]
+    for state in ("done", "open", "cancelled"):
+        program.call("tasks.set", {"id": task, "state": state})
+
+    with pytest.raises(Problem) as problem:
+        program.call("computers.add_start", {})
+    assert problem.value.body["code"] == "no_copy"
+    program.call("copy.set", {"place": FOLDER})
+    program.call("copy.now", {})
+    program.call("computers.add_start", {})
+    while program.call("computers.add_status", {})["state"] != "asking":
+        pass
+    program.call("computers.add_answer", {"yes": True})
+    program.call("computers.remove", {"id": program.computers[-1]["id"]})
+    program.call("recovery.new", {})
+    program.call("settings.set", {"theme": "dark"})
+    program.call("copy.set", {"place": None})
+    assert program.complaints == []
+
+
+def test_decisions():
+    program = friendly()
+    waiting = program.call("waiting.list", {})
+    first, second = waiting["items"][:2]
+    program.call("waiting.approve", {"id": first["id"], "version": first["version"], "text": "My wording"})
+    program.call("waiting.reject", {"id": second["id"], "version": second["version"]})
+    choice = waiting["choices"][0]
+    program.call("waiting.choose", {"id": choice["id"], "version": choice["versions"][0]["version"]})
+    program.call("activity.undo_chat", {"agent": "codex", "session": "chat-c"})
+    chat = next(iter(program.chats))
+    program.call("chats.move", {"ids": [chat], "area": "personal"})
+    program.call("chats.erase", {"id": chat})
+    program.call("chats.bring_in", {})
+    program.call("secrets.set", {"name": "SHOP_KEY", "value": "invented"})
+    program.call("secrets.delete", {"name": "SHOP_KEY"})
+    assert program.complaints == []
+
+
+def test_it_notices_what_is_not_in_the_contract():
+    program = friendly()
+    for method, params in [("items.rename", {}), ("items.get", {}), ("items.get", {"id": "item-1", "more": True}), ("state", {"x": 1})]:
+        program.complaints.clear()
+        with pytest.raises(Problem):
+            program.call(method, params)
+        assert program.complaints, method
+
+
+def test_the_shapes_find_mistakes():
+    assert check_request("items.delete", {"ids": "item-1"})
+    assert check_request("copy.set", {"place": {"type": "webdav", "url": "https://x", "user": "sam"}})
+    assert check_request("agents.connect", {"id": "x", "stamp": "y", "options": {"text": True}})
+    assert check_answer("chats.erase", {"done": True})
+    assert differences("number", True)
+    assert not check_request("copy.set", {"place": None})

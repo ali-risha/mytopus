@@ -1,0 +1,248 @@
+// The parts that all screens are made of.
+
+import { focusOn, h, Part } from './dom.js';
+import { linkTo } from './router.js';
+import { ago, fullTime, t } from './text.js';
+import { withBoxes } from './theirs.js';
+
+let lastId = 0;
+export const newId = () => `x${++lastId}`;
+
+/** The name of the app with its picture. */
+export const brand = () => h('p', { class: 'brand' }, h('img', { src: 'icon-small.svg', alt: '' }), t('app.name'));
+
+/** A small picture beside a text. It never says something that the text does not say. */
+export const icon = (name, more = '') => h('span', { class: `icon i-${name} ${more}`, 'aria-hidden': 'true' });
+
+/** The octopus and other drawings. They are decoration, so a screen reader skips them. */
+export const drawing = (name, className = 'drawing') => h('img', { src: `art/${name}.svg`, alt: '', class: className });
+
+/** `kind` is main (one per screen), plain, quiet (looks like a text) or danger. */
+export function button(label, onclick, { kind = 'plain', sign, type = 'button', ...props } = {}) {
+  return h('button', { ...props, type, class: `button ${kind}`, onclick }, sign && icon(sign), h('span', null, label));
+}
+
+/** A button that only has a picture. `label` is read out, and shown when pointed at. */
+export const iconButton = (sign, label, onclick) =>
+  h('button', { type: 'button', class: 'button quiet only-icon', 'aria-label': label, title: label, onclick }, icon(sign));
+
+/** A link to another screen that looks like a button. */
+export function linkButton(text, href, { kind = 'plain', sign, label = null } = {}) {
+  return h('a', { href, class: `button ${kind}`, 'aria-label': label }, sign && icon(sign), h('span', null, text));
+}
+
+/** The title of a card that opens a page. The whole card can be clicked, but there is only one link in it. */
+export const cardLink = (name, href) => [h('h3', null, h('a', { class: 'row-title', href }, name)), icon('forward', 'card-sign flip')];
+
+/** Connects a field with its hint and with what is wrong with it, for screen readers. */
+function describe(id, hint, wrong) {
+  const by = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(' ');
+  return { 'aria-describedby': by || null, 'aria-invalid': wrong ? 'true' : null };
+}
+
+const whatIsWrong = (id, wrong) => h('p', { class: 'wrong', id: `${id}-wrong` }, icon('problem'), h('span', null, wrong));
+
+/**
+ * A field with its label, a hint and what is wrong with it. `tag` is input, textarea or select; all other properties
+ * go to it.
+ */
+export class Field extends Part {
+  id = newId();
+
+  view({ label, hint, wrong, tag = 'input', options, after, className = '', ...props }) {
+    const control = h(
+      tag,
+      { ...props, id: this.id, ...describe(this.id, hint, wrong) },
+      options?.map(({ value, label: name }) => h('option', { value, key: value }, name)),
+    );
+    return h(
+      'div',
+      { class: `field ${className}` },
+      h('label', { for: this.id }, label),
+      hint && h('p', { class: 'hint', id: `${this.id}-hint` }, hint),
+      after ? h('div', { class: 'field-row' }, control, after) : control,
+      wrong && whatIsWrong(this.id, wrong),
+    );
+  }
+}
+
+/** Go to the first field that is not right, so that nobody has to search for it. */
+export const toFirstWrong = (node) => focusOn(node.querySelector('[aria-invalid="true"]'));
+
+/** A box to tick, or one of several to choose, with an explanation below. */
+export class Tick extends Part {
+  id = newId();
+
+  view({ label, hint, wrong, type = 'checkbox', more, ...props }) {
+    return h(
+      'div',
+      { class: 'tick' },
+      h('input', { ...props, type, id: this.id, ...describe(this.id, hint, wrong) }),
+      h(
+        'div',
+        { class: 'tick-text' },
+        h('label', { for: this.id }, label),
+        hint && h('p', { class: 'hint', id: `${this.id}-hint` }, hint),
+        wrong && whatIsWrong(this.id, wrong),
+        more,
+      ),
+    );
+  }
+}
+
+/** Something that is folded away. What is inside is only made when it is opened. */
+export class Fold extends Part {
+  wasOpen = Boolean(this.props.startOpen);
+
+  view({ label, inside, sign, startOpen, className = '' }) {
+    return h(
+      'details',
+      { class: `fold ${className}`, open: startOpen, ontoggle: (event) => this.turn(event.target.open) },
+      h('summary', null, icon('forward', 'fold-sign flip'), sign && icon(sign), h('span', null, label)),
+      this.wasOpen && h('div', { class: 'fold-inside' }, inside()),
+    );
+  }
+
+  turn(open) {
+    if (!open || this.wasOpen) return;
+    this.wasOpen = true;
+    this.update();
+    this.props.onopen?.();
+  }
+}
+
+const LEVELS = new Map([
+  ['info', 'level.info'],
+  ['ok', 'level.ok'],
+  ['warn', 'level.warn'],
+  ['problem', 'level.problem'],
+]);
+
+/** A message in the page. `level` is info, ok, warn or problem. */
+export function note(level, message, hint, actions) {
+  return h(
+    'div',
+    { class: `note ${level}`, role: level === 'problem' ? 'alert' : null },
+    icon(level),
+    h(
+      'div',
+      { class: 'note-text' },
+      h('p', { class: 'note-message' }, h('span', { class: 'sr' }, t(LEVELS.get(level)), ' '), message),
+      hint && h('p', null, hint),
+      actions && h('div', { class: 'actions' }, actions),
+    ),
+  );
+}
+
+/** What to tell the person about an error: { message, hint }, as children for h(). */
+export function wordsFor(error) {
+  if (error?.code === 'gone') return { message: t('error.gone'), hint: t('error.gone.hint') };
+  if (error?.code === 'closed') return { message: t('error.closed'), hint: t('error.closed.hint') };
+  if (error?.code && error.message) return { message: withBoxes(error.message), hint: error.hint && withBoxes(error.hint) };
+  return { message: t('error.unknown'), hint: t('error.unknown.hint') };
+}
+
+/** Where the person can put a problem right, if there is a screen for that. */
+export const wayOut = (error) => error?.code === 'no_copy' && linkButton(t('home.choose_place'), linkTo('settings'));
+
+export function trouble(error, actions) {
+  const { message, hint } = wordsFor(error);
+  return note('problem', message, hint, wayOut(error) || actions);
+}
+
+/** The program's own problems come as { message, hint } too. */
+export const programNote = (level, { message, hint }, actions) =>
+  note(level, withBoxes(message), hint && withBoxes(hint), actions);
+
+/** Shown when there is nothing yet: says what to do. */
+export function nothing(title, text, actions, art = 'empty') {
+  return h(
+    'div',
+    { class: 'nothing' },
+    drawing(art),
+    h('h2', null, title),
+    text && h('p', null, text),
+    actions && h('div', { class: 'actions' }, actions),
+  );
+}
+
+export const loading = (text = t('loading')) => h('p', { class: 'loading', role: 'status' }, h('span', { class: 'dots', 'aria-hidden': 'true' }), text);
+
+const SLOW = 300;
+
+/**
+ * Data from the program for one part of the page. While it is loaded again, the old data stays on the screen. A late
+ * answer to an older question is ignored.
+ */
+export class Answer {
+  data = undefined;
+  error = null;
+  slow = false;
+  turn = 0;
+
+  constructor(part, get) {
+    this.part = part;
+    this.get = get;
+  }
+
+  async load() {
+    const turn = ++this.turn;
+    if (this.data === undefined) {
+      setTimeout(() => {
+        if (turn !== this.turn || this.data !== undefined || this.error) return;
+        this.slow = true;
+        this.part.update();
+      }, SLOW);
+    }
+    try {
+      const data = await this.get();
+      if (turn !== this.turn) return;
+      this.data = data;
+      this.error = null;
+    } catch (error) {
+      if (turn !== this.turn) return;
+      this.error = error;
+    }
+    this.slow = false;
+    this.part.update();
+  }
+
+  /** Forget everything, for a new question. */
+  reset() {
+    this.turn += 1;
+    this.data = undefined;
+    this.error = null;
+    this.slow = false;
+  }
+
+  /** The data as `view` shows it, or that it is loading, or what went wrong. */
+  show(view) {
+    const failed = this.error && trouble(this.error, button(t('again'), () => this.load()));
+    if (this.data === undefined) return failed || (this.slow && loading());
+    return [failed, view(this.data)];
+  }
+}
+
+// ---- time ----
+
+const clocks = new Set();
+setInterval(() => {
+  for (const one of clocks) one.update();
+}, 30_000);
+
+/** "3 minutes ago". Stays right while the page is open, and shows the full time when pointed at. */
+export class Ago extends Part {
+  opened() {
+    clocks.add(this);
+  }
+
+  closed() {
+    clocks.delete(this);
+  }
+
+  view({ at }) {
+    return h('time', { title: fullTime(at) }, ago(at));
+  }
+}
+
+export const since = (at) => h(Ago, { at });

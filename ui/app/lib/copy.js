@@ -1,0 +1,62 @@
+// Puts a text into the clipboard.
+
+import { openDialog } from './dialog.js';
+import { h } from './dom.js';
+import { countHidden, withoutHidden } from './hidden.js';
+import { hiddenWarning, Lines } from './lines.js';
+import { tell } from './news.js';
+import { t } from './text.js';
+import { button } from './ui.js';
+
+/**
+ * `node` is where the text can be seen. If the clipboard can't be used directly, the text is selected there and copied
+ * like by hand.
+ */
+export async function copyText(text, node) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    getSelection().selectAllChildren(node);
+    if (!document.execCommand('copy')) {
+      tell(t('copied.failed'), { level: 'warn' });
+      return;
+    }
+  }
+  tell(t('copied'));
+}
+
+/** Show a text that goes into another program. `mono` is for texts that are more like a settings file. */
+export function offerText({ title, intro, text, mono = false }) {
+  let shown = null;
+  return openDialog({
+    title,
+    wide: true,
+    inside: ({ close }) =>
+      h(
+        'div',
+        { class: 'dialog-body' },
+        h('p', null, intro),
+        hiddenWarning(countHidden(text)),
+        h(
+          'div',
+          {
+            class: 'to-copy',
+            tabindex: 0,
+            role: 'region',
+            'aria-label': t('copy.text'),
+            ref: (node) => {
+              shown = node;
+            },
+          },
+          h(Lines, { text, className: mono ? 'mono page' : 'page' }),
+        ),
+        h(
+          'div',
+          { class: 'dialog-foot' },
+          // Without what nobody can see, so that the other program gets what the person has read.
+          button(t('copy.go'), () => copyText(withoutHidden(text), shown), { kind: 'main', sign: 'copy' }),
+          button(t('close'), () => close(null)),
+        ),
+      ),
+  });
+}

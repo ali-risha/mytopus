@@ -1,0 +1,71 @@
+/* The small pictures. Each one is a mask, so it always has the colour of the text beside it. */
+
+.icon {
+  display: inline-block;
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  background: currentcolor;
+  -webkit-mask: var(--picture) center / contain no-repeat;
+  mask: var(--picture) center / contain no-repeat;
+  vertical-align: -0.3rem;
+}
+
+/* Arrows point the other way in languages that are written from right to left. */
+[dir='rtl'] .flip {
+  transform: scaleX(-1);
+}
+
+@media (forced-colors: active) {
+  .icon {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+
+.i-home { --picture: url('../icons/home.svg'); }
+.i-memory { --picture: url('../icons/memory.svg'); }
+.i-waiting { --picture: url('../icons/waiting.svg'); }
+.i-tasks { --picture: url('../icons/tasks.svg'); }
+.i-chats { --picture: url('../icons/chats.svg'); }
+.i-agents { --picture: url('../icons/agents.svg'); }
+.i-areas { --picture: url('../icons/areas.svg'); }
+.i-computers { --picture: url('../icons/computers.svg'); }
+.i-settings { --picture: url('../icons/settings.svg'); }
+
+.i-fact { --picture: url('../icons/fact.svg'); }
+.i-instruction { --picture: url('../icons/instruction.svg'); }
+.i-skill { --picture: url('../icons/skill.svg'); }
+.i-tool { --picture: url('../icons/tool.svg'); }
+.i-agent-file { --picture: url('../icons/agent-file.svg'); }
+.i-task { --picture: url('../icons/task.svg'); }
+.i-handoff { --picture: url('../icons/handoff.svg'); }
+.i-area { --picture: url('../icons/areas.svg'); }
+.i-versions { --picture: url('../icons/versions.svg'); }
+
+.i-ok { --picture: url('../icons/ok.svg'); }
+.i-info { --picture: url('../icons/info.svg'); }
+.i-warn { --picture: url('../icons/warn.svg'); }
+.i-problem { --picture: url('../icons/problem.svg'); }
+
+.i-back { --picture: url('../icons/back.svg'); }
+.i-check { --picture: url('../icons/check.svg'); }
+.i-clock { --picture: url('../icons/clock.svg'); }
+.i-close { --picture: url('../icons/close.svg'); }
+.i-copy { --picture: url('../icons/copy.svg'); }
+.i-delete { --picture: url('../icons/delete.svg'); }
+.i-edit { --picture: url('../icons/edit.svg'); }
+.i-erase { --picture: url('../icons/erase.svg'); }
+.i-export { --picture: url('../icons/export.svg'); }
+.i-folder { --picture: url('../icons/folder.svg'); }
+.i-forward { --picture: url('../icons/forward.svg'); }
+.i-kit { --picture: url('../icons/kit.svg'); }
+.i-menu { --picture: url('../icons/menu.svg'); }
+.i-move { --picture: url('../icons/move.svg'); }
+.i-person { --picture: url('../icons/person.svg'); }
+.i-plus { --picture: url('../icons/plus.svg'); }
+.i-print { --picture: url('../icons/print.svg'); }
+.i-refresh { --picture: url('../icons/refresh.svg'); }
+.i-save { --picture: url('../icons/save.svg'); }
+.i-search { --picture: url('../icons/search.svg'); }
+.i-undo { --picture: url('../icons/undo.svg'); }

@@ -1,0 +1,43 @@
+/* The dark colours. lib/look.js switches this file on and off. */
+
+:root {
+  color-scheme: dark;
+
+  --page: #0f1b1f;
+  --sky: #15272c;
+  --surface: #17292e;
+  --sunken: #122226;
+  --here: #22434a;
+
+  --ink: #e6f0f0;
+  --muted: #a3babd;
+  --line: #2b444a;
+  --field-line: #7d989d;
+
+  --sea: #0e464b;
+  --on-sea: #e8f5f4;
+
+  --action: #74d2cd;
+  --action-strong: #9be2de;
+  --on-action: #05262a;
+  --action-soft: #1f3d43;
+  --focus: #8fe0dc;
+
+  --coral-strong: #ff9d89;
+  --on-coral: #35100a;
+
+  --info-ground: #1b353b;
+  --ok: #8fdcb0;
+  --ok-ground: #16372a;
+  --warn: #f3cc85;
+  --warn-ground: #3a2d14;
+  --problem: #ffb1a1;
+  --problem-ground: #43201a;
+
+  --new-ground: #17402d;
+  --gone-ground: #4a231c;
+  --mark: #6b5413;
+
+  --shadow: 0 0.5rem 1.75rem rgb(0 0 0 / 45%);
+  --veil: rgb(2 12 14 / 65%);
+}
