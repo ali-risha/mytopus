@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::brain::{Closed, is_member};
-use crate::config::{Config, Status};
+use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{Kit, NewKit, NewKitAnswer, read_key};
 use crate::place::{self, Shown, Suggestion, suggestions};
@@ -213,7 +213,12 @@ impl Inner {
         kit_saved: bool,
     ) -> Answer<()> {
         let home = &self.places.home;
-        hold(&self.brain).close();
+        // Whoever is there now is no news for the person.
+        let mut access = hold(&self.brain);
+        access.close();
+        let now = access.open().ok();
+        let known_keys = now.map(|(brain, _)| KnownKeys::all_of(&brain.store.state().membership));
+        drop(access);
         let (place, name) = match copy {
             Some((place, secret)) => (Some(place), self.keep_secret(secret)?),
             None => (None, None),
@@ -223,6 +228,7 @@ impl Inner {
                 place,
                 place_secret: name,
                 kit_saved,
+                known_keys,
                 theme: config.theme,
                 language: config.language.clone(),
                 ..Config::default()

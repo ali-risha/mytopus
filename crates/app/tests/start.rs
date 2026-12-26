@@ -386,3 +386,73 @@ fn some_notices_stay_until_they_are_closed() {
     pc.ask("notices.close", json!({"id": "settings"}));
     assert_eq!(pc.state()["notices"], json!([]));
 }
+
+/// The ids of all notices that this computer shows.
+fn notices(pc: &Computer) -> Vec<String> {
+    let state = pc.state();
+    let list = state["notices"].as_array().unwrap().iter();
+    let ids = list.map(|notice| notice["id"].as_str().unwrap().to_owned());
+    ids.collect()
+}
+
+#[test]
+fn others_hear_of_new_computers_and_kits() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::ready("Desk");
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let mut laptop = desk.invite("Laptop", &place);
+    let phone = desk.invite("Phone", &place);
+    for pc in [&desk, &laptop, &phone] {
+        pc.app.work_once();
+    }
+    // The person has just done that on the desk, and the new computer comes after everybody else.
+    assert_eq!((notices(&desk), notices(&phone)), (vec![], vec![]));
+    let id = phone.state()["computer"]["id"].clone();
+    let new = format!("computer:{}", id.as_str().unwrap());
+    assert_eq!(notices(&laptop), std::slice::from_ref(&new));
+    let notice = laptop.state()["notices"][0].clone();
+    assert!(notice["message"].as_str().unwrap().contains("“Phone”"));
+    assert_eq!(
+        (&notice["level"], &notice["can_close"]),
+        (&json!("warn"), &json!(true))
+    );
+
+    laptop.restart();
+    assert_eq!(notices(&laptop).len(), 1, "it stays until it is closed");
+    let before = laptop.state()["revision"].clone();
+    laptop.ask("notices.close", json!({"id": new}));
+    assert_ne!(laptop.state()["revision"], before);
+    laptop.app.work_once();
+    laptop.restart();
+    assert_eq!(notices(&laptop), Vec::<String>::new());
+
+    let kit = desk.ask("recovery.new", json!({}))["kit"].clone();
+    desk.ask("recovery.confirm", json!({"typed": last_letters(&kit)}));
+    for pc in [&desk, &laptop, &phone] {
+        pc.app.work_once();
+    }
+    assert_eq!(notices(&desk), Vec::<String>::new());
+    for pc in [&laptop, &phone] {
+        let [kit] = &notices(pc)[..] else {
+            panic!("there should be one notice");
+        };
+        assert!(kit.starts_with("kit:"), "{kit}");
+        pc.ask("notices.close", json!({"id": kit}));
+        assert_eq!(notices(pc), Vec::<String>::new());
+    }
+
+    // Whoever is gone again is no danger any more.
+    let tablet = desk.invite("Tablet", &place);
+    let id = tablet.state()["computer"]["id"].clone();
+    desk.ask("computers.remove", json!({"id": id}));
+    desk.app.work_once();
+    laptop.app.work_once();
+    assert_eq!(notices(&laptop), Vec::<String>::new());
+
+    // Nobody is accused after the settings were damaged.
+    std::fs::write(laptop.dir.path().join("home/config.json"), "{").unwrap();
+    assert_eq!(notices(&laptop), ["settings"]);
+    assert_eq!(notices(&laptop), ["settings"]);
+}

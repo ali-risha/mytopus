@@ -11,6 +11,7 @@ use mytopus_core::setup::{SetupError, remove_computer};
 use mytopus_core::store::{StoreError, now_ms};
 use serde::{Deserialize, Serialize};
 
+use crate::config::Config;
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::qr;
 use crate::{Inner, hold};
@@ -156,6 +157,12 @@ impl Inner {
             adding.end = Some("expired");
             return Ok(());
         }
+        // The person knows about it, so this computer does not have to tell them.
+        Config::change(&self.places.home, |config| {
+            if let Some(known) = &mut config.known_keys {
+                known.computers.insert(request.key.id());
+            }
+        })?;
         // The work in the background may be using the storage right now.
         let mut tries = 0;
         loop {

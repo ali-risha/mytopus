@@ -223,10 +223,19 @@ impl Inner {
                     .hint("Look at the kit that you saved, not at an older one."),
             );
         }
+        let home = &self.places.home;
         if !kit.is_first {
-            self.change(|brain| Ok(replace_kit(brain.store, brain.ring, &kit.key)?))?;
+            self.change(|brain| {
+                replace_kit(brain.store, brain.ring, &kit.key)?;
+                // The person knows about it, so this computer does not have to tell them.
+                Config::change(home, |config| {
+                    if let Some(known) = &mut config.known_keys {
+                        known.kit = kit.key.public().id();
+                    }
+                })
+            })?;
         }
-        Config::change(&self.places.home, |config| config.kit_saved = true)?;
+        Config::change(home, |config| config.kit_saved = true)?;
         *waiting = None;
         Ok(())
     }

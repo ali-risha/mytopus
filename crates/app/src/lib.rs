@@ -41,7 +41,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use config::{Config, Options, Status, Theme};
+pub use config::{Config, KnownKeys, Options, Status, Theme};
 pub use error::{Answer, ApiError, Code};
 pub use session::{Session, ToolInfo};
 
