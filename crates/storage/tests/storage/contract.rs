@@ -1,5 +1,7 @@
 //! What every kind of place has to do in the same way. Each kind runs all of this.
 
+use std::fs;
+use std::path::Path;
 use std::sync::Barrier;
 use std::thread;
 
@@ -57,6 +59,20 @@ pub fn noise(size: usize, seed: u32) -> Vec<u8> {
             state.to_le_bytes()[1]
         })
         .collect()
+}
+
+/// All files that a server really has in its folder on this computer, hidden ones too.
+pub fn files_below(path: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_below(&path));
+        } else {
+            files.push(path.display().to_string());
+        }
+    }
+    files
 }
 
 fn delete_all(remote: &dyn Remote) {

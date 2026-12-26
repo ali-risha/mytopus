@@ -1,5 +1,7 @@
 //! Names in the storage: checks, our own unfinished files, and walking through subfolders.
 
+use std::mem;
+
 use mytopus_core::remote::{RemoteError, RemoteFile, check_name};
 
 /// More files than any brain needs. A broken or hostile server must not fill up the memory.
@@ -81,49 +83,82 @@ pub(crate) enum Entry {
     Folder { name: String },
 }
 
-/// Collect all files whose name starts with `prefix`. `list_folder` lists one folder ("" is the
-/// top) and returns nothing for a folder that does not exist.
+impl Entry {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Entry::File { name, .. } | Entry::Folder { name } => name,
+        }
+    }
+}
+
+/// Collects all files whose name starts with a prefix, folder by folder.
 ///
 /// Every name is checked here, so whatever a server claims, only simple names below our own
 /// folder come out.
+pub(crate) struct Collector<'a> {
+    prefix: &'a str,
+    /// Folders that nobody has listed yet. "" is the top.
+    folders: Vec<String>,
+    seen: usize,
+    files: Vec<RemoteFile>,
+}
+
+impl<'a> Collector<'a> {
+    pub(crate) fn new(prefix: &'a str) -> Result<Collector<'a>, RemoteError> {
+        check_prefix(prefix)?;
+        Ok(Collector {
+            prefix,
+            folders: vec![split(prefix).0.to_string()],
+            seen: 1,
+            files: Vec::new(),
+        })
+    }
+
+    /// All folders that have to be listed next. None are left when this is empty.
+    pub(crate) fn next_folders(&mut self) -> Vec<String> {
+        mem::take(&mut self.folders)
+    }
+
+    /// Hand in what is in a folder.
+    pub(crate) fn add(&mut self, folder: &str, entries: Vec<Entry>) -> Result<(), RemoteError> {
+        for entry in entries {
+            let name = join(folder, entry.name());
+            if entry.name().contains('/') || check_name(&name).is_err() {
+                continue;
+            }
+            match entry {
+                Entry::File { size, .. } if name.starts_with(self.prefix) => {
+                    self.files.push(RemoteFile { name, size });
+                }
+                Entry::Folder { .. } if format!("{name}/").starts_with(self.prefix) => {
+                    self.seen += 1;
+                    self.folders.push(name);
+                }
+                _ => {}
+            }
+        }
+        if self.files.len() > MAX_FILES || self.seen > MAX_FOLDERS {
+            return Err(too_many());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Vec<RemoteFile> {
+        tidy(self.files)
+    }
+}
+
+/// Collect all files whose name starts with `prefix`. `list_folder` lists one folder ("" is the
+/// top) and returns nothing for a folder that does not exist.
 pub(crate) fn collect(
     prefix: &str,
     mut list_folder: impl FnMut(&str) -> Result<Vec<Entry>, RemoteError>,
 ) -> Result<Vec<RemoteFile>, RemoteError> {
-    check_prefix(prefix)?;
-    let mut folders = vec![split(prefix).0.to_string()];
-    let mut seen = 1;
-    let mut files = Vec::new();
-    // The whole name of something directly inside a folder, if it is an allowed one.
-    let whole = |folder: &str, name: &str| {
-        let whole = join(folder, name);
-        (!name.contains('/') && check_name(&whole).is_ok()).then_some(whole)
-    };
-    while let Some(folder) = folders.pop() {
-        for entry in list_folder(&folder)? {
-            match entry {
-                Entry::File { name, size } => {
-                    if let Some(name) = whole(&folder, &name)
-                        && name.starts_with(prefix)
-                    {
-                        files.push(RemoteFile { name, size });
-                    }
-                }
-                Entry::Folder { name } => {
-                    if let Some(name) = whole(&folder, &name)
-                        && format!("{name}/").starts_with(prefix)
-                    {
-                        seen += 1;
-                        folders.push(name);
-                    }
-                }
-            }
-        }
-        if files.len() > MAX_FILES || seen > MAX_FOLDERS {
-            return Err(too_many());
-        }
+    let mut found = Collector::new(prefix)?;
+    while let Some(folder) = found.folders.pop() {
+        found.add(&folder, list_folder(&folder)?)?;
     }
-    Ok(tidy(files))
+    Ok(found.finish())
 }
 
 /// Sorted, each name only once even if a server repeats itself, and no impossible sizes.

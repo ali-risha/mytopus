@@ -19,8 +19,9 @@ use ureq::http::HeaderValue;
 use zeroize::Zeroizing;
 
 use crate::names::{self, Entry};
+use crate::trouble::{self, Outcome, Trouble};
 use crate::turns::Turns;
-use crate::web::{self, Address, Answer, Ask, Client, Outcome, Trouble};
+use crate::web::{self, Address, Answer, Ask, Client};
 use crate::xml::{self, Malformed};
 
 /// Enough for a list of about 100,000 files in one folder.
@@ -158,7 +159,7 @@ impl WebDav {
                 trouble
             }
         })?;
-        let items = read_items(&xml).map_err(|_| web::not_understood(self.host()))?;
+        let items = read_items(&xml).map_err(|_| trouble::not_understood(self.host()))?;
         Ok(Some(Listing { items, now }))
     }
 
@@ -170,11 +171,11 @@ impl WebDav {
 
     fn entries(&self, folder: &str) -> Result<Vec<Entry>, RemoteError> {
         let path = self.folder_path(folder);
-        let Some(list) = web::patiently(|| self.look(&path, "1"))? else {
+        let Some(list) = trouble::patiently(|| self.look(&path, "1"))? else {
             return Ok(Vec::new());
         };
         let inside = directly_inside(list.items, &self.parts(folder))
-            .ok_or_else(|| web::not_understood(self.host()))?;
+            .ok_or_else(|| trouble::not_understood(self.host()))?;
         if let Some(now) = list.now {
             self.clean_up(folder, &inside, now);
         }
@@ -300,7 +301,7 @@ impl WebDav {
                 status @ (401 | 423 | 429 | 500 | 503 | 504 | 507) => Err(self.refusal(status)),
                 _ => Ok(Outcome::Unsupported),
             };
-            let outcome = web::settle(step, || self.holds(to, data))?;
+            let outcome = trouble::settle(step, || self.holds(to, data))?;
             if outcome != Outcome::Unsupported {
                 return Ok(outcome);
             }
@@ -326,7 +327,7 @@ impl WebDav {
             self.remove_half(name, data);
             Err(trouble)
         };
-        web::settle(step, || self.holds(name, data))
+        trouble::settle(step, || self.holds(name, data))
     }
 
     /// Some servers keep what they got when an upload breaks off. Remove such a file, but only if
@@ -370,7 +371,7 @@ impl Remote for WebDav {
 
     fn get(&self, name: &str, max: u64) -> Result<Vec<u8>, RemoteError> {
         check_name(name)?;
-        web::patiently(|| self.download(name, max))
+        trouble::patiently(|| self.download(name, max))
     }
 
     fn put_new(&self, name: &str, data: &[u8]) -> Result<(), RemoteError> {
@@ -379,11 +380,11 @@ impl Remote for WebDav {
         let _turn = self.turns.wait(name);
         // Only saves an upload in vain. The last step makes sure of it.
         let path = self.file_path(name);
-        if web::patiently(|| self.is_folder(&path))?.is_some() {
+        if trouble::patiently(|| self.is_folder(&path))?.is_some() {
             return Err(taken());
         }
         let folder = names::split(name).0;
-        let unfinished = web::patiently(|| self.upload(folder, data))?;
+        let unfinished = trouble::patiently(|| self.upload(folder, data))?;
         let mut outcome = self.rename(&unfinished, name, data);
         if !matches!(outcome, Ok(Outcome::Done)) {
             self.forget(&unfinished);
@@ -405,7 +406,7 @@ impl Remote for WebDav {
     fn delete(&self, name: &str) -> Result<(), RemoteError> {
         check_name(name)?;
         let path = self.file_path(name);
-        web::patiently(|| {
+        trouble::patiently(|| {
             // Deleting a folder would delete everything in it.
             match self.is_folder(&path)? {
                 None => return Ok(()),

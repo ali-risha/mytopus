@@ -6,10 +6,9 @@
 //! - Everything has a time limit and a size limit.
 //! - Errors are written for people, and never repeat what the server said.
 
-use std::io::{self, ErrorKind};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Mutex, PoisonError};
-use std::thread;
 use std::time::Duration;
 
 use mytopus_core::remote::RemoteError;
@@ -17,14 +16,11 @@ use ureq::http::header::{CONTENT_LENGTH, HOST, HeaderMap, HeaderValue, LOCATION}
 use ureq::http::{Request, Uri};
 use ureq::{Agent, Body};
 
+use crate::trouble::{self, Trouble};
+
 const CONNECT_TIME: Duration = Duration::from_secs(20);
 /// How long a connection may stand still. Big uploads can keep a server busy for a while.
 const STILL_TIME: Duration = Duration::from_secs(120);
-/// Every request gets this much time, plus a second for every [`SLOWEST`] bytes, but never more
-/// than [`MOST_TIME`].
-const BASE_TIME: Duration = Duration::from_secs(300);
-const SLOWEST: u64 = 10_000;
-const MOST_TIME: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a server may send us on to another path on the same server.
 const MAX_REDIRECTS: usize = 3;
 /// No real address is longer than this.
@@ -150,7 +146,7 @@ fn split_port(server: &str) -> Result<(String, Option<u16>), RemoteError> {
 }
 
 /// Letters, digits, dots, hyphens and underscores, or an IPv6 address in brackets.
-fn check_host(host: &str) -> Result<(), RemoteError> {
+pub(crate) fn check_host(host: &str) -> Result<(), RemoteError> {
     let is_ipv6 = host
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
@@ -169,7 +165,7 @@ fn check_host(host: &str) -> Result<(), RemoteError> {
     }
 }
 
-fn bad_address(why: &str) -> RemoteError {
+pub(crate) fn bad_address(why: &str) -> RemoteError {
     RemoteError::Other(format!("this address can't be used: {why}"))
 }
 
@@ -180,79 +176,6 @@ fn is_nearby(ip: IpAddr) -> bool {
         IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
         IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
     }
-}
-
-/// Something went wrong. If `passing` is set, trying again may help.
-#[derive(Debug)]
-pub(crate) struct Trouble {
-    pub(crate) error: RemoteError,
-    pub(crate) passing: bool,
-}
-
-impl Trouble {
-    pub(crate) fn passing(error: RemoteError) -> Trouble {
-        Trouble {
-            error,
-            passing: true,
-        }
-    }
-}
-
-impl From<RemoteError> for Trouble {
-    fn from(error: RemoteError) -> Trouble {
-        Trouble {
-            error,
-            passing: false,
-        }
-    }
-}
-
-/// Try again a few times if the trouble may pass, with growing pauses. The pauses differ a
-/// little by chance, so that several computers don't all come back at the same moment.
-pub(crate) fn patiently<T>(
-    mut attempt: impl FnMut() -> Result<T, Trouble>,
-) -> Result<T, RemoteError> {
-    for pause in [300, 900, 2700] {
-        match attempt() {
-            Ok(done) => return Ok(done),
-            Err(trouble) if !trouble.passing => return Err(trouble.error),
-            Err(_) => {
-                let mut chance = [0];
-                // Without random numbers the pauses are just all the same.
-                let _ = getrandom::fill(&mut chance);
-                thread::sleep(Duration::from_millis(pause + u64::from(chance[0])));
-            }
-        }
-    }
-    attempt().map_err(|trouble| trouble.error)
-}
-
-/// How the last step of saving a file ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    Done,
-    /// The name belongs to another file.
-    Taken,
-    /// The server does not know how to do this.
-    Unsupported,
-}
-
-/// Do the last step of saving a file, patiently. If the connection breaks at this moment, nobody
-/// knows whether the server did it, and trying again would only say "the name is taken". So
-/// `holds` looks whether our content is there. `step` is told whether an earlier try broke off.
-pub(crate) fn settle(
-    mut step: impl FnMut(bool) -> Result<Outcome, Trouble>,
-    holds: impl Fn() -> bool,
-) -> Result<Outcome, RemoteError> {
-    let mut unsure = false;
-    patiently(|| {
-        let result = step(unsure);
-        if unsure && !matches!(result, Ok(Outcome::Done)) && holds() {
-            return Ok(Outcome::Done);
-        }
-        unsure |= matches!(&result, Err(trouble) if trouble.passing);
-        result
-    })
 }
 
 /// One request.
@@ -363,8 +286,7 @@ impl Client {
             request = request.header(*name, value);
         }
         let bytes = ask.expect.max(ask.body.map_or(0, |body| body.len() as u64));
-        let time = BASE_TIME.saturating_add(Duration::from_secs(bytes / SLOWEST));
-        let time = Some(time.min(MOST_TIME));
+        let time = Some(trouble::time_for(bytes));
         let unusable = |_| bad_address("it contains characters that are not allowed");
         // A request without content and one with empty content are not the same.
         let answer = match ask.body {
@@ -477,7 +399,7 @@ impl Client {
         )));
         for address in (name, self.address.port)
             .to_socket_addrs()
-            .map_err(|_| not_found(host))?
+            .map_err(|_| trouble::not_found(host))?
             .filter(|address| is_nearby(address.ip()))
         {
             match TcpStream::connect_timeout(&address, CONNECT_TIME) {
@@ -485,7 +407,7 @@ impl Client {
                     *known = Some(address);
                     return Ok(address);
                 }
-                Err(error) => trouble = explain_io(&error, host),
+                Err(error) => trouble = trouble::explain_io(&error, host),
             }
         }
         Err(trouble)
@@ -495,10 +417,20 @@ impl Client {
 /// Say in plain words why a request failed.
 fn explain(error: &ureq::Error, host: &str) -> Trouble {
     match error {
-        ureq::Error::Io(error) => explain_io(error, host),
-        ureq::Error::Timeout(_) | ureq::Error::BodyStalled => too_slow(host),
-        ureq::Error::HostNotFound => not_found(host).into(),
-        ureq::Error::ConnectionFailed => nobody_there(host).into(),
+        // The security layer hands its complaints over as text inside another error.
+        ureq::Error::Io(error) if error.to_string().contains("certificate") => {
+            not_secure(host).into()
+        }
+        ureq::Error::Io(error) if error.kind() == ErrorKind::InvalidData => {
+            RemoteError::Unreachable(format!(
+                "no secure connection to {host} is possible. Please check the address and the port"
+            ))
+            .into()
+        }
+        ureq::Error::Io(error) => trouble::explain_io(error, host),
+        ureq::Error::Timeout(_) | ureq::Error::BodyStalled => trouble::too_slow(host),
+        ureq::Error::HostNotFound => trouble::not_found(host).into(),
+        ureq::Error::ConnectionFailed => trouble::nobody_there(host).into(),
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => not_secure(host).into(),
         ureq::Error::ConnectProxyFailed(_) | ureq::Error::InvalidProxyUrl => {
             RemoteError::Unreachable(format!(
@@ -506,75 +438,14 @@ fn explain(error: &ureq::Error, host: &str) -> Trouble {
             ))
             .into()
         }
-        _ => not_understood(host).into(),
+        _ => trouble::not_understood(host).into(),
     }
-}
-
-fn explain_io(error: &io::Error, host: &str) -> Trouble {
-    // The security layer hands its complaints over as text inside another error.
-    let text = error.to_string().to_ascii_lowercase();
-    if text.contains("certificate") {
-        return not_secure(host).into();
-    }
-    let unknown_name = match error.raw_os_error() {
-        Some(code) => cfg!(windows) && (11001..=11004).contains(&code),
-        None => text.contains("lookup address information"),
-    };
-    if unknown_name {
-        return not_found(host).into();
-    }
-    match error.kind() {
-        ErrorKind::ConnectionRefused => nobody_there(host).into(),
-        ErrorKind::TimedOut | ErrorKind::WouldBlock => too_slow(host),
-        ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::BrokenPipe
-        | ErrorKind::NotConnected
-        | ErrorKind::UnexpectedEof => Trouble::passing(RemoteError::Unreachable(format!(
-            "the connection to {host} broke off"
-        ))),
-        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => {
-            RemoteError::Unreachable(format!(
-                "there is no way to {host}. Is this computer connected to the internet?"
-            ))
-            .into()
-        }
-        ErrorKind::InvalidData => RemoteError::Unreachable(format!(
-            "no secure connection to {host} is possible. Please check the address and the port"
-        ))
-        .into(),
-        _ => RemoteError::Unreachable(format!("the connection to {host} did not work")).into(),
-    }
-}
-
-fn not_found(host: &str) -> RemoteError {
-    RemoteError::Unreachable(format!(
-        "the address {host} was not found. Please check the spelling and your internet connection"
-    ))
-}
-
-fn nobody_there(host: &str) -> RemoteError {
-    RemoteError::Unreachable(format!(
-        "nothing answers at {host}. Is the server switched on, and is the address right?"
-    ))
-}
-
-fn too_slow(host: &str) -> Trouble {
-    Trouble::passing(RemoteError::Unreachable(format!(
-        "{host} took too long to answer. Please try again later"
-    )))
 }
 
 fn not_secure(host: &str) -> RemoteError {
     RemoteError::Unreachable(format!(
         "{host} could not prove who it is (its security certificate is not valid), so nothing \
          was sent. Please check the address, or ask the person who runs the server"
-    ))
-}
-
-pub(crate) fn not_understood(host: &str) -> RemoteError {
-    RemoteError::Other(format!(
-        "{host} gave an answer that Mytopus does not understand. Please check the address"
     ))
 }
 
@@ -633,7 +504,7 @@ pub(crate) fn percent_decode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::io;
 
     use super::*;
 
@@ -793,64 +664,6 @@ mod tests {
         let error = error.unwrap_err().to_string();
         assert!(error.contains("https://evil.example"), "{error}");
         assert!(!error.contains("hidden"), "{error}");
-    }
-
-    #[test]
-    fn patience_has_an_end() {
-        let count = Cell::new(0);
-        let attempt = |good_at: u32| {
-            let count = &count;
-            count.set(0);
-            move || {
-                count.set(count.get() + 1);
-                if count.get() == good_at {
-                    Ok(good_at)
-                } else {
-                    Err(too_slow("example.org"))
-                }
-            }
-        };
-        assert_eq!(patiently(attempt(2)).unwrap(), 2);
-        assert_eq!(count.get(), 2);
-        assert!(patiently(attempt(99)).is_err());
-        assert_eq!(count.get(), 4);
-
-        count.set(0);
-        let hopeless = patiently::<()>(|| {
-            count.set(count.get() + 1);
-            Err(not_found("example.org").into())
-        });
-        assert!(hopeless.is_err());
-        assert_eq!(count.get(), 1);
-    }
-
-    #[test]
-    fn the_last_step_is_checked_if_nobody_knows() {
-        let broke_off = || Err(Trouble::passing(RemoteError::Unreachable("x".into())));
-        // Works at once: nobody has to look.
-        let done = settle(|_| Ok(Outcome::Done), || panic!("no need to look"));
-        assert_eq!(done.unwrap(), Outcome::Done);
-        // Somebody else was faster, and our first try did not break off.
-        let taken = settle(|_| Ok(Outcome::Taken), || panic!("no need to look"));
-        assert_eq!(taken.unwrap(), Outcome::Taken);
-        // The first try worked, but we never heard of it.
-        for (holds, expected) in [(true, Outcome::Done), (false, Outcome::Taken)] {
-            let mut tries = 0;
-            let result = settle(
-                |unsure| {
-                    tries += 1;
-                    assert_eq!(unsure, tries > 1);
-                    if unsure {
-                        Ok(Outcome::Taken)
-                    } else {
-                        broke_off()
-                    }
-                },
-                || holds,
-            );
-            assert_eq!(result.unwrap(), expected);
-            assert_eq!(tries, 2);
-        }
     }
 
     #[test]
