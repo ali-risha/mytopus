@@ -125,6 +125,8 @@ pub(crate) struct Inner {
     brain: Mutex<Access>,
     /// A new recovery kit that the person has not confirmed yet.
     kit: Mutex<Option<kit::NewKit>>,
+    /// The brain in the storage was opened with the recovery kit.
+    recovering: Mutex<Option<setup::Recovering>>,
     joining: Mutex<Option<setup::Join>>,
     /// What was last known about it, for those who ask while the next step is on its way.
     joining_seen: Mutex<Option<setup::JoinState>>,
@@ -171,6 +173,7 @@ impl App {
             places,
             known,
             kit: Mutex::default(),
+            recovering: Mutex::default(),
             joining: Mutex::default(),
             joining_seen: Mutex::default(),
             adding: Mutex::default(),
@@ -222,6 +225,10 @@ impl App {
     /// Ends the background work soon. Nothing is lost when the program ends before that.
     pub fn stop(&self) {
         self.inner.signal.stop();
+        // Don't leave a brain here that the person has not decided about.
+        if let Ok(mut recovering) = self.inner.recovering.try_lock() {
+            *recovering = None;
+        }
     }
 }
 
@@ -286,6 +293,7 @@ impl Inner {
 
             "setup.look" => ask(params, |Empty {}| self.setup_look()),
             "setup.create" => ask(params, |p| self.setup_create(p)),
+            "setup.recover_open" => ask(params, |p| self.setup_recover_open(p)),
             "setup.recover" => done(params, |p| self.setup_recover(p)),
             "setup.join_start" => done(params, |p| self.setup_join_start(p)),
             "setup.join_status" => ask(params, |Empty {}| self.setup_join_status()),

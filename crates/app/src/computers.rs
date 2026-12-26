@@ -8,7 +8,7 @@ use mytopus_core::ids::DeviceId;
 use mytopus_core::pairing::{Guest, Invitation};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{SetupError, remove_computer};
-use mytopus_core::store::{StoreError, now_ms};
+use mytopus_core::store::{Store, StoreError, now_ms};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -22,13 +22,13 @@ pub(crate) struct Computers {
 }
 
 #[derive(Debug, Serialize)]
-struct Computer {
+pub(crate) struct Computer {
     id: String,
     name: String,
     this: bool,
     added: i64,
     last_seen: Option<i64>,
-    removed: bool,
+    pub removed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,33 +95,39 @@ impl Adding {
     }
 }
 
+/// All computers that ever belonged to the brain, the present ones first.
+pub(crate) fn computers_of(store: &Store) -> Vec<Computer> {
+    let mut seen: BTreeMap<&DeviceId, i64> = BTreeMap::new();
+    for entry in store.entries() {
+        let last = seen.entry(&entry.op.dev).or_insert(entry.op.at);
+        *last = entry.op.at.max(*last);
+    }
+    let me = store.me();
+    let members = store.state().membership.members.iter();
+    let mut computers: Vec<Computer> = members
+        .map(|(id, member)| Computer {
+            id: id.to_string(),
+            name: member.name.clone(),
+            this: id == me,
+            added: member.added,
+            last_seen: if id == me {
+                Some(now_ms())
+            } else {
+                seen.get(id).copied()
+            },
+            removed: member.cut.is_some(),
+        })
+        .collect();
+    computers.sort_by_key(|c| (c.removed, !c.this, c.added));
+    computers
+}
+
 impl Inner {
     pub(crate) fn computers_list(&self) -> Answer<Computers> {
         self.brain(|brain| {
-            let mut seen: BTreeMap<&DeviceId, i64> = BTreeMap::new();
-            for entry in brain.store.entries() {
-                let last = seen.entry(&entry.op.dev).or_insert(entry.op.at);
-                *last = entry.op.at.max(*last);
-            }
-            let me = brain.store.me();
-            let members = &brain.store.state().membership.members;
-            let mut computers: Vec<Computer> = members
-                .iter()
-                .map(|(id, member)| Computer {
-                    id: id.to_string(),
-                    name: member.name.clone(),
-                    this: id == me,
-                    added: member.added,
-                    last_seen: if id == me {
-                        Some(now_ms())
-                    } else {
-                        seen.get(id).copied()
-                    },
-                    removed: member.cut.is_some(),
-                })
-                .collect();
-            computers.sort_by_key(|c| (c.removed, !c.this, c.added));
-            Ok(Computers { computers })
+            Ok(Computers {
+                computers: computers_of(brain.store),
+            })
         })
     }
 
