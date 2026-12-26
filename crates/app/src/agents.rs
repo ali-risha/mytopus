@@ -103,6 +103,18 @@ pub(crate) struct Notes {
     notes: Vec<String>,
 }
 
+/// What did not work, by the name of the agent.
+#[derive(Debug, Serialize)]
+pub(crate) struct Problems {
+    problems: Vec<AgentProblem>,
+}
+
+#[derive(Debug, Serialize)]
+struct AgentProblem {
+    agent: String,
+    problem: ApiError,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Knows {
     found: Vec<ShownThing>,
@@ -695,6 +707,17 @@ impl Inner {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(ApiError::file(&backups, &e)),
             _ => Ok(()),
         }
+    }
+
+    pub(crate) fn agents_disconnect_all(&self) -> Answer<Problems> {
+        let problems = self.disconnect_all()?;
+        self.signal.changed();
+        let problems = problems.into_iter();
+        Ok(Problems {
+            problems: problems
+                .map(|(agent, problem)| AgentProblem { agent, problem })
+                .collect(),
+        })
     }
 
     /// Take everything back that Mytopus wrote for any agent, for example before it is
