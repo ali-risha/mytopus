@@ -204,7 +204,7 @@ pub(crate) fn is_invisible(c: char) -> bool {
 ///
 /// An `é` can also be stored as `e` and an accent. Nobody sees the difference, and a Mac takes
 /// both for the same file name, but Windows and Linux do not.
-fn compose(text: &str) -> String {
+pub(crate) fn compose(text: &str) -> String {
     if text.chars().all(|c| c < '\u{300}') {
         // There are no separate marks and no other forms below this point.
         return text.to_owned();

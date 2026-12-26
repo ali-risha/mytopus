@@ -85,6 +85,10 @@ pub struct Body {
     pub by: Author,
     /// When the item was first made, in milliseconds since 1970.
     pub created: i64,
+    /// There were hidden characters in the text before it was saved. The person should know that
+    /// when they decide about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl Body {
@@ -205,6 +209,7 @@ pub fn merge(kind: Kind, base: &Body, a: &Body, b: &Body) -> (Body, bool) {
         fields,
         by: b.by.clone(),
         created: a.created.min(b.created),
+        hidden: a.hidden || b.hidden,
     };
     (merged, clean && files_clean && fields_clean)
 }
