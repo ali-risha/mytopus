@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use mytopus_agents::{AgentError, ChatReader, ChatRef, Machine, Os};
 use mytopus_core::chat::{Chat, Role};
+use rusqlite::Connection;
 use tempfile::TempDir;
 
 pub struct Home {
@@ -47,6 +48,19 @@ impl Home {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path
+    }
+
+    /// Makes a database the way agents do. As long as the connection is open, the agent is
+    /// running, and what it wrote is still in the log beside the database.
+    pub fn database(&self, path: impl AsRef<Path>, sql: &str) -> Connection {
+        let path = self.machine.home.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch("PRAGMA journal_mode = wal;")
+            .unwrap();
+        connection.execute_batch(sql).unwrap();
+        connection
     }
 
     /// The only chat in the home folder, read.

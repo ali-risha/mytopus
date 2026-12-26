@@ -18,6 +18,7 @@ mod database;
 mod dsh;
 mod files;
 mod lines;
+mod opencode;
 mod text;
 mod time;
 
@@ -31,6 +32,7 @@ pub fn all() -> Vec<Box<dyn ChatReader>> {
         Box::new(antigravity::Antigravity),
         Box::new(dsh::Dsh),
         Box::new(copilot::Copilot),
+        Box::new(opencode::OpenCode),
     ]
 }
 

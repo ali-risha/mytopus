@@ -5,4 +5,5 @@ mod claude_code;
 mod codex;
 mod copilot;
 mod dsh;
+mod opencode;
 mod support;
