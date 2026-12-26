@@ -101,6 +101,27 @@ fn a_new_kit_that_replaces_nothing_yet_does_no_harm() {
     story.check("K0 N", "");
 }
 
+/// Later, when that has surely arrived, the same kit is announced once more, now in place of the
+/// old one. If this arrives late, it locks N out again. But the new kit was there before all that,
+/// so the person can end it with the other paper.
+#[test]
+fn a_new_kit_in_two_steps_always_leaves_one_that_works() {
+    let mut story = Story::with(&[]);
+    story.makes_kit_in_place_of("A", "K1", Vec::new());
+    story.buys("N");
+    story.hears_everything("N");
+    let kit = story.signer("K1");
+    let old = vec![(story.signer("K0"), Set::EMPTY)];
+    story.signs("A", "A", Act::NewKit { kit, old });
+    let arrived = story.without_choice("K0", "N", "A");
+    story.removes_until("K0", "N", "A", arrived);
+    story.adds_with("K0", "N", "N");
+    story.check_for("N", "K0 K1 N", "");
+    story.check("K1", "A K0 N");
+    story.removes_until("K1", "N", "A", arrived);
+    story.check("K0 K1 N", "");
+}
+
 /// The person uses the kit on two new computers at once. That works. But then each of them makes a
 /// new kit before it has heard of the other.
 #[test]
