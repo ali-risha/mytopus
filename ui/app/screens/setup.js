@@ -607,8 +607,16 @@ class Done extends Part {
     this.update();
   }
 
-  view({ look, connected, notes, brought, done }) {
+  /** What the program says about the agents that were connected. Most of them need nothing more. */
+  aboutAgents() {
     const listed = this.agents.data?.agents ?? [];
+    return this.props.connected.map(({ id, name }) => {
+      const texts = [...(listed.find((one) => one.id === id)?.notes ?? []), ...(this.props.notes.get(id) ?? [])];
+      return texts.length > 0 && h('div', { key: id }, goodToKnow(theirs(name), texts));
+    });
+  }
+
+  view({ look, brought, done }) {
     return h(
       'div',
       null,
@@ -621,7 +629,7 @@ class Done extends Part {
         h('li', null, icon('folder'), h('p', null, t('setup.done.folder'), ' ', theirs(look.brain_folder, 'span', { class: 'path' }))),
       ),
       brought && note('ok', t('known.done', { n: brought.saved }), leftOut(brought.skipped)),
-      connected.map(({ id, name }) => h('div', { key: id }, goodToKnow(theirs(name), [...(listed.find((one) => one.id === id)?.notes ?? []), ...(notes.get(id) ?? [])]))),
+      this.aboutAgents(),
       this.starts !== null &&
         h(Tick, {
           label: t('start_with_computer'),
