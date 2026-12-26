@@ -294,12 +294,15 @@ fn nobody_else_can_ask() {
 #[test]
 fn the_code_works_once() {
     let server = start(Browser::Here);
+    assert!(!server.page.is_waiting());
     let code = server.code();
     // Somebody else tries. That must not use up the code of the person.
     assert_eq!(server.trade("0123"), None);
+    assert!(server.page.is_waiting());
     // The code is no key.
     assert_eq!(server.send(&code, "/api/state", "{}", &[]).status, 401);
     let second = server.trade(&code).unwrap();
+    assert!(!server.page.is_waiting());
     assert_eq!(server.trade(&code), None);
     assert_eq!(server.send(&code, "/api/state", "{}", &[]).status, 401);
     // Both pages work, and each has its own key.
@@ -312,7 +315,9 @@ fn the_code_works_once() {
     assert_eq!(server.trade(&old), None);
     let left = hold(&server.page.code).as_ref().unwrap().until - Instant::now();
     assert!(left > Duration::from_secs(60) && left <= TIME_FOR_CODE);
+    assert!(server.page.is_waiting());
     hold(&server.page.code).as_mut().unwrap().until = Instant::now();
+    assert!(!server.page.is_waiting());
     assert_eq!(server.trade(&new), None);
     assert_eq!(hold(&server.page.keys).len(), 2);
 }
