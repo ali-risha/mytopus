@@ -1,0 +1,538 @@
+"""The first start: a new brain, the brain of another computer, and the recovery kit."""
+
+import pytest
+from playwright.sync_api import expect
+
+from mock.data import GOOGLE_DRIVE, ONE_DRIVE
+from mock.program import EVERYTHING, KEY_START, Problem
+
+CODE = "0123456789ABCDEFGHJKMNPQR"
+CODE_IN_GROUPS = "01234-56789-ABCDE-FGHJK-MNPQR"
+
+
+def begin(app, way, name=None):
+    """From the first page to the choice of the place."""
+    app.title("Hello, this is Mytopus")
+    app.button(way, exact=False).click()
+    app.title("What is this computer called?")
+    if name:
+        app.field("Name of this computer").fill(name)
+    app.click("Next")
+
+
+def order(app, *methods):
+    """In which order the program was asked for these."""
+    return [method for method, _ in app.program.calls if method in methods]
+
+
+def prove(app):
+    """Show that the kit is saved."""
+    key = app.program.next_key
+    app.click("I have saved it")
+    app.field("Type the last 6 letters").fill(key[-6:].lower())
+    app.click("Check")
+    return key
+
+
+# ---- a new brain ----
+
+
+def test_start_new(open_app):
+    app = open_app("new")
+    app.sees("There is already a brain in Google Drive.")
+    app.button("Start new", exact=False).click()
+
+    app.title("What is this computer called?")
+    assert app.focused() == "What is this computer called?"
+    steps = app.page.get_by_role("list", name="Steps")
+    expect(steps.get_by_role("listitem")).to_have_count(6)
+    expect(steps.locator("[aria-current=step]")).to_contain_text("This computer")
+    name = app.field("Name of this computer")
+    expect(name).to_have_value("Sam's laptop")
+    name.fill("  ")
+    app.click("Next")
+    app.sees("This is still empty.")
+    assert app.focused() == "Name of this computer"
+    name.fill(" Kitchen ")
+    app.press("Enter")
+
+    app.title("Where should your copy be?")
+    expect(app.field("OneDrive")).to_be_checked()
+    assert app.program.called("setup.create") == []
+    app.click("Next")
+
+    app.title("Your recovery kit")
+    assert order(app, "copy.check", "setup.create", "copy.set") == ["copy.check", "setup.create", "copy.set"]
+    assert app.asked("setup.create") == {"computer_name": "Kitchen"}
+    assert app.asked("copy.set") == {"place": {"type": "folder", "path": ONE_DRIVE}}
+    app.sees("If all your computers are lost or broken, only this kit can bring your memory back.")
+    groups = app.page.get_by_role("list", name="Recovery key").get_by_role("listitem").all_inner_texts()
+    key = app.program.next_key
+    assert "".join(groups) == key and len(groups) == 11
+    expect(app.page.get_by_alt_text("The same key as a picture for a camera")).to_be_visible()
+
+    app.click("I have saved it")
+    assert app.focused() == "Is it really saved?"
+    expect(app.page.locator(".kit-sheet")).to_have_count(0)
+    typed = app.field("Type the last 6 letters")
+    app.click("Check")
+    app.sees("This is still empty.")
+    app.expects("recovery.confirm")
+    typed.fill("WRONG1")
+    app.press("Enter")
+    app.sees("These aren't the last 6 letters. Look at the kit that you saved, not at the screen.")
+    assert app.focused() == "Type the last 6 letters"
+    app.click("Show the kit again")
+    expect(app.page.locator(".kit-sheet")).to_be_visible()
+    prove(app)
+
+    app.title("Which agents should share the memory?")
+    app.is_nowhere(key)
+    app.is_nowhere(key.removeprefix(KEY_START)[6:12])
+    app.sees("Not found here: Hermes")
+    for agent in ("Claude Code", "Codex"):
+        expect(app.field(agent)).to_be_checked()
+    app.fold("See what changes in 4 files").first.click()
+    app.sees("Your rules and most useful facts, between two marker lines.")
+    app.fold("RULES.md").first.click()
+    app.sees("- I like short answers with the result first.")
+    app.field("Codex").uncheck()
+    app.click("Connect one agent")
+
+    app.title("What your agents already know")
+    connect = app.asked("agents.connect")
+    assert (connect["id"], connect["options"]) == ("claude-code", EVERYTHING)
+    assert len(app.program.called("agents.connect")) == 1
+    app.fold("One entry stays where it is").click()
+    app.sees("There is a password in it, so it stays where it is.")
+    app.field("Sam bakes on Sundays").uncheck()
+    app.click("Bring in 2 entries")
+
+    app.title("Your shared memory is ready")
+    assert app.asked("agents.bring_in") == {"id": "claude-code", "area": "personal", "keys": ["a", "c"]}
+    app.sees("2 entries were brought in.", app.program.brain_folder)
+    app.click("Open Mytopus")
+    app.title("Everything is fine")
+    assert app.focused() == "Everything is fine"
+    assert app.asked("settings.set") == {"language": "en"}
+    assert app.program.computer["name"] == "Kitchen"
+    app.is_nowhere(key)
+
+
+def test_only_on_this_computer(open_app):
+    app = open_app("new")
+    begin(app, "Start new")
+    app.tick("Only on this computer")
+    app.click("Next")
+    app.title("Your recovery kit")
+    assert order(app, "copy.check", "copy.set") == []
+    prove(app)
+    app.click("Not now")
+    app.title("Your shared memory is ready")
+    app.click("Open Mytopus")
+    app.title("Everything is fine")
+    app.sees("Your brain is only on this computer. If the computer breaks, everything in it is lost.")
+    expect(app.link("Choose a place for a copy")).to_be_visible()
+
+
+def test_back_keeps_what_was_chosen(open_app):
+    app = open_app("new")
+    begin(app, "Start new", "Attic")
+    app.click("Back")
+    expect(app.field("Name of this computer")).to_have_value("Attic")
+    app.click("Back")
+    app.title("Hello, this is Mytopus")
+    app.button("Use my recovery kit", exact=False).click()
+    expect(app.field("Name of this computer")).to_have_value("Attic")
+    app.click("Next")
+    app.title("Where is your copy?")
+    expect(app.field("Google Drive")).to_be_checked()
+    expect(app.field("Only on this computer")).to_have_count(0)
+
+
+def test_loading_the_page_before_the_kit_is_saved(open_app):
+    """Then the brain is there, and the first page asks for the kit until it is saved."""
+    app = open_app("new")
+    begin(app, "Start new")
+    app.click("Next")
+    app.title("Your recovery kit")
+    app.page.reload()
+    app.title("One step is still open")
+    app.sees("Your recovery kit is not saved yet.")
+    app.link("Save my recovery kit").click()
+    app.sees("You don’t have a recovery kit yet. It takes about two minutes.")
+    app.click("Show my new kit")
+    expect(app.page.locator(".kit-sheet")).to_be_visible()
+
+
+def test_there_is_a_different_brain(open_app):
+    app = open_app("new")
+    begin(app, "Start new")
+    app.tick("Google Drive")
+    app.click("Next")
+    expect(app.page.get_by_role("alert")).to_contain_text("There is already a different brain in this place")
+    assert app.program.called("setup.create") == []
+    app.tick("OneDrive")
+    expect(app.page.get_by_role("alert")).to_have_count(0)
+    app.tick("Google Drive")
+    app.click("Next")
+    app.click("Use the brain that is there")
+    app.title("Where is your copy?")
+    expect(app.field("Google Drive")).to_be_checked()
+    app.click("Next")
+    app.title("Type in the code")
+
+
+def test_the_place_does_not_work(open_app):
+    """The brain is made once, even if its place needs several tries."""
+    app = open_app("new")
+    app.expects("copy.set", "setup.create")
+    app.program.errors["setup.create"] = [Problem("full", "The disk is full.", "Make some room, then try again.")]
+    app.program.errors["copy.set"] = [Problem("offline", "OneDrive can't be reached right now.", "Try again later.")]
+    begin(app, "Start new")
+    app.click("Next")
+    app.sees("The disk is full.", "Make some room, then try again.")
+    app.click("Next")
+    app.sees("OneDrive can't be reached right now.")
+    expect(app.button("Back")).to_have_count(0)
+    app.tick("Another folder")
+    app.click("Next")
+    app.sees("This is still empty.")
+    assert app.focused() == "Path of the folder"
+    app.field("Path of the folder").fill("E:\\missing")
+    app.click("Next")
+    app.sees("This folder doesn't exist.", "Choose another folder.")
+    app.field("Path of the folder").fill("E:\\Backup")
+    app.click("Next")
+    app.title("Your recovery kit")
+    assert len(app.program.called("setup.create")) == 2  # the first one failed
+    assert app.program.place == {"type": "folder", "path": "E:\\Backup"}
+
+
+# ---- own servers ----
+
+
+def own_server(app, kind):
+    app.fold("My own server").click()
+    app.tick(kind)
+
+
+def test_a_web_folder(open_app):
+    app = open_app("new")
+    begin(app, "Start new")
+    own_server(app, "Nextcloud or another web folder")
+    app.click("Next")
+    expect(app.page.locator("[aria-invalid=true]")).to_have_count(3)
+    assert app.focused() == "Address"
+    app.field("Address").fill("http://cloud.example/brain")
+    app.field("User name").fill("sam")
+    app.field("Password").fill("wrong")
+    app.click("Next")
+    app.sees("Tick this box, or use an address that starts with https://.")
+    assert app.program.called("copy.check") == []
+    app.tick("Use this address although it is not protected")
+    app.click("Next")
+    app.sees("The server didn't accept the password.")
+    app.field("Password").fill("invented-password")
+    app.click("Next")
+    app.title("Your recovery kit")
+    place = {"type": "webdav", "url": "http://cloud.example/brain", "user": "sam", "http_ok": True}
+    assert app.asked("copy.set") == {"place": place, "secret": "invented-password"}
+    app.is_nowhere("invented-password")
+
+
+def test_the_address_is_protected_after_all(open_app):
+    """The tick for an unprotected address does not stay behind when the address is a good one."""
+    app = open_app("new")
+    begin(app, "Start new")
+    own_server(app, "Nextcloud or another web folder")
+    box = app.field("Use this address although it is not protected")
+    app.field("Address").fill("http://cloud.example")
+    box.check()
+    app.field("Address").fill("https://cloud.example")
+    expect(box).to_have_count(0)
+    app.field("User name").fill("sam")
+    app.field("Password").fill("invented")
+    app.click("Next")
+    app.title("Your recovery kit")
+    assert app.asked("copy.set")["place"]["http_ok"] is False
+
+
+def test_storage_with_access_keys(open_app):
+    app = open_app("new")
+    begin(app, "Start new")
+    own_server(app, "Online storage with access keys")
+    for label, value in [
+        ("Address of the storage", "https://s3.example"),
+        ("Region", "auto"),
+        ("Name of the bucket", "brain"),
+        ("Access key", "sam-1"),
+        ("Secret key", "invented"),
+    ]:
+        app.field(label).fill(value)
+    app.click("Next")
+    app.title("Your recovery kit")
+    place = {"type": "s3", "endpoint": "https://s3.example", "region": "auto", "bucket": "brain", "prefix": "", "key_id": "sam-1"}
+    assert app.asked("copy.set") == {"place": place, "secret": "invented"}
+
+
+def test_a_new_ssh_server(open_app):
+    """Nothing is made or copied before the person has compared the fingerprint."""
+    app = open_app("new")
+    begin(app, "Start new")
+    own_server(app, "Server with SSH")
+    app.field("Server").fill("server.example")
+    app.field("Port").fill("70000")
+    app.field("User name").fill("sam")
+    app.field("Folder on the server").fill("brain")
+    app.click("Next")
+    app.sees("A port is a number from 1 to 65535.")
+    assert app.focused() == "Port"
+    app.field("Port").fill("2222")
+    app.click("Next")
+    expect(app.dialog.get_by_role("heading")).to_have_text("Is this your server?")
+    app.dialog.get_by_role("button", name="Cancel").click()
+    expect(app.dialog).to_have_count(0)
+    app.title("Where should your copy be?")
+    assert order(app, "setup.create", "copy.set") == []
+
+    app.click("Next")
+    app.dialog.get_by_role("radio").nth(2).check()
+    app.dialog.get_by_role("button", name="I compared it, it is my server").click()
+    app.title("Your recovery kit")
+    place = {"type": "sftp", "host": "server.example", "port": 2222, "user": "sam", "path": "brain"}
+    assert app.asked("copy.check") == {"place": place, "trust": app.program.servers["server.example"][2]["fingerprint"]}
+    assert app.asked("copy.set") == {"place": place}
+    assert order(app, "copy.check", "setup.create", "copy.set") == ["copy.check"] * 3 + ["setup.create", "copy.set"]
+
+
+# ---- the brain of another computer ----
+
+
+def join(app):
+    begin(app, "Add this computer", "Desk")
+    app.title("Where is your copy?")
+    app.click("Next")
+    app.title("Type in the code")
+
+
+def test_add_this_computer(open_app):
+    app = open_app("new")
+    join(app)
+    field = app.field("Code from the other computer")
+    app.click("Next")
+    app.sees("The code has 25 letters and digits. Here are 0.")
+    field.fill("0123-4567")
+    app.press("Enter")
+    app.sees("The code has 25 letters and digits. Here are 8.")
+    assert app.focused() == "Code from the other computer"
+    assert app.program.called("setup.join_start") == []
+
+    # O, I and L are easily mixed up with 0 and 1.
+    field.fill(CODE_IN_GROUPS.lower().replace("0", "o", 1).replace("1", "l", 1).replace("-", " "))
+    app.click("Next")
+    app.title("Look at your other computer")
+    assert app.focused() == "Look at your other computer"
+    place = {"type": "folder", "path": GOOGLE_DRIVE}
+    assert app.asked("setup.join_start") == {"code": CODE_IN_GROUPS, "place": place, "computer_name": "Desk"}
+    app.is_nowhere(CODE_IN_GROUPS)
+    app.is_nowhere(CODE)
+    app.title("Which agents should share the memory?")
+    app.click("Not now")
+    app.click("Open Mytopus")
+    app.title("Everything is fine")
+    app.misses("Your recovery kit is not saved yet.")
+
+
+@pytest.mark.parametrize(("answer", "text"), [("refused", "The other computer said no."), ("expired", "This code does not work any more.")])
+def test_the_other_computer_does_not_agree(open_app, answer, text):
+    app = open_app("new")
+    app.program.join_answers = [answer]
+    join(app)
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.title("Look at your other computer")
+    app.sees(text, "Show a new code on the other computer and try again.")
+    expect(app.field("Code from the other computer")).to_have_value("")
+
+
+def test_wrong_code_and_no_connection(open_app):
+    app = open_app("new")
+    app.expects("setup.join_start", "setup.join_status")
+    app.program.errors["setup.join_start"] = [Problem("wrong", "This code has a typing mistake.", "Compare it."), Problem("offline", "Google Drive can't be reached.")]
+    app.program.errors["setup.join_status"] = [Problem("offline", "Google Drive is away for a moment.")]
+    join(app)
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.sees("This code has a typing mistake. Compare it.")
+    assert app.focused() == "Code from the other computer"
+    app.click("Next")
+    app.sees("Google Drive can't be reached.")
+    app.click("Next")
+    app.title("Look at your other computer")
+    app.sees("Google Drive is away for a moment.")
+    app.title("Which agents should share the memory?")
+
+
+def test_stop_waiting(open_app):
+    app = open_app("new")
+    app.program.join_answers = ["waiting"]
+    join(app)
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.title("Look at your other computer")
+    app.click("Cancel")
+    app.title("Type in the code")
+    app.click("Back")
+    app.title("Where is your copy?")
+
+
+def test_no_brain_in_this_place(open_app):
+    app = open_app("new")
+    begin(app, "Add this computer")
+    app.tick("OneDrive")
+    app.click("Next")
+    expect(app.page.get_by_role("alert")).to_contain_text("There is no brain in this place")
+    app.title("Where is your copy?")
+    app.tick("Google Drive")
+    app.click("Next")
+    app.title("Type in the code")
+
+
+def test_no_drive_has_a_brain(open_app):
+    def prepare(app):
+        app.program.suggestions = []
+        app.program.brains["E:\\Brain"] = "other"
+
+    app = open_app("new", prepare=prepare)
+    begin(app, "Add this computer")
+    app.sees("No brain was found in the cloud drives of this computer.")
+    expect(app.field("Another folder")).to_be_checked()
+    app.field("Path of the folder").fill("E:\\Brain")
+    app.click("Next")
+    app.title("Type in the code")
+
+
+# ---- the recovery kit ----
+
+
+def test_use_my_recovery_kit(open_app, tmp_path):
+    app = open_app("new")
+    app.expects("setup.recover")
+    begin(app, "Use my recovery kit", "New desk")
+    app.click("Next")
+    app.title("Type in your recovery key")
+    field = app.field("Recovery key")
+    app.click("Next")
+    app.sees("This is still empty.")
+    field.fill("AGE-SECRET-KEY and so on")
+    app.click("Next")
+    app.sees("This recovery key is not complete.")
+    assert app.focused() == "Recovery key"
+    field.fill(app.program.new_key())
+    app.click("Next")
+    app.sees("This recovery kit does not fit the brain in this place.")
+
+    key = app.program.key
+    app.field("Or open the saved file").set_input_files({"name": "holiday.txt", "mimeType": "text/plain", "buffer": b"Sun and sea"})
+    app.sees("There is no recovery key in this file.")
+    kit = app.program.kit(key)["file_text"].encode()
+    app.field("Or open the saved file").set_input_files({"name": "kit.txt", "mimeType": "text/plain", "buffer": kit})
+    expect(field).to_have_value(key)
+    app.click("Next")
+    app.title("Which agents should share the memory?")
+    place = {"type": "folder", "path": GOOGLE_DRIVE}
+    assert app.asked("setup.recover") == {"key": key, "place": place, "computer_name": "New desk"}
+    app.is_nowhere(key)
+
+
+def test_the_key_in_groups(open_app):
+    """Typed from paper: groups, line breaks and small letters are no problem."""
+    app = open_app("new")
+    begin(app, "Use my recovery kit")
+    app.click("Next")
+    key = app.program.key
+    app.field("Recovery key").fill("\n".join(app.program.kit(key)["groups"]).lower())
+    app.click("Next")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.recover")["key"] == key
+
+
+# ---- agents ----
+
+
+def to_agents(app):
+    begin(app, "Start new")
+    app.tick("Only on this computer")
+    app.click("Next")
+    prove(app)
+    app.title("Which agents should share the memory?")
+
+
+def test_an_agent_that_does_not_connect(open_app):
+    """The others are connected all the same, and the person can try again or go on."""
+    app = open_app("new")
+    app.expects("agents.connect")
+    app.program.connect_notes = ["Start the agent again, so that it finds its new tools."]
+    app.program.errors["agents.connect"] = [Problem("changed", "The files of this agent changed in the meantime.", "Look at the changes again.")]
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.sees("The files of this agent changed in the meantime.")
+    expect(app.page.locator(".connected")).to_contain_text("Codex")
+    assert len(app.program.called("agents.preview")) == 3
+    app.click("Connect one agent")
+    app.title("What your agents already know")
+    expect(app.page.get_by_role("heading", name="Claude Code")).to_be_visible()
+    app.click("Skip this")
+    app.title("Your shared memory is ready")
+    expect(app.page.get_by_text("Start the agent again, so that it finds its new tools.")).to_have_count(2)
+    assert app.program.called("agents.bring_in") == []
+
+
+def test_an_agent_with_unreadable_files(open_app):
+    app = open_app("new")
+    app.expects("agents.preview")
+    app.program.errors["agents.preview"] = [Problem("agent_file", "The settings of this agent can't be read.", "Open its settings file and look for the mistake.")]
+    to_agents(app)
+    app.sees("The settings of this agent can't be read.")
+    broken = app.page.locator(".agent-rows > li").filter(has_text="can't be read")
+    expect(broken.get_by_role("checkbox")).to_be_disabled()
+    app.click("Connect one agent")
+    app.title("What your agents already know")
+
+
+def test_no_agents_on_this_computer(open_app):
+    def prepare(app):
+        for agent in app.program.agents:
+            agent["installed"] = False
+
+    app = open_app("new", prepare=prepare)
+    begin(app, "Start new")
+    app.tick("Only on this computer")
+    app.click("Next")
+    prove(app)
+    app.sees("No agents were found on this computer. When you install one later, you can connect it then.")
+    app.click("Next")
+    app.title("Your shared memory is ready")
+
+
+def test_things_that_were_left_out(open_app):
+    app = open_app("new")
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.title("What your agents already know")
+    # In the meantime another computer brought in the same thing.
+    app.program.known["claude-code"][0]["known"] = True
+    app.click("Bring in 4 entries")
+    app.sees("3 entries were brought in.")
+    app.fold("One entry was left out").click()
+    app.sees("Answer in English", "It was already here.")
+
+
+def test_a_computer_without_password_store(open_app):
+    def prepare(app):
+        app.program.keychain = "file"
+
+    app = open_app("new", prepare=prepare)
+    app.button("Start new", exact=False).click()
+    app.sees("This computer has no password store.", "So the keys of your brain are kept in a file that only you can read.")

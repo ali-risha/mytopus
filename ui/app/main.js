@@ -23,6 +23,8 @@ class App extends Part {
     whenLanguageChanges(() => this.update());
     startRouter(() => {
       closeAllDialogs();
+      // Maybe it works again. An address with a new password comes this way too.
+      if (live.error) look();
       if (this.shell?.isOpen) this.shell.arrived();
     });
     look();

@@ -90,6 +90,14 @@ class App:
         """Let the page ask for the state now and not only after some seconds."""
         self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
+    def until(self, source, arg=None):
+        """Wait until an expression of the page is true. The policy of the page does not allow the way of Playwright."""
+        for _ in range(120):
+            if self.page.evaluate(source, arg):
+                return
+            self.page.wait_for_timeout(50)
+        raise AssertionError(f"It never became true: {source}")
+
     # ---- what a person sees ----
 
     @property
