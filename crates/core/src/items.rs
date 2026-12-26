@@ -987,7 +987,10 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
             .filter(|v| v.kind == draft.kind && v.body.space == draft.space);
         if draft.kind == Kind::Fact {
             for twin in twins.by_ref() {
-                if same_words(&twin.body.text, &draft.text) {
+                let same_name = same_words(&twin.body.name, &draft.name);
+                // Agents often write the same down again. A person has a reason for a new title.
+                let is_repeat = same_name || *who != Who::Person;
+                if is_repeat && same_words(&twin.body.text, &draft.text) {
                     return Ok(Saved {
                         id: twin.id.clone(),
                         version: None,
@@ -995,7 +998,7 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
                         reasons: Vec::new(),
                     });
                 }
-                if is_agent && same_words(&twin.body.name, &draft.name) {
+                if is_agent && same_name {
                     return Err(BrainError::Exists(Some(twin.id.clone())));
                 }
             }

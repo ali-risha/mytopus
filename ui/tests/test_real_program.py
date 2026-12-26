@@ -4,12 +4,16 @@ Build it first with `cargo build -p mytopus --example try_the_screens`. `MYTOPUS
 built program. Everything happens in temporary folders, never in the files of the person.
 """
 
+import http.client
 import json
 import os
+import random
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -303,6 +307,81 @@ def test_chats(start):
     desk.process.wait()
     for file in (desk.folder / "home").rglob("*"):
         assert not file.is_file() or token.encode() not in file.read_bytes()
+
+
+def test_crashes(start, tmp_path):
+    """The program is killed again and again while it saves. What it has confirmed is still there afterwards."""
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    desk = start("desk")
+    desk.ask("setup.create", computer_name="Desk")
+    desk.ask("copy.set", place={"type": "folder", "path": str(storage)})
+    chance = random.Random(4)
+    confirmed = {}
+    for round_number in range(12):
+        stop = threading.Timer(chance.uniform(0.05, 1.5), desk.process.kill)
+        stop.start()
+        try:
+            for number in range(1000):
+                title, text = f"Fact {round_number}-{number}", f"Text {number}. " * chance.randrange(1, 400)
+                one = desk.ask("items.save", kind="fact", area="personal", title=title, text=text)["id"]
+                confirmed[one] = text.strip()
+        except (OSError, http.client.HTTPException):
+            pass  # that was the crash
+        stop.join()
+        desk.process.wait()
+        desk = start("desk")
+        assert desk.ask("state")["phase"] == "ready"
+    assert len(confirmed) > 12
+    for one, text in confirmed.items():
+        assert desk.ask("items.get", id=one)["text"].strip() == text
+
+    # Everything also arrives in the brain folder and in the copy.
+    facts = desk.folder / "user" / "Mytopus" / "personal" / "facts"
+    total = desk.ask("items.list")["total"]
+    desk.until(lambda: len(list(facts.glob("*.md"))) == total, "every fact has its file")
+    desk.ask("copy.now")
+    desk.until(lambda: desk.ask("state")["copy"]["problem"] is None and desk.ask("state")["copy"]["last"], "a copy")
+    kit = desk.ask("recovery.new")["kit"]
+    desk.ask("recovery.confirm", typed=kit["key"][-6:])
+    desk.ask("copy.now")
+    laptop = start("laptop")
+    place = {"type": "folder", "path": str(storage)}
+    laptop.until(lambda: restored(laptop, kit["key"], place), "the new kit is in the copy")
+    laptop.until(lambda: (laptop.ask("copy.now"), laptop.ask("items.list")["total"] == total)[1], "all facts")
+
+
+def restored(computer, key, place):
+    try:
+        computer.ask("setup.recover", key=key, place=place, computer_name="Laptop")
+    except Refused as problem:
+        assert problem.code == "wrong"
+        return False
+    return True
+
+
+def test_two_programs_with_the_same_brain(start):
+    """The app and a page in the browser, for example. Both save at the same moment."""
+    one = start("desk")
+    one.ask("setup.create", computer_name="Desk")
+    two = start("desk")
+
+    def save(program, name):
+        for number in range(25):
+            program.ask("items.save", kind="fact", area="personal", title=f"{name} {number}", text="Something.")
+
+    with ThreadPoolExecutor() as pool:
+        for done in [pool.submit(save, one, "One"), pool.submit(save, two, "Two")]:
+            done.result()
+    for program in (one, two):
+        assert program.ask("items.list")["total"] == 50
+    facts = one.folder / "user" / "Mytopus" / "personal" / "facts"
+    one.until(lambda: len(list(facts.glob("*.md"))) == 50, "every fact has its file")
+    # The one that does the work in the background ends. The other one goes on with it.
+    one.process.kill()
+    one.process.wait()
+    two.ask("items.save", kind="fact", area="personal", title="Later", text="Something.")
+    two.until(lambda: (facts / "later.md").is_file(), "the other program goes on")
 
 
 def test_every_method_was_used():
