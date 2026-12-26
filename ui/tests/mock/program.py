@@ -853,10 +853,15 @@ class Program:
         return {"notes": []}
 
     def do_agents_disconnect_all(self):
+        """Agents with a file that can't be read or written stay as they are."""
+        problems = []
         for one in self.agents:
-            one.update({"connected": False, "options": None})
+            if one["connected"] and one["problem"]:
+                problems.append({"agent": one["name"], "problem": one["problem"]})
+            else:
+                one.update({"connected": False, "options": None})
         self.revision += 1
-        return {"problems": []}
+        return {"problems": problems}
 
     def do_agents_look(self, id):
         self.need_agent(id)

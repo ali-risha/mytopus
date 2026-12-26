@@ -65,6 +65,12 @@ def launch(playwright):
     return playwright.chromium.launch(channel=None if BROWSER == "chromium" else BROWSER, headless=True)
 
 
+def in_the_background(app):
+    """For `prepare`: the page believes that nobody sees it. So it asks for the state only every 20 seconds, and not just
+    in the moment between two steps of a test."""
+    app.page.add_init_script("Object.defineProperty(document, 'hidden', { get: () => true })")
+
+
 class App:
     """`scene` names the invented data. `prepare(app)` can change the program or the page before it opens.
 

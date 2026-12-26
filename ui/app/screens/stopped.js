@@ -63,7 +63,8 @@ export class Stopped extends Part {
 
   result() {
     if (!this.problems) return null;
-    if (this.problems.length === 0) return h('div', { role: 'status' }, note('ok', t('stopped.agents.done')));
+    // The button for it is gone now. The focus comes here instead, so that a screen reader reads it.
+    if (this.problems.length === 0) return h('div', { tabindex: -1, focus: true }, note('ok', t('stopped.agents.done')));
     return this.problems.map(({ agent, problem }) => {
       const { message, hint } = wordsFor(problem);
       return h('div', { key: agent }, note('problem', say('stopped.agents.failed', { name: agent }), [message, ' ', hint]));

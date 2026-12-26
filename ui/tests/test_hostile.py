@@ -180,6 +180,19 @@ def test_set_up_with_hostile_names(open_app):
     app.page.locator(".weather").first.wait_for()
 
 
+def test_a_removed_computer_with_hostile_agents(open_app):
+    def prepare(app):
+        app.program.phase = "removed"
+        for one in app.program.agents:
+            one["problem"] = {"code": "agent_file", "message": f"{PICTURE} is not as expected.", "hint": SCRIPT}
+
+    app = open_app("hostile", prepare=prepare)
+    app.click("Take Mytopus out of my agents")
+    app.click("Take it out")
+    expect(app.page.get_by_role("alert").first).to_contain_text(SCRIPT)
+    app.is_tidy()
+
+
 def test_join_with_hostile_names(open_app):
     app = open_app("hostile-new")
     app.button("Add this computer", exact=False).click()
