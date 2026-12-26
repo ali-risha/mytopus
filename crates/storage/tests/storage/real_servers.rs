@@ -66,6 +66,16 @@ impl Rclone {
     fn files(&self) -> Vec<String> {
         files_below(&self.dir.path().join("served"))
     }
+
+    /// Does a file really end up in this folder? If its name were garbled on the way, always in
+    /// the same way, nobody else would notice. But another computer would look elsewhere.
+    fn saves_in(&self, folder: &str, remote: &dyn Remote) -> bool {
+        remote.put_new("1.age", b"x").unwrap();
+        let path = self.dir.path().join("served").join(folder).join("1.age");
+        let is_there = path.is_file();
+        remote.delete("1.age").unwrap();
+        is_there && !path.exists()
+    }
 }
 
 impl Drop for Rclone {
@@ -105,6 +115,7 @@ fn webdav_of_rclone() {
         open(&place, Some(Zeroizing::new(password)), Path::new("-")).unwrap()
     };
     contract::run(&|| open_with(password()), Race::TwoComputers);
+    assert!(server.saves_in("Mein Gehirn 🐙/Mytopus", &*open_with(password())));
     assert_eq!(server.files(), [""; 0]);
 
     let error = check(&*open_with("wrong".into())).unwrap_err();
@@ -131,6 +142,8 @@ fn s3_of_rclone() {
         open(&place, Some(Zeroizing::new(secret)), Path::new("-")).unwrap()
     };
     contract::run(&|| open_with("my-bucket", password()), Race::TwoComputers);
+    let folder = "my-bucket/Mein Gehirn 🐙/Mytopus+";
+    assert!(server.saves_in(folder, &*open_with("my-bucket", password())));
     assert_eq!(server.files(), [""; 0]);
 
     let error = check(&*open_with("my-bucket", "wrong".into())).unwrap_err();
@@ -145,6 +158,8 @@ struct Ssh {
 }
 
 impl Ssh {
+    const FOLDER: &str = "Mein Gehirn 🐙/- ~ $HOME & 100% (c); d'!";
+
     fn serve() -> Option<Ssh> {
         let rclone = Rclone::serve("sftp", |dir, command| {
             for name in ["server's key", "my key", "other key"] {
@@ -169,7 +184,7 @@ impl Ssh {
             host: "127.0.0.1".into(),
             port,
             user: "anna".into(),
-            path: "Mein Gehirn 🐙/- ~ $HOME & 100% (c); d'!".into(),
+            path: Ssh::FOLDER.into(),
             identity_file: Some(self.path(key)),
         };
         open(&place, None, &self.path("state é")).unwrap()
@@ -214,6 +229,8 @@ fn sftp_of_rclone() {
     assert!(error.to_string().contains("confirm its fingerprint first"));
     server.confirm(port);
     contract::run(&|| server.open(port, "my key"), Race::OneProgram);
+    let remote = server.open(port, "my key");
+    assert!(server.rclone.saves_in(Ssh::FOLDER, &*remote));
     assert_eq!(server.rclone.files(), [""; 0]);
     let own = files_below(&server.path("state é"));
     assert_eq!(own.len(), 1, "only the confirmed key: {own:?}");

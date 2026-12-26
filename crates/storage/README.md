@@ -50,4 +50,4 @@ $env:MYTOPUS_TEST_RCLONE = "C:\Tools\rclone.exe"
 cargo test -p mytopus-storage
 ```
 
-They take about a minute. With `-- --nocapture`, each skipped test says so.
+They take one to two minutes. With `-- --nocapture`, each skipped test says so.

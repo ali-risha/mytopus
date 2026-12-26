@@ -393,17 +393,18 @@ fn follows_the_contract_with_the_server_of_openssh() {
     };
     // The server starts in the same folder as the client.
     let dir = tempfile::tempdir().unwrap();
+    let path = "served/Anna's brain é #1/- ~ $HOME & 100% (c); d!";
     let open = || -> Box<dyn Remote> {
         let connection = Box::new(RealServer {
             program: program.clone(),
             folder: dir.path().into(),
         });
-        let path = "served/Anna's brain é #1/- ~ $HOME & 100% (c); d!";
         let state = dir.path().into();
         Box::new(Sftp::with(connection, "here".into(), "anna".into(), path, state).unwrap())
     };
     contract::run(&open, Race::TwoComputers);
     assert_eq!(files_below(dir.path()), [""; 0]);
+    assert!(dir.path().join(path).is_dir(), "the name was garbled");
 }
 
 #[test]
