@@ -1820,6 +1820,7 @@ dependencies = [
 name = "mytopus-storage"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "getrandom 0.4.4",
  "hmac 0.13.0",
  "mytopus-core",
@@ -1828,7 +1829,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.24",
  "time",
  "tiny_http",
  "ureq",
