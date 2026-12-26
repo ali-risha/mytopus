@@ -1,0 +1,325 @@
+//! How Mytopus is doing, and its settings.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+use mytopus_agents::Os;
+use mytopus_core::ids::DeviceId;
+use serde::{Deserialize, Serialize};
+
+use crate::brain::{Closed, check_member};
+use crate::config::{Config, Status, Theme};
+use crate::error::{Answer, ApiError};
+use crate::place::label;
+use crate::{Inner, hold};
+
+/// More problems with files than this are only counted.
+const MAX_FILES: usize = 5;
+
+#[derive(Debug, Serialize)]
+pub(crate) struct State {
+    version: &'static str,
+    os: &'static str,
+    phase: &'static str,
+    revision: u64,
+    computer: Option<Computer>,
+    waiting: usize,
+    kit_saved: bool,
+    copy: CopyState,
+    notices: Vec<Notice>,
+}
+
+#[derive(Debug, Serialize)]
+struct Computer {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CopyState {
+    on: bool,
+    label: Option<String>,
+    last: Option<i64>,
+    busy: bool,
+    problem: Option<ApiError>,
+}
+
+#[derive(Debug, Serialize)]
+struct Notice {
+    id: String,
+    level: &'static str,
+    message: String,
+    hint: Option<String>,
+}
+
+/// What the screens saw last. When something is different, the number rises.
+#[derive(Default)]
+pub(crate) struct Seen {
+    mark: String,
+    revision: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Settings {
+    theme: Theme,
+    language: String,
+    approve_on_each_computer: bool,
+    brain_folder: String,
+    data_folder: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct SettingsRequest {
+    theme: Option<Theme>,
+    language: Option<String>,
+    approve_on_each_computer: Option<bool>,
+}
+
+fn notice(id: &str, level: &'static str, message: String, hint: Option<&str>) -> Notice {
+    Notice {
+        id: id.into(),
+        level,
+        message,
+        hint: hint.map(Into::into),
+    }
+}
+
+fn from_problem(id: &str, level: &'static str, problem: &ApiError) -> Notice {
+    notice(id, level, problem.message.clone(), problem.hint.as_deref())
+}
+
+/// Time and size of a file, to see whether it was changed.
+fn stamp(path: &Path) -> String {
+    fs::metadata(path).map_or_else(
+        |_| "none".into(),
+        |found| format!("{:?} {}", found.modified().ok(), found.len()),
+    )
+}
+
+/// Everything the person should know, the worst first.
+fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String) -> Vec<Notice> {
+    let mut list = Vec::new();
+    for name in &status.twice {
+        list.push(notice(
+            &format!("twice:{name}"),
+            "problem",
+            format!("The computer “{name}” seems to exist twice."),
+            Some(
+                "This happens when the data folder of Mytopus was copied or restored from a \
+                 backup. Remove this computer in the list of computers, then add it again.",
+            ),
+        ));
+    }
+    if status.no_key {
+        list.push(notice(
+            "no-key",
+            "problem",
+            "This computer can't read the newest changes. It may have been removed from another \
+             computer."
+                .into(),
+            Some(
+                "If nobody removed it, open Mytopus on your other computer. It gives this one the \
+                 missing key by itself.",
+            ),
+        ));
+    }
+    if config.was_reset {
+        list.push(notice(
+            "settings",
+            "problem",
+            "The settings of Mytopus on this computer were damaged, so they start from the \
+             beginning again. Your brain is not affected."
+                .into(),
+            Some("Choose the place for the encrypted copy again, and connect your agents again."),
+        ));
+    }
+    if let Some(problem) = &status.folder_problem {
+        list.push(from_problem("folder", "problem", problem));
+    }
+    for file in status.files.iter().take(MAX_FILES) {
+        let place = if file.path.is_empty() {
+            "The brain folder".to_owned()
+        } else {
+            file.path.clone()
+        };
+        let message = format!("{place}: {}", file.message);
+        list.push(notice(
+            &format!("file:{}", file.path),
+            "warn",
+            message,
+            None,
+        ));
+    }
+    if status.files.len() > MAX_FILES {
+        let more = status.files.len() - MAX_FILES;
+        let message = format!("{more} more files in the brain folder need your attention.");
+        list.push(notice("files", "warn", message, None));
+    }
+    if status.refused > 0 {
+        list.push(notice(
+            "refused",
+            "warn",
+            "Somebody put changes into the storage that are not from your computers. Mytopus \
+             ignored them."
+                .into(),
+            Some("If you share this storage with somebody, change its password."),
+        ));
+    }
+    for (id, problem) in &status.agents {
+        let mut one = from_problem(&format!("agent:{id}"), "warn", problem);
+        one.message = format!("{}: {}", agent_name(id), one.message);
+        list.push(one);
+    }
+    for (id, problem) in &status.chats {
+        let mut one = from_problem(&format!("chats:{id}"), "info", problem);
+        one.message = format!("Chats of {}: {}", agent_name(id), one.message);
+        list.push(one);
+    }
+    if let Some(problem) = &status.history_problem {
+        list.push(from_problem("history", "warn", problem));
+    }
+    if !status.missing.is_empty() {
+        list.push(notice(
+            "missing",
+            "info",
+            format!(
+                "Some changes from {} are still on their way.",
+                status.missing.join(", ")
+            ),
+            Some("A cloud drive can take a while. Mytopus looks again by itself."),
+        ));
+    }
+    list
+}
+
+impl Inner {
+    pub(crate) fn state(&self) -> Answer<State> {
+        let home = &self.places.home;
+        let os = match self.places.machine.os {
+            Os::Windows => "windows",
+            Os::Mac => "mac",
+            Os::Linux => "linux",
+        };
+        let mut state = State {
+            version: env!("CARGO_PKG_VERSION"),
+            os,
+            phase: "ready",
+            revision: 0,
+            computer: None,
+            waiting: 0,
+            kit_saved: false,
+            copy: CopyState {
+                on: false,
+                label: None,
+                last: None,
+                busy: false,
+                problem: None,
+            },
+            notices: Vec::new(),
+        };
+        let mut mark = String::new();
+        let mut access = hold(&self.brain);
+        let closed = match access.open() {
+            Ok((opened, config)) => {
+                let store = &opened.store;
+                let status = Status::load(home)?;
+                let me: &DeviceId = store.me();
+                let members = &store.state().membership.members;
+                state.computer = members.get(me).map(|m| Computer {
+                    id: me.to_string(),
+                    name: m.name.clone(),
+                });
+                state.waiting = store.open_decisions();
+                state.kit_saved = config.kit_saved;
+                state.copy = CopyState {
+                    on: config.place.is_some(),
+                    label: config
+                        .place
+                        .as_ref()
+                        .map(|p| label(p, &self.places.machine)),
+                    last: status.copied,
+                    busy: config.place.is_some() && self.signal.is_copying(status.copy_tried),
+                    problem: status.copy_problem.clone(),
+                };
+                let name = |id: &str| self.known.name(&config, id);
+                state.notices = notices(&config, &status, name);
+                if store.state().newer {
+                    state.notices.push(notice(
+                        "newer",
+                        "warn",
+                        "Some changes were made with a newer Mytopus. This one can't show them."
+                            .into(),
+                        Some("Please update Mytopus on this computer."),
+                    ));
+                }
+                // Times that change every minute are not worth loading everything again.
+                let quiet = Status {
+                    copied: None,
+                    copy_tried: 0,
+                    chats_seen: 0,
+                    ..status
+                };
+                let _ = write!(mark, "{:?} {config:?} {quiet:?}", store.heights());
+                let _ = write!(mark, "{}", stamp(&home.join("vault/chats/index.age")));
+                let _ = write!(mark, "{}", stamp(&home.join("connections")));
+                check_member(store).err().map(|e| ("removed", e))
+            }
+            Err(Closed::New) => {
+                state.phase = "new";
+                None
+            }
+            Err(Closed::Locked(e)) => Some(("locked", e)),
+            Err(Closed::Newer(e)) => Some(("newer", e)),
+            Err(Closed::Broken(e)) => return Err(e),
+        };
+        drop(access);
+        if let Some((phase, problem)) = closed {
+            state.phase = phase;
+            state.computer = None;
+            state.notices = vec![from_problem(phase, "problem", &problem)];
+        }
+        let _ = write!(mark, "{}", state.phase);
+        let mut seen = hold(&self.seen);
+        if seen.mark != mark {
+            seen.mark = mark;
+            seen.revision += 1;
+        }
+        state.revision = seen.revision;
+        Ok(state)
+    }
+
+    pub(crate) fn settings_get(&self) -> Answer<Settings> {
+        let config = Config::load(&self.places.home)?;
+        Ok(Settings {
+            theme: config.theme,
+            language: config.language,
+            approve_on_each_computer: config.approve_on_each_computer,
+            brain_folder: self.places.brain.display().to_string(),
+            data_folder: self.places.home.display().to_string(),
+        })
+    }
+
+    pub(crate) fn settings_set(&self, request: SettingsRequest) -> Answer<()> {
+        let is_language = |l: &String| {
+            !l.is_empty()
+                && l.len() <= 20
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        };
+        if request.language.as_ref().is_some_and(|l| !is_language(l)) {
+            return Err(ApiError::invalid("This is not a language."));
+        }
+        Config::change(&self.places.home, |config| {
+            config.theme = request.theme.unwrap_or(config.theme);
+            if let Some(language) = request.language {
+                config.language = language;
+            }
+            if let Some(strict) = request.approve_on_each_computer {
+                config.approve_on_each_computer = strict;
+            }
+        })?;
+        self.signal.changed();
+        Ok(())
+    }
+}

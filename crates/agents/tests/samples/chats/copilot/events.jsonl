@@ -1,0 +1,23 @@
+{"id":"e1","timestamp":"2026-05-01T08:00:00.000Z","parentId":null,"type":"session.start","data":{"sessionId":"c1","version":1,"producer":"copilot-agent","copilotVersion":"1.0.0","startTime":"2026-05-01T07:59:59.000Z","context":{"cwd":"/home/sara/Chor","branch":"main"}}}
+{"id":"e2","timestamp":"2026-05-01T08:00:00.100Z","parentId":"e1","type":"system.message","data":{"content":"INJECTED: system prompt","role":"system"}}
+{"id":"e3","timestamp":"2026-05-01T08:00:01.000Z","parentId":"e2","type":"user.message","data":{"content":"Which songs did we sing in winter? ❄️","transformedContent":"<current_datetime>INJECTED</current_datetime> Which songs","attachments":[]}}
+{"id":"e4","timestamp":"2026-05-01T08:00:01.100Z","parentId":"e3","type":"user.message","data":{"content":"INJECTED: skill text","source":"skill-pdf"}}
+{"id":"e5","timestamp":"2026-05-01T08:00:01.200Z","parentId":"e4","type":"assistant.turn_start","data":{"turnId":"0"}}
+{"id":"e6","timestamp":"2026-05-01T08:00:02.000Z","parentId":"e5","type":"assistant.reasoning_delta","ephemeral":true,"data":{"deltaContent":"HIDDEN"}}
+{"id":"e7","timestamp":"2026-05-01T08:00:03.000Z","parentId":"e6","type":"assistant.message","data":{"messageId":"m1","content":"","toolRequests":[{"toolCallId":"t1","name":"view","arguments":{"path":"/home/sara/Chor/lieder.txt"},"type":"function"}],"reasoningText":"HIDDEN","reasoningOpaque":"HIDDEN","encryptedContent":"HIDDEN"}}
+{"id":"e8","timestamp":"2026-05-01T08:00:03.100Z","parentId":"e7","type":"tool.execution_start","data":{"toolCallId":"t1","toolName":"view","arguments":{"path":"/home/sara/Chor/lieder.txt"}}}
+{"id":"e9","timestamp":"2026-05-01T08:00:04.000Z","parentId":"e8","type":"tool.execution_complete","data":{"toolCallId":"t1","success":true,"result":{"content":"1. Stille Nacht\n2. ثلج","detailedContent":"INJECTED: details"}}}
+{"id":"e10","timestamp":"2026-05-01T08:00:04.100Z","parentId":"e9","agentId":"a1","type":"assistant.message","data":{"messageId":"m2","content":"SUBAGENT: hello"}}
+{"id":"e11","timestamp":"2026-05-01T08:00:04.200Z","parentId":"e10","type":"assistant.message","data":{"messageId":"m3","content":"SUBAGENT: hello","parentToolCallId":"t0"}}
+{"id":"e12","timestamp":"2026-05-01T08:00:05.000Z","parentId":"e9","type":"assistant.message","data":{"messageId":"m4","content":"Two songs: Stille Nacht and ثلج."}}
+{"id":"e13","timestamp":"2026-05-01T08:01:00.000Z","parentId":"e12","type":"user.message","data":{"content":"UNDONE: delete the list"}}
+{"id":"e14","timestamp":"2026-05-01T08:01:01.000Z","parentId":"e13","type":"tool.execution_start","data":{"toolCallId":"t2","toolName":"bash","arguments":{"command":"UNDONE"}}}
+{"id":"e15","timestamp":"2026-05-01T08:01:02.000Z","parentId":"e14","type":"session.snapshot_rewind","ephemeral":false,"data":{"upToEventId":"e13","eventsRemoved":2}}
+{"id":"e16","timestamp":"2026-05-01T08:02:00.000Z","parentId":"e12","type":"user.message","data":{"content":"","attachments":[{"type":"file","path":"/home/sara/Chor/noten.pdf"}]}}
+{"id":"e17","timestamp":"2026-05-01T08:02:01.000Z","parentId":"e16","type":"tool.execution_start","data":{"toolCallId":"t3","toolName":"bash","arguments":{"command":"pdftotext noten.pdf"}}}
+{"id":"e18","timestamp":"2026-05-01T08:02:02.000Z","parentId":"e17","type":"tool.execution_complete","data":{"toolCallId":"t3","success":false,"error":{"message":"command not found","code":"failure"}}}
+{"id":"e18","timestamp":"2026-05-01T08:02:02.000Z","parentId":"e17","type":"assistant.message","data":{"content":"INJECTED: the same event again"}}
+{"id":"e19","timestamp":"2026-05-01T08:02:03.000Z","parentId":"e18","type":"user.message","data":{"content":"INJECTED: continue","isAutopilotContinuation":true}}
+{"id":"e20","timestamp":"2026-05-01T08:02:04.000Z","parentId":"e19","type":"session.compaction_complete","data":{"summaryContent":"INJECTED: summary"}}
+{"id":"e21","timestamp":"2026-05-01T08:02:05.000Z","parentId":"e20","type":"a.new_kind","data":{}}
+{"id":"e22","timest

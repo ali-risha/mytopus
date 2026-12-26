@@ -1,0 +1,5 @@
+{"type":"session","version":1,"id":"old","createdAt":1746111600000,"cwd":"/tmp/a"}
+{"type":"user/message","seq":1,"time":1746111601000,"data":{"id":"m1","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"List my recipes"}]}}
+{"type":"tool/call","seq":2,"time":1746111602000,"data":{"callId":"c1","name":"bash","arguments":"{\"command\":\"ls\"}"}}
+{"type":"tool/result","seq":3,"time":1746111603000,"data":{"message":{"role":"user","content":[{"type":"tool-result","toolCallId":"c1","content":[{"type":"text","text":"no such folder"}],"isError":true}]}}}
+{"type":"assistant/message","seq":4,"time":1746111604000,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"text","text":"There are none."}]}}}

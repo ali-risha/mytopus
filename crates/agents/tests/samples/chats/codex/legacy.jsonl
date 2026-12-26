@@ -1,0 +1,36 @@
+{"timestamp":"2026-05-01T09:00:00.000Z","type":"session_meta","payload":{"session_id":"019a0000-0000-7000-8000-00000000000a","id":"019a0000-0000-7000-8000-00000000000a","timestamp":"2026-05-01T08:59:59.000Z","cwd":"/home/sara/Müsli","originator":"codex_cli_rs","cli_version":"0.120.0","source":"cli","thread_source":"user","model_provider":"example","base_instructions":{"text":"INJECTED: base instructions"},"git":{"branch":"main"}}}
+{"timestamp":"2026-05-01T09:00:00.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t-1","model_context_window":1000}}
+{"timestamp":"2026-05-01T09:00:00.200Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"INJECTED: rules"}]}}
+{"timestamp":"2026-05-01T09:00:00.300Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /home/sara/Müsli\n\n<INSTRUCTIONS>\nINJECTED: be nice\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n  <cwd>INJECTED</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-05-01T09:00:00.400Z","type":"turn_context","payload":{"cwd":"/home/sara/Müsli","model":"example","summary":"auto"}}
+{"timestamp":"2026-05-01T09:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"How much sugar is in this recipe? 🥣\n"}]}}
+{"timestamp":"2026-05-01T09:00:01.001Z","type":"event_msg","payload":{"type":"user_message","message":"How much sugar is in this recipe? 🥣\n","images":[],"local_images":[],"text_elements":[]}}
+{"timestamp":"2026-05-01T09:00:02.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"HIDDEN: think"}],"content":null,"encrypted_content":"HIDDEN"}}
+{"timestamp":"2026-05-01T09:00:03.000Z","type":"event_msg","payload":{"type":"agent_message","message":"I'll read the recipe.","phase":"commentary"}}
+{"timestamp":"2026-05-01T09:00:03.001Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I'll read the recipe."}],"phase":"commentary"}}
+{"timestamp":"2026-05-01T09:00:04.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat rezept.txt\",\"workdir\":\"/home/sara/Müsli\"}","call_id":"call_1"}}
+{"timestamp":"2026-05-01T09:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"Zucker: 40 g"}}
+{"timestamp":"2026-05-01T09:00:05.500Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+{"timestamp":"2026-05-01T09:00:06.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"There are 40 g of sugar in it."}],"phase":"final_answer"}}
+{"timestamp":"2026-05-01T09:00:06.001Z","type":"event_msg","payload":{"type":"agent_message","message":"There are 40 g of sugar in it.","phase":"final_answer"}}
+{"timestamp":"2026-05-01T09:00:06.100Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t-1","last_agent_message":"There are 40 g of sugar in it."}}
+{"timestamp":"2026-05-01T09:01:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t-2"}}
+{"timestamp":"2026-05-01T09:01:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"UNDONE: delete it"}]}}
+{"timestamp":"2026-05-01T09:01:01.001Z","type":"event_msg","payload":{"type":"user_message","message":"UNDONE: delete it","images":[]}}
+{"timestamp":"2026-05-01T09:01:02.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"UNDONE\"}","call_id":"call_2"}}
+{"timestamp":"2026-05-01T09:01:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"UNDONE: a second message during the same work"}]}}
+{"timestamp":"2026-05-01T09:01:03.001Z","type":"event_msg","payload":{"type":"user_message","message":"UNDONE: a second message during the same work","images":[]}}
+{"timestamp":"2026-05-01T09:01:04.000Z","type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}
+{"timestamp":"2026-05-01T09:02:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t-3"}}
+{"timestamp":"2026-05-01T09:02:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# Context from my IDE setup:\n\n## Open tabs:\n- INJECTED: rezept.txt\n\n## My request for Codex:\nاجعلها أقل حلاوة\n"},{"type":"input_image","image_url":"data:image/png;base64,INJECTED"}]}}
+{"timestamp":"2026-05-01T09:02:01.001Z","type":"event_msg","payload":{"type":"user_message","message":"# Context from my IDE setup:\n\n## Open tabs:\n- INJECTED: rezept.txt\n\n## My request for Codex:\nاجعلها أقل حلاوة\n","images":["data:image/png;base64,INJECTED"]}}
+{"timestamp":"2026-05-01T09:02:02.000Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_3","name":"apply_patch","input":"*** Begin Patch\n*** Update File: rezept.txt\n-Zucker: 40 g\n+Zucker: 20 g\n*** End Patch"}}
+{"timestamp":"2026-05-01T09:02:03.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_3","output":"{\"output\":\"Success.\",\"metadata\":{\"exit_code\":0}}"}}
+{"timestamp":"2026-05-01T09:02:04.000Z","type":"response_item","payload":{"type":"function_call","name":"search","namespace":"shop","arguments":"{\"query\":\"honey\"}","call_id":"call_4"}}
+{"timestamp":"2026-05-01T09:02:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_4","output":[{"type":"input_text","text":"3 results"},{"type":"input_image","image_url":"data:image/png;base64,INJECTED"},{"type":"encrypted_content","encrypted_content":"HIDDEN"}]}}
+{"timestamp":"2026-05-01T09:02:06.000Z","type":"response_item","payload":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"less sugar"}}}
+{"timestamp":"2026-05-01T09:02:07.000Z","type":"response_item","payload":{"type":"agent_message","author":"other","content":[{"type":"input_text","text":"SUBAGENT: hello"}]}}
+{"timestamp":"2026-05-01T09:02:08.000Z","type":"compacted","payload":{"message":"INJECTED: summary","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"INJECTED: old"}]}]}}
+{"timestamp":"2026-05-01T09:02:09.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Now it has half the sugar."}]}}
+{"timestamp":"2026-05-01T09:02:10.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>\nINJECTED\n</turn_aborted>"}]}}
+{"timestamp":"2026-05-01T09:02:11.000Z","type":"respon
