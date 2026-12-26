@@ -193,9 +193,10 @@ yet.
    first and wait until your files are there.
 3. Now the other computer asks for a code. On your first computer, go to **Computers**, click **Add a computer**, and
    then **Show the code**.
-4. Type the code in on the other computer. It works only once, and for 30 minutes.
-5. Your first computer asks **Is this your computer?** and shows a name. If it is the name that you just gave, click
-   **Yes, it is mine**. If it is any other name, click **No**.
+4. Type the code in on the other computer, and let nobody else see it. It works only once, and for 30 minutes.
+5. Now both computers show a number. If it is the same one, click **Yes, the same number** on the other computer and
+   **Yes, let it in** on the first one. If the numbers are different, somebody else has used your code: click
+   **No, stop** on both, and show a new code. In a cloud drive, it can take a minute until both show their number.
 
 After that, both have the same memory. These things are different on each computer, so choose them there again: which
 agents are connected, which folders belong to an area, and the [passwords for tools](#passwords-for-tools).
