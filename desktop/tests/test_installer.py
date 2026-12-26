@@ -227,7 +227,7 @@ def test_a_person_reads_that_the_memory_stays(make, home, tmp_path):
             "the message")
         text = native.words_in(message)
         assert str(home.user / "Mytopus") in text and str(home.own) in text
-        native.post(message, native.WM_COMMAND, native.IDOK)
+        native.click(message, "OK")
         assert process.wait(20) == 0
     finally:
         if process.poll() is None:

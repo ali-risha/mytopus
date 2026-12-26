@@ -18,6 +18,7 @@ DIALOG = "#32770"
 TRAY = "tray_icon_app"
 
 WM_CLOSE, WM_SETTEXT, WM_GETTEXT, WM_COMMAND, WM_LBUTTONUP = 0x10, 0x0C, 0x0D, 0x111, 0x202
+BM_CLICK = 0xF5
 # Presses a button of a message, by its number.
 TDM_CLICK_BUTTON = 0x400 + 102
 # What the system sends when somebody uses the icon next to the clock.
@@ -140,6 +141,11 @@ def name_in(dialog):
 def words_in(dialog):
     """What a simple message says."""
     return "\n".join(content_of(f) for f in children_of(dialog, "Static"))
+
+
+def click(dialog, name):
+    """Press a button of a simple message."""
+    post(next(b for b in children_of(dialog, "Button") if content_of(b) == name), BM_CLICK)
 
 
 def content_of(field):
