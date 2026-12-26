@@ -126,7 +126,10 @@ pub(crate) struct Inner {
     /// A new recovery kit that the person has not confirmed yet.
     kit: Mutex<Option<kit::NewKit>>,
     joining: Mutex<Option<setup::Join>>,
+    /// What was last known about it, for those who ask while the next step is on its way.
+    joining_seen: Mutex<Option<setup::JoinState>>,
     adding: Mutex<Option<computers::Adding>>,
+    adding_seen: Mutex<Option<computers::AddState>>,
     /// Chats that could not be read the last time: the agent and its name for the chat.
     unreadable: Mutex<BTreeSet<(String, String)>>,
     seen: Mutex<state::Seen>,
@@ -169,7 +172,9 @@ impl App {
             known,
             kit: Mutex::default(),
             joining: Mutex::default(),
+            joining_seen: Mutex::default(),
             adding: Mutex::default(),
+            adding_seen: Mutex::default(),
             unreadable: Mutex::default(),
             seen: Mutex::default(),
             signal: worker::Signal::default(),
@@ -284,6 +289,7 @@ impl Inner {
             "setup.recover" => done(params, |p| self.setup_recover(p)),
             "setup.join_start" => done(params, |p| self.setup_join_start(p)),
             "setup.join_status" => ask(params, |Empty {}| self.setup_join_status()),
+            "setup.join_answer" => done(params, |p| self.setup_join_answer(p)),
 
             "items.list" => ask(params, |p| self.items_list(p)),
             "items.get" => ask(params, |p: OneId| self.items_get(&p.id)),

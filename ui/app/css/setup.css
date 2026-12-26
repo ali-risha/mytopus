@@ -172,9 +172,25 @@
   color: var(--action);
 }
 
-.known {
+.known,
+.odd,
+.few {
   display: grid;
   gap: var(--s3);
+}
+
+.odd {
+  margin-block-end: var(--s3);
+}
+
+/* Why it looks odd is more important than the rest. */
+.odd .tick-text > .hint {
+  color: var(--ink);
+  font-size: inherit;
+}
+
+.few > .button {
+  justify-self: start;
 }
 
 @container window (min-width: 52rem) {

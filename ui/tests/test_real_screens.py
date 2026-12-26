@@ -15,20 +15,13 @@ SCREENS = ["home", "memory", "waiting", "tasks", "chats", "agents", "areas", "co
 SKILL = "---\nname: tidy\ndescription: Tidies up.\n---\nSort by date.\n"
 
 
-class Address:
-    def __init__(self, computer):
-        self.origin = computer.page.rstrip("/")
-        self.address = f"{computer.page}#token={computer.headers['X-Mytopus-Token']}"
-
-
 class Screens(App):
     """A browser window on a real program that has a home of its own. `files` are there before the first start."""
 
     def __init__(self, browser, folder, files):
-        self.computer = Computer(folder)
+        self.computer = self.server = Computer(folder)
         for name, text in files.items():
             self.computer.write(name, text)
-        self.server = Address(self.computer)
         self.console, self.errors, self.outside, self.questions = [], [], [], []
         self.context = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-GB")
         self.context.set_default_timeout(30_000)
@@ -41,8 +34,7 @@ class Screens(App):
 
     def close(self):
         self.context.close()
-        self.computer.process.kill()
-        self.computer.process.wait()
+        self.computer.stop()
 
     def check(self):
         assert self.errors == []
@@ -212,11 +204,18 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     for app in (desk, laptop, phone):
         look_at_every_screen(app)
 
-    # A removed computer says so, and gets nothing any more.
+    # The first computer has nothing to do with the third one, so it asks the person about it.
     desk.computer.until(
         lambda: (desk.computer.ask("copy.now"), len(desk.computer.ask("computers.list")["computers"]) == 3)[1],
         "three computers",
     )
+    desk.go("#/home")
+    desk.title("Please look at this")
+    desk.sees("“Phone” was added to your brain")
+    desk.click("That was me")
+    desk.title("Everything is fine")
+
+    # A removed computer says so, and gets nothing any more.
     desk.go("#/computers")
     desk.click("Remove: Phone")
     desk.click("Remove it")

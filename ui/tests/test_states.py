@@ -35,6 +35,7 @@ def test_the_program_is_closed_for_a_while(app):
 
 
 def test_an_action_without_an_answer(app):
+    expect(app.button("Undo: Short answers")).to_be_visible()
     app.silence()
     app.click("Undo: Short answers")
     app.news("Mytopus does not answer.")
@@ -46,7 +47,7 @@ def test_start_without_an_answer(open_app):
     app.silence()
     app.start()
     app.title("Mytopus does not answer.")
-    app.click("Try again")
+    app.try_again()
     app.title("Mytopus does not answer.")
     app.silence(False)
     app.click("Try again")
@@ -73,7 +74,7 @@ def test_it_can_not_be_opened(open_app, phase, title, text):
     app.sees(text)
     # Only the program knows why the keys can't be read.
     expect(app.page.locator(".note")).to_have_count(1 if phase == "locked" else 0)
-    app.click("Try again")
+    app.try_again()
     app.title(title)
     app.program.phase = "ready"
     app.click("Try again")
@@ -87,6 +88,7 @@ def test_it_is_locked_while_somebody_uses_it(app):
     app.look()
     app.title("Mytopus can’t open your brain right now")
     expect(app.dialog).to_have_count(0)
+    app.has_focus("Mytopus can’t open your brain right now")  # so a screen reader reads it
     app.program.phase = "ready"
     app.look()
     app.title("Computers and recovery")
@@ -150,6 +152,28 @@ def test_agents_of_a_removed_computer_that_stay(open_app):
     app.click("Take it out")
     app.sees("Your agents on this computer no longer use Mytopus.")
     expect(problem).to_have_count(0)
+
+
+def test_a_dialog_only_goes_away_with_the_page_behind_it(open_app):
+    """Something else can change at any time, for example because the answer to a click before comes late."""
+
+    def prepare(app):
+        app.program.phase = "removed"
+
+    app = open_app(prepare=prepare)
+    app.click("Take Mytopus out of my agents")
+    app.sees("Take Mytopus out of your agents?")
+    app.program.revision += 1
+    seen = len(app.program.called("state"))
+    app.look()
+    app.asked("state", times=seen + 1)
+    app.settle()
+    expect(app.dialog).to_have_count(1)
+    app.program.phase = "newer"
+    app.look()
+    app.title("This computer needs a newer Mytopus")
+    expect(app.dialog).to_have_count(0)
+    app.has_focus("This computer needs a newer Mytopus")
 
 
 # ---- slow and wrong answers ----

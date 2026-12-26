@@ -6,7 +6,8 @@ HOME = "4 things wait for your OK"
 
 
 def tab_to(app, name, key="Tab"):
-    """Press the key until the thing with this name has the focus."""
+    """Press the key until the thing with this name has the focus. Like a person, only when everything is there."""
+    app.settle()
     for _ in range(80):
         app.press(key)
         if app.focused().split("\n")[0] == name:
@@ -54,6 +55,7 @@ def test_set_up(open_app):
 
 
 def test_skip_the_list_of_screens(app):
+    app.settle()
     app.press("Tab")
     app.has_focus("Skip to the content")
     app.press("Enter")
@@ -73,6 +75,27 @@ def test_decide(app):
     use(app, "No, don’t use it")
     app.news("Not used: How to update the website")
     assert len(app.program.called("waiting.approve")) == len(app.program.called("waiting.reject")) == 1
+
+
+def test_nobody_walks_past_a_button_that_is_not_ready_yet(app):
+    app.hold_the_clock()
+    app.go(f"#/waiting/{app.item('Say what you tested')}")
+    app.has_focus("Say what you tested")
+    yes = app.button("OK, use it")
+    for name in ("OK, use it", "Edit first", "No, don’t use it"):
+        app.press("Tab")
+        assert app.focused() == name
+    app.press("Shift+Tab", "Shift+Tab")
+    app.page.keyboard.press("Enter")
+    app.settle()
+    assert app.focused() == "OK, use it"
+    expect(yes).to_have_attribute("aria-disabled", "true")
+    assert app.program.called("waiting.approve") == []
+    app.page.clock.run_for(1000)
+    expect(yes).not_to_have_attribute("aria-disabled", "true")
+    assert app.focused() == "OK, use it"
+    app.press("Enter")
+    app.asked("waiting.approve")
 
 
 def test_find_and_change(app):

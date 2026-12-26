@@ -132,14 +132,18 @@ impl Computer {
 
     /// Add a further computer with a code, as a person would.
     fn add(&mut self, copy: &Folder, name: &str) -> Result<Self> {
-        let invitation = Invitation::new(copy)?;
+        let Opened { store, ring } = &mut self.opened;
+        let mut invitation = Invitation::new(copy, store.key().clone())?;
         let home = tempfile::tempdir()?;
         let keychain = in_file(home.path());
         let mut joining = Joining::new(invitation.code().clone(), name);
         joining.step(home.path(), &*keychain, copy)?;
-        let request = invitation.request(copy)?.ok_or("nobody asked")?;
-        let Opened { store, ring } = &mut self.opened;
-        invitation.accept(store, ring, copy, &request)?;
+        let number = invitation.guest(copy)?.ok_or("nobody asked")?.number();
+        joining.step(home.path(), &*keychain, copy)?;
+        if !joining.say_yes(&number) {
+            return Err("the two computers show different numbers".into());
+        }
+        invitation.accept(store, ring, copy)?;
         match joining.step(home.path(), &*keychain, copy)? {
             Step::Done(opened) => Ok(Self::new(*opened, home)),
             _ => Err("the new computer did not get in".into()),

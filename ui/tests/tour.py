@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
+from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
 from mock.program import KEY_START, pretend_server_key
 from window import App
 
@@ -64,6 +65,10 @@ def trouble(app):
     app.program.notices = [{"id": "n1", "level": "warn", "message": "A file in the brain folder can't be read: notes.md", "hint": "Open the file and look for the mistake.", "can_close": False}]
 
 
+def news(app):
+    app.program.notices = [NEW_COMPUTER, NEW_KIT, FOREIGN_CHANGES]
+
+
 def something_deleted(app):
     app.program.do_items_delete([app.item("Short answers"), app.item("My time zone")])
 
@@ -94,6 +99,26 @@ def is_closed(app):
     app.sees("Mytopus does not answer.")
 
 
+def is_over(app):
+    """The program has ended, and something else answers in its place."""
+    app.expects("refused")
+    app.server.keys.clear()
+    app.look()
+    app.title("Mytopus is not running any more.")
+
+
+def is_not_connected(app):
+    app.page.evaluate("sessionStorage.clear()")
+    app.page.goto(app.server.origin)
+    app.title("This page is not connected to Mytopus.")
+
+
+def has_lost_its_folder(app):
+    app.program.phase = "new"
+    app.look()
+    app.title("Please open Mytopus again")
+
+
 @dataclass(frozen=True)
 class Stop:
     name: str
@@ -119,7 +144,7 @@ TO_KIT = (*TO_PLACE, click("Next"), title("Your recovery kit"))
 TO_PROOF = (*TO_KIT, click("I have saved it"), sees("Is it really saved?"))
 TO_AGENTS = (*TO_PROOF, type_the_end_of_the_key, click("Check"), title("Which agents should share the memory?"), sees("See what changes in 4 files"))
 TO_KNOWN = (*TO_AGENTS, click("Connect 2 agents"), title("What your agents already know"), sees("Sam bakes on Sundays"))
-TO_READY = (*TO_KNOWN, click("Bring in 4 entries"), title("Your shared memory is ready"))
+TO_READY = (*TO_KNOWN, tick("Tidy up photos"), click("Bring in 5 entries"), title("Your shared memory is ready"))
 ADD_THIS = (click("Add this computer", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in the code"))
 RECOVER = (click("Use my recovery kit", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in your recovery key"))
 OTHER_PLACE = (click("Choose another place"), fold("My own server"))
@@ -129,6 +154,7 @@ TOUR = [
     Stop("home"),
     Stop("home, empty", scene="empty"),
     Stop("home, trouble", prepare=trouble),
+    Stop("home, news", steps=(title("Please look at these 3 things"),), prepare=news),
     Stop("home, undone", steps=(click("Undo: Short answers"), sees("Undone: Short answers"))),
     Stop("memory", "#/memory", (sees("20 entries"),)),
     Stop("memory, empty", "#/memory", (sees("Your memory is still empty"),), scene="empty"),
@@ -199,4 +225,7 @@ TOUR = [
     Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),
     Stop("newer", prepare=phase("newer")),
     Stop("closed", "#/memory", (sees("20 entries"), is_closed)),
+    Stop("closed for good", steps=(is_over,)),
+    Stop("not connected", steps=(is_not_connected,)),
+    Stop("no memory any more", steps=(title("4 things wait for your OK"), has_lost_its_folder)),
 ]
