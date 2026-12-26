@@ -57,8 +57,9 @@ fn list_in(database: &Database, path: &Path) -> rusqlite::Result<Option<Found>> 
     let messages = messages(database)?;
     let mut found = Found::default();
     let query = format!(
-        "SELECT substr(key, 14), rowid, octet_length(value) FROM {TABLE}
+        "SELECT {}, rowid, octet_length(value) FROM {TABLE}
          WHERE key >= 'composerData:' AND key < 'composerData;' ORDER BY key LIMIT {}",
+        database::id("substr(key, 14)"),
         database::MOST_CHATS
     );
     let facts_query = format!(
@@ -79,9 +80,9 @@ fn list_in(database: &Database, path: &Path) -> rusqlite::Result<Option<Found>> 
             let facts = facts.and_then(Result::ok).unwrap_or_default();
             is_subagent = is_subagent.or(Some(facts.subagent_info.is_some()));
             is_used |= facts.conversation.is_some_and(|list| !list.is_empty());
-            found
-                .subagents
-                .extend(facts.subagent_composer_ids.into_iter().flatten());
+            let subagents = facts.subagent_composer_ids.into_iter().flatten();
+            let room = database::MOST_CHATS.saturating_sub(found.subagents.len());
+            found.subagents.extend(subagents.take(room));
         }
         if is_subagent == Some(true) {
             found.subagents.push(session);
@@ -112,7 +113,8 @@ fn entries(database: &Database) -> rusqlite::Result<HashMap<String, Entry>> {
     let columns = database.columns("composerHeaders")?;
     if columns.have(&["composerId"]) {
         let query = format!(
-            "SELECT composerId, {}, {}, {} FROM composerHeaders LIMIT {}",
+            "SELECT {}, {}, {}, {} FROM composerHeaders LIMIT {}",
+            columns.id("composerId"),
             columns.get("isSubagent"),
             columns.get("lastUpdatedAt"),
             columns.get("value"),
@@ -161,8 +163,9 @@ fn messages(database: &Database) -> rusqlite::Result<HashMap<String, (usize, i64
     let mut session = String::new();
     let mut count = (0, 0);
     let query = format!(
-        "SELECT key, rowid FROM {TABLE}
-         WHERE key >= 'bubbleId:' AND key < 'bubbleId;' ORDER BY key"
+        "SELECT {}, rowid FROM {TABLE}
+         WHERE key >= 'bubbleId:' AND key < 'bubbleId;' ORDER BY key",
+        database::id("key")
     );
     database.each(&query, [], |row| {
         let key = row.get_ref(0)?.as_bytes_or_null()?.unwrap_or_default();
@@ -170,7 +173,10 @@ fn messages(database: &Database) -> rusqlite::Result<HashMap<String, (usize, i64
         let own = key.split(':').nth(1).unwrap_or_default();
         if own != session {
             let before = std::mem::replace(&mut session, own.to_string());
-            found.insert(before, std::mem::take(&mut count));
+            let count = std::mem::take(&mut count);
+            if found.len() < database::MOST_CHATS {
+                found.insert(before, count);
+            }
         }
         count = (count.0 + 1, row.get::<_, i64>(1)?.max(count.1));
         Ok(())
@@ -210,7 +216,8 @@ pub fn read(base: &Path, chat: &ChatRef) -> Result<Chat, AgentError> {
         }
         Ok(Some(reading.chat.finish()))
     })?;
-    found.ok_or_else(|| files::unknown(&chat.path, "this chat is no longer in it"))
+    // The person deleted the chat since it was listed.
+    found.ok_or_else(|| AgentError::Changed(chat.path.clone()))
 }
 
 /// The database, for one chat.
@@ -290,8 +297,9 @@ impl Store<'_> {
         if order.is_empty() && !has_inline {
             // Without a list, they are in the order in which they were stored.
             let query = format!(
-                "SELECT substr(key, length(?1) + 1) FROM {TABLE} WHERE key >= ?1 AND key < ?2
-                 ORDER BY rowid LIMIT {MOST_MESSAGES}"
+                "SELECT {} FROM {TABLE} WHERE key >= ?1 AND key < ?2
+                 ORDER BY rowid LIMIT {MOST_MESSAGES}",
+                database::id("substr(key, length(?1) + 1)")
             );
             self.database.each(&query, self.keys("bubbleId"), |row| {
                 order.extend(database::text(row, 0));
@@ -400,19 +408,15 @@ fn message_of(error: &Value) -> Value {
 /// In the oldest format, the uses of tools were not in the messages, but beside them.
 fn old_tools(data: &Value) -> Map<String, Value> {
     let capabilities = data.get("capabilities").and_then(Value::as_array);
-    let maps = capabilities.into_iter().flatten().filter_map(|own| {
-        // This number stands for tools.
-        let is_tools = own.get("type").and_then(Value::as_u64) == Some(15);
-        match own.pointer("/data/bubbleDataMap").filter(|_| is_tools)? {
-            Value::String(text) => lines::parse(text.as_bytes()),
-            map => Some(map.clone()),
-        }
+    // This number stands for tools.
+    let is_tools = |own: &&Value| own.get("type").and_then(Value::as_u64) == Some(15);
+    let tools = capabilities.and_then(|list| list.iter().find(is_tools));
+    let tools = tools.and_then(|tools| match tools.pointer("/data/bubbleDataMap")? {
+        Value::String(text) => lines::parse(text.as_bytes()),
+        map => Some(map.clone()),
     });
-    let mut found = Map::new();
-    for map in maps {
-        if let Value::Object(map) = map {
-            found.extend(map);
-        }
+    match tools {
+        Some(Value::Object(tools)) => tools,
+        _ => Map::new(),
     }
-    found
 }

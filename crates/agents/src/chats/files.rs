@@ -4,7 +4,7 @@
 use std::collections::btree_map::Entry as Place;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, Metadata};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -203,8 +203,11 @@ fn look(path: &Path) -> Result<Metadata, AgentError> {
 
 /// Reads a small file, such as a title list, or nothing if it is missing, too large or a link.
 pub fn read_small(base: &Path, path: &Path, most: u64) -> Option<Vec<u8>> {
-    let data = check(base, path).ok()?;
-    (data.len() <= most).then(|| fs::read(path).ok())?
+    let mut content = Vec::new();
+    // Its size could still change, so the file itself has to end in time.
+    let mut file = open(base, path).ok()?.take(most + 1);
+    file.read_to_end(&mut content).ok()?;
+    (content.len() as u64 <= most).then_some(content)
 }
 
 /// The folder that an address such as `file:///C:/Users/Ana%20M` stands for. Anything else stays

@@ -144,9 +144,12 @@ fn titles(base: &Path, app: &Path) -> HashMap<String, String> {
         let mut titles = HashMap::new();
         let columns = database.columns("conversation_summaries")?;
         if columns.have(&["conversation_id", "title"]) {
-            let query = "SELECT conversation_id, substr(title, 1, 1000)
-                         FROM conversation_summaries LIMIT 200000";
-            database.each(query, [], |row| {
+            let query = format!(
+                "SELECT {}, substr(title, 1, 1000) FROM conversation_summaries LIMIT {}",
+                columns.id("conversation_id"),
+                database::MOST_CHATS
+            );
+            database.each(&query, [], |row| {
                 if let (Some(id), Some(title)) = (database::text(row, 0), database::text(row, 1)) {
                     titles.insert(id, title);
                 }

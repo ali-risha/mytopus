@@ -251,14 +251,18 @@ fn beginnings(base: &Path, path: &Path) -> Vec<Beginning> {
         let known = known.get_or_insert_with(|| rollouts(base).unwrap_or_default());
         let rollout = known.iter().filter(|rollout| rollout.id == id);
         let next = rollout.max_by_key(|rollout| rollout.age());
+        let next = next.map(|rollout| rollout.path.clone());
+        // A file that refers to itself, directly or not, was damaged or made to trick us.
+        let next = next.filter(|next| {
+            next != path && found.iter().all(|known| known.path.as_ref() != Some(next))
+        });
         found.push(Beginning {
-            path: next.map(|rollout| rollout.path.clone()),
+            path: next.clone(),
             end,
         });
         match next {
-            // A file that refers to itself, directly or not, was damaged or made to trick us.
-            Some(next) if next.path != path => current = next.path.clone(),
-            _ => break,
+            Some(next) => current = next,
+            None => break,
         }
     }
     found.reverse();
@@ -454,7 +458,9 @@ impl Reading {
             self.stretch.has_better = true;
             if let Some(number) = self.stretch.worse_from.take() {
                 self.chat.undo_from(number);
-                self.turns.retain(|turn| *turn <= number);
+                while self.turns.back().is_some_and(|turn| *turn > number) {
+                    self.turns.pop_back();
+                }
             }
         } else if self.stretch.has_better {
             return;

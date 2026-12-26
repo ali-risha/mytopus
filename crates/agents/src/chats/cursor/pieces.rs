@@ -33,7 +33,9 @@ const NAME: usize = 32;
 /// How much is read for one chat. The same piece can be named again and again, so a small hostile
 /// database could otherwise keep Mytopus busy forever.
 const MOST_PIECES: usize = 200_000;
-const MOST_BYTES: usize = 2 * 1024 * 1024 * 1024;
+const MOST_BYTES: usize = 1024 * 1024 * 1024;
+
+const INCOMPLETE: &str = "Mytopus could not find a part of this chat.";
 
 /// The chats of the newest app: `sessions/<chat>/session.sqlite`, also below `backends/<name>`
 /// and `hosts/<name>`.
@@ -95,9 +97,10 @@ fn subagents(base: &Path, path: &Path) -> Result<Vec<String>, AgentError> {
             return Ok(found);
         }
         let query = format!(
-            "SELECT substr(key, 28), {} FROM ItemTable
+            "SELECT {}, {} FROM ItemTable
              WHERE key >= 'agentHostDaemon:execConfig:' AND key < 'agentHostDaemon:execConfig;'
              LIMIT {}",
+            database::id("substr(key, 28)"),
             database::limited("value"),
             database::MOST_CHATS
         );
@@ -344,7 +347,9 @@ impl Reading<'_> {
         if self.has_turns {
             return Ok(true);
         }
-        // The first versions had no turns, only the messages for the AI model.
+        // The first versions had no turns, only the messages for the AI model. If there are notes
+        // about turns that were not found, they only count if there are no such messages, either.
+        let is_incomplete = self.chat.len() > 0;
         self.chat.undo_from(0);
         let names: Vec<&[u8]> = state.all(1).filter(|name| name.len() == NAME).collect();
         for name in &names {
@@ -357,6 +362,9 @@ impl Reading<'_> {
             || !names.is_empty()
             || state.all(8).any(|name| name.len() == NAME);
         if is_familiar {
+            if is_incomplete && self.chat.len() == 0 {
+                self.chat.note(INCOMPLETE);
+            }
             return Ok(true);
         }
         let store = self.store;
@@ -368,8 +376,7 @@ impl Reading<'_> {
     fn needed(&mut self, name: Option<&[u8]>) -> rusqlite::Result<Option<Vec<u8>>> {
         let piece = self.store.piece(name.unwrap_or_default())?;
         if piece.is_none() && !self.store.is_used_up() {
-            self.chat
-                .note("Mytopus could not find a part of this chat.");
+            self.chat.note(INCOMPLETE);
         }
         Ok(piece)
     }

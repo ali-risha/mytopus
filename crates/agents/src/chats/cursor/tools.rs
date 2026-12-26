@@ -35,6 +35,14 @@ type Input = &'static [(&'static str, Part)];
 /// Where the output is. The first place with a text in it counts.
 type Output = &'static [&'static [Part]];
 
+/// How much of one use is read, in bytes. Nearly all of it is cut off later, but until then its
+/// length counts.
+const MOST_TEXT: usize = 64 * 1024 * 1024;
+/// Most values in the input of a tool, and how many levels of them. More only appear in hostile
+/// data.
+const MOST_VALUES: usize = 10_000;
+const DEEPEST: usize = 20;
+
 const MCP: u64 = 15;
 const ASK_QUESTION: u64 = 23;
 
@@ -241,7 +249,8 @@ impl Use {
         } else if !input.is_empty() {
             let mut fields = Map::new();
             for (name, part) in input {
-                let text = text_in(&asked, &[*part], store)?;
+                let mut text = String::new();
+                collect(&asked, &[*part], store, &mut text)?;
                 if !text.is_empty() {
                     fields.insert((*name).to_string(), Value::String(text));
                 }
@@ -271,7 +280,7 @@ impl Use {
         };
         for parts in output {
             if text.is_empty() {
-                text = text_in(&result, parts, store)?;
+                collect(&result, parts, store, &mut text)?;
             }
         }
         if text.is_empty() && failed {
@@ -282,31 +291,39 @@ impl Use {
     }
 }
 
-/// All texts in these parts of a message, one per line.
-fn text_in(message: &Message, parts: &[Part], store: &Store) -> rusqlite::Result<String> {
-    let mut texts = Vec::new();
+/// Adds all texts in these parts of a message, each on a line of its own.
+fn collect(
+    message: &Message,
+    parts: &[Part],
+    store: &Store,
+    texts: &mut String,
+) -> rusqlite::Result<()> {
     for part in parts {
+        // The same large piece can be named again and again.
+        if texts.len() > MOST_TEXT {
+            break;
+        }
         match part {
-            Text(number) => texts.extend(
-                message
-                    .all(*number)
-                    .map(|text| String::from_utf8_lossy(text).into_owned()),
-            ),
+            Text(number) => message.all(*number).for_each(|text| add(texts, text)),
             Piece(number) => {
-                for name in message.all(*number) {
-                    let piece = store.piece(name)?.unwrap_or_default();
-                    texts.push(String::from_utf8_lossy(&piece).into_owned());
-                }
+                let piece = store.piece(message.bytes(*number).unwrap_or_default())?;
+                add(texts, &piece.unwrap_or_default());
             }
             In(number, parts) => {
                 for inner in message.all(*number) {
-                    texts.push(text_in(&Message::new(inner), parts, store)?);
+                    collect(&Message::new(inner), parts, store, texts)?;
                 }
             }
         }
     }
-    texts.retain(|text| !text.is_empty());
-    Ok(texts.join("\n"))
+    Ok(())
+}
+
+fn add(texts: &mut String, text: &[u8]) {
+    if !texts.is_empty() && !text.is_empty() {
+        texts.push('\n');
+    }
+    texts.push_str(&String::from_utf8_lossy(text));
 }
 
 /// Why a tool failed. In all messages about that, the reason is the text with the highest number.
@@ -332,15 +349,18 @@ fn chosen(asked: &Message, answers: &Message) -> String {
         let options = options.map(|option| (option.bytes(1), option.bytes(2)));
         questions.insert(question.bytes(1), options.collect::<HashMap<_, _>>());
     }
-    let mut chosen = Vec::new();
+    let mut chosen = String::new();
     for answer in answers.all(1).map(Message::new) {
         let options = questions.get(&answer.bytes(1));
         for id in answer.all(2) {
+            if chosen.len() > MOST_TEXT {
+                break;
+            }
             let text = options.and_then(|options| *options.get(&Some(id))?);
-            chosen.push(String::from_utf8_lossy(text.unwrap_or(id)));
+            add(&mut chosen, text.unwrap_or(id));
         }
     }
-    chosen.join("\n")
+    chosen
 }
 
 /// The name and the input of a tool that belongs to another program (an MCP server).
@@ -353,34 +373,45 @@ fn of_other_program(asked: &Message) -> (String, Value) {
         (Some(program), Some(tool)) => format!("{program} {tool}"),
         (_, tool) => tool.or(first(&[1])).unwrap_or_else(|| "MCP".to_string()),
     };
-    (name, Value::Object(object(asked, 2, 0)))
+    let mut left = MOST_VALUES;
+    (name, Value::Object(object(asked, 2, DEEPEST, &mut left)))
 }
 
-/// Deepest input that is read. Deeper ones only appear in hostile data.
-const DEEPEST: usize = 20;
-
-/// Pairs of a name and a value.
-fn object(message: &Message, field: u64, depth: usize) -> Map<String, Value> {
-    let entries = message.all(field).map(Message::new);
-    entries
-        .map(|entry| (entry.text(1), json(&entry.message(2), depth + 1)))
-        .collect()
+/// Pairs of a name and a value. `deeper` says how many more levels are read, and `left` how many
+/// more values.
+fn object(message: &Message, field: u64, deeper: usize, left: &mut usize) -> Map<String, Value> {
+    let mut object = Map::new();
+    for entry in message.all(field).map(Message::new) {
+        if *left == 0 {
+            break;
+        }
+        object.insert(entry.text(1), json(&entry.message(2), deeper, left));
+    }
+    object
 }
 
 /// A JSON value in the form that Protocol Buffers have for it.
-fn json(value: &Message, depth: usize) -> Value {
-    let Some((kind, field)) = value.fields().last().filter(|_| depth < DEEPEST) else {
+fn json(value: &Message, deeper: usize, left: &mut usize) -> Value {
+    *left = left.saturating_sub(1);
+    let Some((kind, field)) = value.fields().last() else {
         return Value::Null;
     };
     match (kind, field) {
         (2, Field::Number(bits)) => number(f64::from_bits(*bits)),
         (3, Field::Bytes(text)) => Value::String(String::from_utf8_lossy(text).into_owned()),
         (4, Field::Number(is)) => Value::Bool(*is != 0),
-        (5, Field::Bytes(inner)) => Value::Object(object(&Message::new(inner), 1, depth)),
-        (6, Field::Bytes(inner)) => {
-            let inner = Message::new(inner);
-            let values = inner.all(1).map(Message::new);
-            Value::Array(values.map(|value| json(&value, depth + 1)).collect())
+        (5, Field::Bytes(inner)) if deeper > 0 => {
+            Value::Object(object(&Message::new(inner), 1, deeper - 1, left))
+        }
+        (6, Field::Bytes(inner)) if deeper > 0 => {
+            let mut values = Vec::new();
+            for value in Message::new(inner).all(1).map(Message::new) {
+                if *left == 0 {
+                    break;
+                }
+                values.push(json(&value, deeper - 1, left));
+            }
+            Value::Array(values)
         }
         _ => Value::Null,
     }
@@ -389,8 +420,26 @@ fn json(value: &Message, depth: usize) -> Value {
 /// Whole numbers without a decimal point, as a person would write them.
 fn number(number: f64) -> Value {
     let whole = number as i64;
-    match whole as f64 == number && whole.abs() < 1_i64 << 53 {
+    // From here on, not every whole number exists in this form.
+    match whole as f64 == number && number.abs() < (1_i64 << 53) as f64 {
         true => Value::from(whole),
         false => Number::from_f64(number).map_or(Value::Null, Value::Number),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_look_as_a_person_writes_them() {
+        assert_eq!(number(40.0).to_string(), "40");
+        assert_eq!(number(-7.0).to_string(), "-7");
+        assert_eq!(number(2.5).to_string(), "2.5");
+        // These have no counterpart with the other sign, or are no numbers at all.
+        assert_eq!(number(i64::MIN as f64).as_f64(), Some(i64::MIN as f64));
+        assert_eq!(number(-1e300).as_f64(), Some(-1e300));
+        assert_eq!(number(f64::NAN), Value::Null);
+        assert_eq!(number(f64::NEG_INFINITY), Value::Null);
     }
 }

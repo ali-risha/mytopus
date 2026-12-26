@@ -17,6 +17,7 @@ use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
@@ -40,8 +41,14 @@ const COPY_FROM: u32 = 3;
 /// take long.
 const MOST_COPIED: u64 = 256 * 1024 * 1024;
 
+/// Longest time for one visit to a database. Even one with many gigabytes needs only a few
+/// seconds. But a database can be built so that a query would go on for years.
+const LONGEST_VISIT: Duration = Duration::from_secs(5 * 60);
+
 /// Largest single value that is read, in bytes. A message with pictures in it can be large.
 const LARGEST_VALUE: usize = 64 * 1024 * 1024;
+/// Longest id, in bytes. The ids of all chats are in memory at the same time.
+const LONGEST_ID: usize = 800;
 /// Most chats that are looked at in one database.
 pub const MOST_CHATS: usize = 200_000;
 
@@ -235,13 +242,12 @@ fn is_damage(error: &rusqlite::Error) -> bool {
 }
 
 fn explain(path: &Path, error: &rusqlite::Error) -> AgentError {
-    match is_damage(error) {
-        true => files::unknown(
-            path,
-            "the database is damaged or was made by an unknown version",
-        ),
-        false => busy(path),
-    }
+    let why = match error.sqlite_error_code() {
+        Some(ErrorCode::OperationInterrupted) => "reading the database takes far too long",
+        _ if is_damage(error) => "the database is damaged or was made by an unknown version",
+        _ => return busy(path),
+    };
+    files::unknown(path, why)
 }
 
 fn busy(path: &Path) -> AgentError {
@@ -302,7 +308,32 @@ impl Database {
     /// Runs `work` in one transaction, so that all its queries see the same state.
     fn run<T>(&self, work: impl Fn(&Self) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
         let _transaction = self.connection.unchecked_transaction()?;
-        work(self)
+        self.within(LONGEST_VISIT, work)
+    }
+
+    /// Runs `work`, but stops its queries when the time is over.
+    fn within<T>(
+        &self,
+        time: Duration,
+        work: impl Fn(&Self) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let query = self.connection.get_interrupt_handle();
+        let (working, end) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            let watch = move || {
+                let mut pause = time;
+                // This only stops the query that runs at this moment, so it is repeated.
+                while end.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                    query.interrupt();
+                    pause = PAUSE;
+                }
+            };
+            // If the computer can't start one more thread, the work is done without a limit.
+            let _ = thread::Builder::new().spawn_scoped(scope, watch);
+            let result = work(self);
+            drop(working);
+            result
+        })
     }
 
     /// The columns of a table, or none if there is no such table. Agents add columns over time,
@@ -361,7 +392,8 @@ impl Database {
             let _ = write!(values, ", {function}(\"{column}\")");
         }
         let query = format!(
-            "SELECT \"{chat}\", {values} FROM \"{table}\" GROUP BY \"{chat}\" LIMIT {MOST_CHATS}"
+            "SELECT {}, {values} FROM \"{table}\" GROUP BY \"{chat}\" LIMIT {MOST_CHATS}",
+            columns.id(chat)
         );
         self.each(&query, [], |row| {
             if let Some(chat) = text(row, 0) {
@@ -420,11 +452,28 @@ impl Columns {
             false => "NULL".to_string(),
         }
     }
+
+    /// SQL for a column with ids. It gives `NULL` instead of a value that is too long for that.
+    pub fn id(&self, name: &str) -> String {
+        match self.have(&[name]) {
+            true => id(&format!("\"{name}\"")),
+            false => "NULL".to_string(),
+        }
+    }
 }
 
 /// SQL that gives `NULL` instead of a value that is too large to be read safely.
 pub fn limited(value: &str) -> String {
-    format!("CASE WHEN octet_length({value}) <= {LARGEST_VALUE} THEN {value} END")
+    at_most(LARGEST_VALUE, value)
+}
+
+/// SQL that gives `NULL` instead of a value that is too long for an id.
+pub fn id(value: &str) -> String {
+    at_most(LONGEST_ID, value)
+}
+
+fn at_most(bytes: usize, value: &str) -> String {
+    format!("CASE WHEN octet_length({value}) <= {bytes} THEN {value} END")
 }
 
 /// The path as SQLite wants it when there are parameters. Everything unusual is written as a
@@ -786,6 +835,23 @@ mod tests {
     }
 
     #[test]
+    fn a_query_without_end_is_stopped() {
+        let connection = Connection::open_in_memory().unwrap();
+        let database = Database { connection };
+        let endless =
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT max(x) FROM n";
+        let count = || database.one(endless, [], |row| row.get::<_, i64>(0));
+        // Neither the first query nor another one after it may run on.
+        let error = database.within(PAUSE, |_| count().or_else(|_| count()));
+        let error = explain(Path::new("a.db"), &error.unwrap_err());
+        assert!(error.to_string().contains("far too long"), "{error}");
+        let short = database.within(PAUSE, |database| {
+            database.one("SELECT 5", [], |row| row.get::<_, i64>(0))
+        });
+        assert_eq!(short.unwrap(), Some(5));
+    }
+
+    #[test]
     fn a_store_needs_an_index() {
         let connection = Connection::open_in_memory().unwrap();
         connection
@@ -829,6 +895,9 @@ mod tests {
         assert_eq!(counts()["b"], before["b"]);
         run("INSERT INTO t VALUES ('b', 1);");
         assert_ne!(counts()["b"], before["b"]);
+        // No id is that long.
+        run("INSERT INTO t VALUES (hex(zeroblob(1000)), 1);");
+        assert_eq!(counts().len(), 2);
     }
 
     #[test]

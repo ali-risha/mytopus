@@ -5,6 +5,8 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
+use super::lines;
+
 /// Characters of a tool's output that are kept.
 const OUTPUT: usize = 2_000;
 /// Characters of a tool's input that are kept, in total and for each value in it.
@@ -48,9 +50,9 @@ pub fn output(text: &str) -> String {
 pub fn input(value: &Value) -> String {
     let text = match value {
         Value::Null => String::new(),
-        Value::String(text) => match serde_json::from_str::<Value>(text) {
+        Value::String(text) => match object_in(text) {
             // Several agents store the input as JSON inside a text.
-            Ok(Value::Object(fields)) => lines_of(&fields),
+            Some(Value::Object(fields)) => lines_of(&fields),
             _ => text.clone(),
         },
         Value::Object(fields) => lines_of(fields),
@@ -85,15 +87,9 @@ fn one_value(value: &Value) -> String {
 pub fn returned(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
-        Value::String(text) => match text.trim_start().starts_with('{') {
-            true => match serde_json::from_str::<Value>(text) {
-                Ok(object @ Value::Object(_)) => {
-                    text_field(&object).unwrap_or_else(|| text.clone())
-                }
-                _ => text.clone(),
-            },
-            false => text.clone(),
-        },
+        Value::String(text) => object_in(text)
+            .and_then(|object| text_field(&object))
+            .unwrap_or_else(|| text.clone()),
         Value::Array(items) => {
             let parts: Vec<String> = items.iter().filter_map(returned_block).collect();
             parts.join("\n")
@@ -101,6 +97,12 @@ pub fn returned(value: &Value) -> String {
         object @ Value::Object(_) => text_field(object).unwrap_or_else(|| object.to_string()),
         other => other.to_string(),
     }
+}
+
+/// A JSON object that is written as a text.
+fn object_in(text: &str) -> Option<Value> {
+    let is_object = text.trim_start().starts_with('{');
+    is_object.then(|| lines::parse(text.as_bytes()))?
 }
 
 fn returned_block(block: &Value) -> Option<String> {
