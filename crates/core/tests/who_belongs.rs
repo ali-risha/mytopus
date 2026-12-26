@@ -31,6 +31,8 @@ mod common;
 mod compare;
 #[path = "who_belongs/details.rs"]
 mod details;
+#[path = "who_belongs/flooding.rs"]
+mod flooding;
 #[path = "who_belongs/histories.rs"]
 mod histories;
 #[path = "who_belongs/library.rs"]
