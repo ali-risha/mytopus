@@ -247,7 +247,7 @@ fn nonsense_does_not_stop_it() {
     server.write(b"{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":{}}\n");
     // The end comes in the middle of a message, and half a wish is no wish.
     let half = call(5, "remember", json!({"title": "Half", "text": "x"})).to_string();
-    server.write(half[..half.len() - 2].as_bytes());
+    server.write(&half.as_bytes()[..half.len() - 2]);
     let end = server.end();
     assert_eq!((end.code, end.errors.as_str()), (Some(0), ""));
     let last: Vec<Value> = end

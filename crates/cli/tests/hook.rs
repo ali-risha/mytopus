@@ -109,12 +109,12 @@ fn every_agent_gets_the_note_in_its_own_form() {
         let session = pc.app().session(agent, None, Some(code.into()));
         let note = session.start_note().unwrap();
         assert!(note.contains("Run the tests first, “always” ✓."), "{note}");
-        let expected = hook_output(agent, &note).unwrap();
+        let expected = [hook_output(agent, &note).unwrap()];
         let said = input(agent, code).to_string();
-        assert_eq!(hook(&pc, agent, Some(said.as_bytes())), [expected.clone()]);
+        assert_eq!(hook(&pc, agent, Some(said.as_bytes())), expected);
         // Windows programs like to put a sign before every text, and lines can end in two ways.
         let said = format!("\u{feff}{said}\r\n\r\n");
-        assert_eq!(hook(&pc, agent, Some(said.as_bytes())), [expected]);
+        assert_eq!(hook(&pc, agent, Some(said.as_bytes())), expected);
 
         // In another folder there is nothing to say, but it is said in the right form.
         let other = pc.path("user");

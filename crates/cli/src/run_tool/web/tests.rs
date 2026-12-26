@@ -480,6 +480,8 @@ fn a_stream_that_breaks_off_goes_on() {
         }
     }));
     let mut agent = Agent::with_session(&web);
+    // Otherwise the listener could come while we count.
+    wait_until(|| web.seen().iter().any(|request| request.method == "GET"));
     agent.send(&call(1, "breaks"));
     assert_eq!(agent.read()["method"], "x");
     assert_eq!(agent.read(), result(&json!(1), "after a break"));
