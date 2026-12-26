@@ -94,7 +94,12 @@ impl Pack {
         data: &[u8],
     ) -> Result<Self, PackError> {
         let (_, opened) = open_with(keys, data, MAX_SEALED)?;
-        let mut lines = BufReader::new(GzDecoder::new(opened.as_slice()).take(MAX_TEXT)).lines();
+        Self::read(vault, &opened)
+    }
+
+    /// Read a pack that was decrypted with [`open_with`].
+    pub(crate) fn read(vault: &VaultId, opened: &[u8]) -> Result<Self, PackError> {
+        let mut lines = BufReader::new(GzDecoder::new(opened).take(MAX_TEXT)).lines();
         let mut next = || match lines.next() {
             None => Ok(None),
             Some(line) => line.map(Some).map_err(|_| PackError::Damaged),

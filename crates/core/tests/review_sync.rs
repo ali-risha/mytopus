@@ -5,6 +5,7 @@ mod common;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use common::{Computer, Memory};
@@ -12,13 +13,14 @@ use mytopus_core::blobs::Blob;
 use mytopus_core::ids::random_bytes;
 use mytopus_core::items::{Draft, Who};
 use mytopus_core::keychain::in_file;
-use mytopus_core::keys::SecretKey;
+use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::{Kind, Op, Signed};
 use mytopus_core::pack::Pack;
 use mytopus_core::remote::{Remote, RemoteError, RemoteFile};
 use mytopus_core::setup::{self, SetupError};
 use mytopus_core::spaces::PERSONAL;
-use mytopus_core::sync::sync;
+use mytopus_core::store::now_ms;
+use mytopus_core::sync::{Report, SyncError, sync};
 
 /// A brain with one text, whose storage a removed computer can still write to.
 fn brain_and_thief(remote: &Memory) -> (Computer, SecretKey, Computer) {
@@ -301,22 +303,156 @@ fn a_damaged_pack_is_sent_again() {
     // The computer that has everything goes on for a long time.
     for i in 0..5 {
         a.save(&format!("later {i}"));
-        a.sync(&remote);
+        assert_eq!(a.sync(&remote).unreadable, 0);
     }
     assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+    // What is left of the damaged file is of no use to anybody.
+    assert!(!remote.names("packs/").contains(&new[0]));
 }
 
+/// Another computer notices the damage as well, and sends what it has.
 #[test]
-fn the_first_record_is_sent_again_when_it_is_lost() {
+fn a_damaged_pack_of_a_computer_that_is_gone_is_sent_again() {
     let remote = Memory::default();
     let (mut a, kit) = Computer::first("A");
     a.save("precious");
     a.sync(&remote);
-    remote.files.lock().unwrap().remove("brain.age").unwrap();
-    a.save("later");
+    let mut b = a.invite(&remote, "B");
+    for name in remote.names("packs/") {
+        cut_in_half(&remote, &name);
+    }
+    b.sync(&remote);
+    assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+}
+
+/// A removed computer replaces packs with copies that others can't use. The computer that sent them
+/// must not believe that everything is still there.
+#[test]
+fn copies_that_only_look_right_do_not_count_as_sent() {
+    for only_for_a in [true, false] {
+        let remote = Memory::default();
+        let (mut a, kit, thief) = brain_and_thief(&remote);
+        let (store, ring) = (&thief.opened.store, &thief.opened.ring);
+        let mut copy = Pack::default();
+        let mut files = remote.files.lock().unwrap();
+        files.retain(|name, data| {
+            let pack = Pack::open(store.vault(), ring.keys(), data);
+            let Some(pack) = pack.ok().filter(|_| name.starts_with("packs/")) else {
+                return true;
+            };
+            copy.ops.extend(pack.ops);
+            copy.blobs.extend(pack.blobs);
+            false
+        });
+        assert!(!copy.ops.is_empty() && !copy.blobs.is_empty());
+        let (known, secret) = (
+            ring.get(&store.genesis().key).unwrap(),
+            VaultKey::generate(),
+        );
+        if only_for_a {
+            let name = format!("keys/{}-{}.age", secret.id(), a.opened.store.me());
+            let wrapped = secret.wrap(&a.opened.store.key().public()).unwrap();
+            files.insert(name, wrapped);
+        } else {
+            for signed in &mut copy.ops {
+                signed.sig = "00".repeat(64);
+            }
+        }
+        let key = if only_for_a { &secret } else { known };
+        let name = format!("packs/{}.age", "f".repeat(32));
+        files.insert(name, copy.seal(store.vault(), key).unwrap());
+        drop(files);
+        a.sync(&remote);
+        assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+    }
+}
+
+#[test]
+fn a_server_without_sizes_is_not_read_again_and_again() {
+    let (mut a, _) = Computer::first("A");
+    let liar = Liar {
+        files: Memory::default(),
+        notes: a.dir.path().join("vault/remote.json"),
+        fetched: Mutex::default(),
+    };
+    let mut sync = |text: Option<&str>| {
+        text.map(|text| a.save(text));
+        sync(&mut a.opened.store, &mut a.opened.ring, &liar).unwrap()
+    };
+    for text in ["one", "two"] {
+        assert_eq!(sync(Some(text)).unreadable, 0);
+    }
+    // The files of the last run are looked at once more, because their sizes were known until now.
+    sync(None);
+    let names = liar.files.names("");
+    liar.files.calls.store(0, Ordering::SeqCst);
+    assert_eq!(sync(None), Report::default());
+    assert!(liar.files.calls.load(Ordering::SeqCst) <= 5);
+    assert_eq!(liar.files.names(""), names);
+}
+
+#[test]
+fn a_marker_that_is_lost_or_damaged_is_written_again() {
+    const NAME: &str = "mytopus.json";
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    a.save("precious");
     a.sync(&remote);
-    let result = restored(&remote, &kit).map_err(|e| e.to_string());
-    assert_eq!(result, Ok(a.texts()));
+    let marker = remote.get(NAME, u64::MAX).unwrap();
+    for left in [None, Some(0), Some(10)] {
+        let mut files = remote.files.lock().unwrap();
+        files.remove(NAME);
+        files.extend(left.map(|len| (NAME.to_owned(), marker[..len].to_vec())));
+        drop(files);
+        // Whoever has never been here can't know what this place is.
+        let (mut stranger, _) = Computer::first("Stranger");
+        let result = stranger.try_sync(&remote);
+        assert!(matches!(result, Err(SyncError::Incomplete)));
+        assert_ne!(remote.get(NAME, u64::MAX).ok().as_ref(), Some(&marker));
+        assert_eq!(a.sync(&remote), Report::default());
+        assert_eq!(remote.get(NAME, u64::MAX).unwrap(), marker);
+    }
+    assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+
+    // Another folder has the same name, for example when a drive is not connected.
+    let other = Memory::default();
+    let (mut stranger, _) = Computer::first("Stranger");
+    stranger.sync(&other);
+    other.delete(NAME).unwrap();
+    let names = other.names("");
+    assert!(matches!(a.try_sync(&other), Err(SyncError::Incomplete)));
+    assert_eq!(other.names(""), names);
+}
+
+#[test]
+fn the_first_record_is_sent_again_when_it_is_lost_or_wrong() {
+    const NAME: &str = "brain.age";
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    a.save("precious");
+    a.sync(&remote);
+    let good = remote.get(NAME, u64::MAX).unwrap();
+    let (stranger, _) = Computer::first("Stranger");
+    let other = serde_json::to_vec(stranger.opened.store.signed_genesis()).unwrap();
+    let ours = a.opened.ring.keys().next().unwrap();
+    let theirs = stranger.opened.ring.keys().next().unwrap();
+    let wrong = [
+        None,
+        Some(good[..good.len() / 2].to_vec()),
+        Some(theirs.seal(&other).unwrap()),
+        Some(ours.seal(&other).unwrap()),
+    ];
+    for (n, wrong) in wrong.into_iter().enumerate() {
+        let mut files = remote.files.lock().unwrap();
+        files.remove(NAME);
+        files.extend(wrong.map(|data| (NAME.to_owned(), data)));
+        drop(files);
+        a.save(&format!("later {n}"));
+        a.sync(&remote);
+        let result = restored(&remote, &kit).map_err(|e| e.to_string());
+        assert_eq!(result, Ok(a.texts()));
+        a.sync(&remote);
+    }
 }
 
 #[test]
@@ -328,9 +464,55 @@ fn a_damaged_key_of_the_recovery_kit_is_sent_again() {
     let holder = kit.public().id();
     let names = remote.names("keys/");
     let name = names.iter().find(|n| n.contains(holder.as_str())).unwrap();
-    cut_in_half(&remote, name);
-    a.save("later");
+    for how in ["cut", "empty", "too large"] {
+        match how {
+            "cut" => cut_in_half(&remote, name),
+            _ => {
+                let len = if how == "empty" { 0 } else { 100_000 };
+                let mut files = remote.files.lock().unwrap();
+                files.insert(name.clone(), vec![b'x'; len]);
+            }
+        }
+        a.save(how);
+        a.sync(&remote);
+        let result = restored(&remote, &kit).map_err(|e| e.to_string());
+        assert_eq!(result, Ok(a.texts()), "{how}");
+        a.sync(&remote);
+    }
+}
+
+/// One byte of a key is wrong, and its length is right. Only its owner can notice that.
+#[test]
+fn a_key_that_does_not_open_makes_room_for_a_good_one() {
+    static LATER: AtomicI64 = AtomicI64::new(0);
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
     a.sync(&remote);
-    let result = restored(&remote, &kit).map_err(|e| e.to_string());
-    assert_eq!(result, Ok(a.texts()));
+    let mut b = a.invite(&remote, "B");
+    let c = a.invite(&remote, "C");
+    b.sync(&remote);
+    let before = remote.names("keys/");
+    setup::remove_computer(&mut a.opened.store, c.opened.store.me()).unwrap();
+    a.save("precious");
+    a.sync(&remote);
+    let me = b.opened.store.me().as_str();
+    let is_new = |name: &&String| name.contains(me) && !before.contains(name);
+    let names = remote.names("keys/");
+    let name = names.iter().find(is_new).unwrap();
+    let mut files = remote.files.lock().unwrap();
+    *files.get_mut(name).unwrap().last_mut().unwrap() ^= 1;
+    drop(files);
+    b.opened
+        .store
+        .set_clock(|| now_ms() + LATER.load(Ordering::SeqCst));
+    let mut minutes = 0;
+    while b.texts() != a.texts() {
+        b.sync(&remote);
+        a.sync(&remote);
+        LATER.fetch_add(60_000, Ordering::SeqCst);
+        minutes += 1;
+        assert!(minutes < 60, "nothing happens");
+    }
+    // It could have been still on its way, so it was not deleted at once.
+    assert!(minutes > 5);
 }
