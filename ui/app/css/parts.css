@@ -381,6 +381,15 @@
   text-align: center;
 }
 
+/* A drawing has its place before it is loaded. Otherwise the text below would jump. */
+.drawing {
+  aspect-ratio: auto 512 / 480;
+}
+
+.drawing[src$='/empty.svg'] {
+  aspect-ratio: auto 512 / 340;
+}
+
 .nothing .drawing {
   inline-size: 11rem;
 }
