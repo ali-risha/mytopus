@@ -745,6 +745,11 @@ impl Office {
             }
             27..30 if has_room => {
                 let copy = self.computers[computer].copied();
+                // The keys that this one got from a kit are on the copy, too.
+                let let_in = self.let_in.iter().filter(|(who, _)| *who == computer);
+                let number = self.computers.len();
+                let let_in: Vec<(usize, Set)> = let_in.map(|(_, by)| (number, *by)).collect();
+                self.let_in.extend(let_in);
                 self.computers.push(copy);
                 self.count("copy");
                 Ok(())
