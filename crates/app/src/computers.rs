@@ -37,7 +37,7 @@ pub(crate) struct Computers {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Computer {
-    id: String,
+    pub id: String,
     name: String,
     this: bool,
     added: i64,
@@ -896,6 +896,7 @@ mod tests {
     fn it_is_honest_when_the_others_do_not_know_yet() {
         let storage = tempfile::tempdir().unwrap();
         let [folder, aside] = ["drive", "aside"].map(|name| storage.path().join(name));
+        fs::create_dir(&folder).unwrap();
         let desk = Pc::new();
         desk.ask("setup.create", json!({"computer_name": "Desk"}));
         let inner = &desk.app.inner;
@@ -915,7 +916,7 @@ mod tests {
         assert!(change(&|| ()).unwrap());
         assert!(!change(&|| fs::rename(&folder, &aside).unwrap()).unwrap());
         let refused = change(&|| panic!("the storage is not there")).unwrap_err();
-        assert_eq!(refused.code, Code::NotFound);
+        assert_eq!(refused.code, Code::Offline);
         assert!(refused.hint.unwrap().starts_with("Nothing was changed, "));
     }
 

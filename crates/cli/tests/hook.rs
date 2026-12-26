@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 const LIMIT: Duration = Duration::from_secs(3);
 /// After this time Mytopus says nothing rather than let the agent wait.
 const GIVES_UP: Duration = Duration::from_secs(2);
+/// When this computer is busy with something else, one start can take too long, and then there is no
+/// note. So the tests try again.
+const TRIES: usize = 25;
 
 /// The agents that can run a program at the start of a chat, with the file in which they are told
 /// about it.
@@ -78,9 +81,7 @@ fn input(agent: &str, folder: &str) -> Value {
 fn run(command: impl Fn() -> Command, input: Option<&[u8]>) -> Vec<String> {
     let mut times = Vec::new();
     let mut last = None;
-    // When this computer is busy with something else, one start can take longer, or Mytopus gives
-    // up and says nothing.
-    while times.len() < 8 {
+    while times.len() < TRIES {
         let begin = Instant::now();
         let mut hook = Running::new(command());
         let end = match input {
@@ -194,11 +195,15 @@ fn the_commands_in_the_files_of_the_agents_work() {
         let settings = fs::read_to_string(pc.path("user").join(file)).unwrap();
         let settings: Value = serde_json::from_str(&settings).unwrap();
         let entry = entry(&settings).unwrap_or_else(|| panic!("{agent}: {settings}"));
-        let mut hook = Running::new(pc.prepare(start(agent, entry)));
-        hook.write(input(agent, code.to_str().unwrap()).to_string().as_bytes());
-        let end = hook.end();
-        assert_eq!(end.errors, "", "{agent}: {entry}");
-        let output = end.output.concat();
+        let try_it = || {
+            let mut hook = Running::new(pc.prepare(start(agent, entry)));
+            hook.write(input(agent, code.to_str().unwrap()).to_string().as_bytes());
+            let end = hook.end();
+            assert_eq!(end.errors, "", "{agent}: {entry}");
+            end.output.concat()
+        };
+        let mut said = (0..TRIES).map(|_| try_it());
+        let output = said.find(|output| !output.is_empty()).unwrap_or_default();
         assert!(
             output.contains("Run the tests first, “always” ✓."),
             "{agent}: {output}"

@@ -3,7 +3,7 @@
 //! This covers rules 1, 2, 4 and 10 of the part "Who belongs to the brain" in `docs/design.md`.
 //! What follows from them is in [`crate::membership`].
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::ids::{DeviceId, OpId};
@@ -134,6 +134,9 @@ pub(crate) struct Signer {
     pub is_first: bool,
     /// The changes that bring it in.
     pub added: Vec<usize>,
+    /// Which of them its own changes have seen. Each of these changes needs one of those that it has
+    /// seen.
+    rests_on: BTreeSet<Vec<usize>>,
 }
 
 /// A change about members or vault keys.
@@ -268,6 +271,7 @@ impl Graph {
             is_kit,
             is_first: true,
             added: Vec::new(),
+            rests_on: BTreeSet::new(),
         };
         Self {
             signers: BTreeMap::from([
@@ -365,18 +369,25 @@ impl Graph {
         let past = self.past_of(op.names().map(|(_, id)| id));
         let own = self.along_log(&op.prev);
         let number = op.action.is_membership().then_some(self.changes.len());
+        let author = self.signers.get_mut(&op.dev);
+        let is_by_kit = author.as_ref().is_some_and(|author| author.is_kit);
+        let is_by_first = author.as_ref().is_some_and(|author| author.is_first);
+        let mut grounds = Vec::new();
+        if let Some(author) = author.filter(|_| !is_by_first) {
+            let added = author.added.iter().copied();
+            grounds.extend(added.filter(|added| past.has(*added)));
+            if !author.rests_on.contains(&grounds) {
+                author.rests_on.insert(grounds.clone());
+            }
+        }
         if let Some(number) = number {
-            let author = self.signers.get(&op.dev);
-            let is_by_first = author.is_some_and(|author| author.is_first);
-            let added = author.filter(|_| !is_by_first).map(|author| &author.added);
-            let grounds = added.into_iter().flatten().copied();
             let leaves = op.action.shuts_out();
             let leaves = leaves.map(|(id, last)| (id.clone(), Set::clone(&self.along_log(last))));
             self.changes.push(Change {
                 entry: entry.clone(),
                 is_by_first,
-                is_by_kit: author.is_some_and(|author| author.is_kit),
-                grounds: grounds.filter(|added| past.has(*added)).collect(),
+                is_by_kit,
+                grounds,
                 leaves: leaves.collect(),
                 past: past.clone(),
             });
@@ -386,6 +397,7 @@ impl Graph {
                     is_kit,
                     is_first: false,
                     added: Vec::new(),
+                    rests_on: BTreeSet::new(),
                 });
                 signer.added.push(number);
                 self.most_added = self.most_added.max(signer.added.len());
@@ -442,22 +454,42 @@ impl Graph {
         hits
     }
 
-    /// The cuts that shut somebody out: they name them, or hit a change through which they were
-    /// brought in. That is one that brings them in, one that brings in its author, and so on.
-    pub fn cuts_against(&self, signer: &DeviceId) -> Set {
+    /// The cuts that shut somebody out, each one looked at alone: they name them, or leave nothing
+    /// on which they or one of their own changes could rest.
+    ///
+    /// It is not enough that a cut hits one of several changes that bring them in. Whoever was
+    /// removed can still sign that they add a computer which is in anyway. Then their own removal
+    /// would hit that change, too, and would seem to be against this computer.
+    pub fn cuts_against(&self, id: &DeviceId) -> Set {
+        let signer = self.signers.get(id);
+        let added = signer.map_or(&[][..], |signer| &signer.added);
         let mut ways = Set::default();
-        let mut open = match self.signers.get(signer) {
-            Some(signer) if !signer.is_first => signer.added.clone(),
-            _ => Vec::new(),
-        };
+        let mut open = added.to_vec();
         while let Some(number) = open.pop() {
             if !ways.has(number) {
                 ways.insert(number);
                 open.extend(&self.changes[number].grounds);
             }
         }
-        let is_against = |number: &usize| {
-            self.names(*number).any(|named| named == signer) || self.hits(*number).meets(&ways)
+        let is_against = |cut: &usize| {
+            if self.names(*cut).any(|named| named == id) {
+                return true;
+            }
+            let hits = self.hits(*cut);
+            let Some(signer) = signer.filter(|s| !s.is_first && hits.meets(&ways)) else {
+                return false;
+            };
+            // A change comes after those on which it rests, so one look at each is enough.
+            let mut fallen = Set::default();
+            for way in ways.iter() {
+                let change = &self.changes[way];
+                let mut grounds = change.grounds.iter();
+                if hits.has(way) || !change.is_by_first && grounds.all(|g| fallen.has(*g)) {
+                    fallen.insert(way);
+                }
+            }
+            let has_fallen = |rest: &Vec<usize>| rest.iter().all(|ground| fallen.has(*ground));
+            has_fallen(&signer.added) || signer.rests_on.iter().any(has_fallen)
         };
         (0..self.changes.len()).filter(is_against).collect()
     }

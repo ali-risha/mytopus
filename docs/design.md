@@ -259,10 +259,18 @@ with the earlier ones. The exact rules are in [Who belongs to the brain](#who-be
 
 **Recovery.** With the recovery key and access to the storage, a new computer unwraps the vault keys and opens
 `brain.age`, the genesis record. It checks every signature, and that this recovery key belongs to the vault and was not
-replaced. So far, nothing has changed in the storage. Now the person says for each device whether they still have it.
-The new computer removes the lost ones and adds itself, and signs both with the recovery key. Only then is there a new
-vault key, so a lost device never gets it. The new computer has nothing to compare with, so the storage could show it an
-older state: see [Security](security.md#if-somebody-had-your-old-recovery-kit).
+replaced. So far, nothing has changed in the storage. Now the person says which devices are lost, and whether one that is
+out was shut out by mistake or by a thief and has to be in again. The new computer removes the lost ones and adds
+itself, and signs both with the recovery key. Only then is there a new vault key, so a lost device never gets it. The new
+computer has nothing to compare with, so the storage could show it an older state: see
+[Security](security.md#if-somebody-had-your-old-recovery-kit).
+
+To bring a device back, the new computer also removes whoever has shut it out, with a `last` from before that. This can
+make other removals void that came later. So it removes everybody in the same step who would come in again without a word
+of the person. What did not count when the person looked does not begin to count either, apart from what the devices did
+that are in again. In the end exactly these belong: the devices that belonged and are not lost, those that the person has
+brought back, and the new one. If the answers don't allow that, for example because a device that stays has shut out one
+that has to come back, nothing is signed, and the person hears of it.
 
 ## Who belongs to the brain
 
@@ -369,8 +377,11 @@ one is not.
 - A new change names in `prev` all ends of its author's log, so it ties branches together. In `seen` it names all other
   changes that nothing else it knows has seen. So it has seen everything that is on this computer.
 - A new kit names in `old` all kits that are known, also those that are out already.
-- Without another choice of the person, `last` is everything that has arrived from the removed device. If that device
-  had itself shut out the one who signs now, then `last` ends before that.
+- Without another choice of the person, `last` is everything that has arrived from the removed device. But it ends before
+  the first cut of that device that is against the one who signs now, against this computer, or against somebody whom the
+  person keeps. A cut is *against* somebody if it names them, or if it leaves nothing on which they or one of their own
+  changes rest, even if no other cut is applied. It is not enough that it hits one of several changes that bring them in:
+  whoever is out can still sign that they add a device that is in anyway, and must not come in again by that.
 - A device that is out signs nothing with its own key. It gets no keys and sends no contents. But it still sends the
   changes about members that are not in the storage yet, for example a removal from before it knew that it is out, and
   what they have seen. For that it uses the newest key of the brain that it has.
@@ -471,6 +482,7 @@ Store::heads(&self) -> BTreeMap<DeviceId, Heads>            // the ends of all l
 Store::has(&self, heads: &BTreeMap<DeviceId, Heads>) -> bool
 Store::heads_until(&self, signer: &DeviceId, time: i64) -> Heads   // changes up to this time, if all before are, too
 Store::heads_for_removal(&self, signer: &DeviceId, by: &DeviceId) -> Heads   // the `last` without a choice, see above
+Store::last_to_count(&self, signer: &DeviceId, until: Option<i64>, keep: &[&DeviceId]) -> Heads   // with a choice
 Store::deeds(&self, signer: &DeviceId, after: &Heads) -> Deeds     // what these heads don't cover. No heads: everything
 struct Deeds { members: Vec<Deed>, others: usize }          // `others`: contents saved, deleted, erased, approved
 struct Deed { event: Event, what: What }
@@ -488,6 +500,11 @@ struct Ingested { added: usize, left: Incoming, missing: BTreeSet<DeviceId>, ref
 kit_fits(store: &Store, kit: &SecretKey) -> bool     // whether this kit belongs
 replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<(), SetupError>   // in place of all others
 remove_computer(store: &mut Store, id: &DeviceId) -> Result<(), StoreError>   // with `heads_for_removal`
+struct Answers { computer: String, gone: BTreeSet<DeviceId>, back: BTreeSet<DeviceId> }   // no word: nothing changes
+Recovery::computers(&self) -> &BTreeSet<DeviceId>    // belong or are contested. Ask for each one whether it is lost
+Recovery::removed(&self) -> &BTreeSet<DeviceId>      // the others that are out and could be in again with `back`
+Recovery::preview(&self, answers: &Answers) -> Option<Membership>
+Recovery::finish(&mut self, keychain: &dyn Keychain, remote: &dyn Remote, answers: &Answers) -> Result<&Store, SetupError>
 
 // sync. `forked` in the `Report` has the devices that belong and whose log has more than one end.
 ```
@@ -496,8 +513,8 @@ To remove a computer with a kit, or from an earlier time on, sign an `Action::De
 `Writer::add`.
 
 `Store::read_as` is for a brain that is shut out. From then on, this `Store` can only be read. It shows the brain
-without the cuts that name this signer or hit a change through which it was brought in. The logs of the signers in
-`ends` stop at the given changes. So the person can say since when a computer was stolen, without signing anything.
+without the cuts that are against this signer, in the sense that is explained above. The logs of the signers in `ends`
+stop at the given changes. So the person can say since when a computer was stolen, without signing anything.
 
 ## Storage
 

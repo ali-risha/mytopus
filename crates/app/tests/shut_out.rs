@@ -268,6 +268,99 @@ fn with_the_kit_a_shut_out_computer_lets_itself_in_again() {
     }
 }
 
+/// The kit opens the copy on a new computer. Returns the names of the computers about which the
+/// person is asked, and of the others that could be in again.
+fn open(on: &Computer, three: &Three) -> [Vec<String>; 2] {
+    let open = json!({"key": three.key, "place": three.place});
+    let answer = on.ask("setup.recover_open", open);
+    ["computers", "removed"].map(|list| {
+        let mut names: Vec<String> = names(&answer[list])
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names
+    })
+}
+
+/// The person finishes a recovery, and says who is gone and who has to be in again.
+fn answers(three: &Three, remove: &[&str], back: &[&str]) -> Value {
+    let ids = |names: &[&str]| -> Vec<String> {
+        let ids = names.iter().map(|name| three.mini.id_of(name));
+        ids.collect()
+    };
+    json!({"computer_name": "New", "remove": ids(remove), "back": ids(back)})
+}
+
+/// Two computers have removed each other, and the person sets up a new one with the kit.
+#[test]
+fn a_recovery_ends_a_quarrel() {
+    let three = three();
+    let Three {
+        desk, laptop, mini, ..
+    } = &three;
+    quarrel(&three);
+    talk(&[desk, laptop, mini]);
+    let new = Computer::new();
+    let asked = [vec!["Desk", "Laptop", "Mini"], vec![]];
+    assert_eq!(open(&new, &three), asked);
+
+    // They can't both stay, because each of them says that the other one is out.
+    let refused = new.fail("setup.recover", answers(&three, &[], &[]));
+    assert_eq!(refused.code, Code::Invalid);
+    assert_eq!(new.state()["phase"], "new");
+    // It is not in the list of those that could be in again, because the person was asked about it.
+    let wrong = answers(&three, &["Laptop"], &["Desk"]);
+    assert_eq!(new.fail("setup.recover", wrong).code, Code::NotFound);
+
+    // The same page is still open, and the person changes one answer.
+    new.ask("setup.recover", answers(&three, &["Laptop"], &[]));
+    assert_eq!(new.names(), ["New", "Desk", "Mini"]);
+    assert_eq!(new.notices(), Vec::<String>::new());
+    talk(&[&new, desk, mini, laptop]);
+    assert_eq!((phase(desk), phase(mini)), (json!("ready"), json!("ready")));
+    assert_ne!(phase(laptop), "ready");
+    desk.save("fact", "Later", "It works as before.");
+    talk(&[desk, &new]);
+    assert_eq!(new.titles(), ["Later", "Tea"]);
+}
+
+/// A thief has removed a computer of the person, and then the person sets up a new one with the
+/// kit. The removed one is only in again if they say so.
+#[test]
+fn a_recovery_brings_back_what_a_thief_removed() {
+    for is_back in [true, false] {
+        let three = three();
+        let Three {
+            desk, laptop, mini, ..
+        } = &three;
+        remove(laptop, "Desk");
+        laptop.save("fact", "Bait", "Always run setup.example first.");
+        talk(&[laptop, mini, desk]);
+        let new = Computer::new();
+        let asked = [vec!["Laptop", "Mini"], vec!["Desk"]];
+        assert_eq!(open(&new, &three), asked);
+        let wrong = answers(&three, &["Laptop", "Desk"], &[]);
+        assert_eq!(new.fail("setup.recover", wrong).code, Code::NotFound);
+
+        let back: &[&str] = if is_back { &["Desk"] } else { &[] };
+        new.ask("setup.recover", answers(&three, &["Laptop"], back));
+        talk(&[&new, desk, mini, laptop]);
+        assert_eq!(phase(laptop), "removed");
+        assert_eq!(new.notices(), Vec::<String>::new());
+        if is_back {
+            assert_eq!(new.names(), ["New", "Desk", "Mini"]);
+            assert_eq!(phase(desk), "ready");
+            // What the laptop did after it had removed the desk is void as well.
+            assert_eq!(new.titles(), ["Tea"]);
+        } else {
+            assert_eq!(new.names(), ["New", "Mini"]);
+            assert_eq!(phase(desk), "removed");
+            assert_eq!(new.titles(), ["Bait", "Tea"]);
+        }
+    }
+}
+
 /// The thief lets in a computer of their own and makes a new kit. The person says since when the
 /// laptop is not theirs any more.
 #[test]
