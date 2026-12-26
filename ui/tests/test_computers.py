@@ -223,9 +223,10 @@ def test_new_kit(open_app):
     key = new_kit(app)
     with app.page.expect_download() as download:
         app.click("Save as a file")
+        # At once, because it only stays for some seconds. On a busy computer, the browser can take longer for the file.
+        app.news("The kit is saved as a file.")
     assert download.value.suggested_filename == "Mytopus recovery kit.txt"
     assert key in download.value.path().read_text(encoding="utf-8")
-    app.news("The kit is saved as a file.")
     app.click("Print")
     assert app.page.evaluate("window.printed") == 1
     app.click("Copy")
