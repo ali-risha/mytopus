@@ -431,6 +431,9 @@ one is not.
 - A removal is sent with the newest key from before it. So whoever is removed normally hears of it, and can read nothing
   that comes later. There are two exceptions. Whoever loses a quarrel may not hear of the decision. And a computer that
   was away for very long may not have the key for that file. It only says that it can't read the newest changes.
+- Only a device that has a vault key can give it to others. So a device that the maker of the newest key had not heard
+  of gets that key when another one that has it syncs the next time. Until then it says that it can't read the newest
+  changes. If it has no clean key at all, it makes a new one for its own changes.
 - The wrapped keys of somebody who is out are deleted from the storage, but not if it is contested.
 - Names of devices are cleaned when the members are worked out, because whoever signs them can write anything.
 
@@ -666,7 +669,8 @@ to it. But other people can have an account on the same one, so this alone is no
 - Every request and every answer proves with an HMAC that its sender knows this key. So nobody else can use the page,
   and if somebody else answers at this address, the page stops. Requests from other web pages are refused.
 - On a Mac and on Linux, everybody on the computer can see how a program was started. So the browser gets a small file
-  in the personal folder instead of the address. Only the person can read it, and it is gone as soon as the page is open.
+  in the personal folder instead of the address. Only the person can read it, and it is gone as soon as the page is
+  open.
 
 The program needs a real terminal, and refuses to start if it finds the signs of a known agent in its environment.
 

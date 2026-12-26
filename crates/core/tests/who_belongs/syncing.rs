@@ -8,8 +8,9 @@ use mytopus_core::items::Who;
 use mytopus_core::keychain::in_file;
 use mytopus_core::op::Action;
 use mytopus_core::ring::parse_wrapped_name;
-use mytopus_core::setup::Recovery;
+use mytopus_core::setup::{Recovery, SetupError};
 use mytopus_core::store::Store;
+use mytopus_core::sync::SyncError;
 
 use super::compare::{Check, same};
 use super::histories::Dice;
@@ -186,10 +187,23 @@ impl Office {
             let belongs = |brain: &Brain| signer.is_some_and(|signer| brain.belongs(*signer));
             // A kit that was replaced finds no key any more.
             let is_valid = belongs(&brain) && !alone.keys.is_empty();
-            let for_members = belongs(&Brain::of(&self.truth.history, together.changes));
-            same(format!("kit {number} is valid"), is_valid, for_members)?;
+            let all = Brain::of(&self.truth.history, together.changes);
+            let for_members = belongs(&all);
             let dir = tempfile::tempdir().unwrap();
             let recovery = Recovery::open(dir.path(), &*in_file(dir.path()), &self.storage, kit);
+            // A computer that had not heard of its removal has made another kit, and has deleted the
+            // keys of this one. So this one is contested and may not be able to read that. But it
+            // must not look as if everything was there.
+            if is_valid && signer.is_some_and(|signer| all.is_contested(*signer)) {
+                let is_told = match recovery {
+                    Ok(recovery) => recovery.is_incomplete(),
+                    Err(e) => matches!(e, SetupError::Sync(SyncError::Incomplete)),
+                };
+                same(format!("kit {number} is incomplete"), is_told, true)?;
+                self.count("contested kit that can't read that it is");
+                continue;
+            }
+            same(format!("kit {number} is valid"), is_valid, for_members)?;
             let what = format!(
                 "kit {number} opens the brain ({:?})",
                 recovery.as_ref().err()
@@ -261,14 +275,40 @@ impl Office {
             .map(|one| self.within_reach(one, &self.keys_for(one)));
         let together: BTreeSet<Item> = can_have.flatten().collect();
         for (reader, items) in lost {
-            if let Some(item) = items.difference(&together).next() {
+            let gone: Vec<&Item> = items.difference(&together).collect();
+            if let Some(item) = gone.iter().find(|item| !self.is_void(item)) {
                 let what = self.describe(item);
                 return Err(format!("{reader:?} could have {what}, and now nobody can"));
             }
-            // There is a story about that in `undoing.rs`.
-            self.count("somebody can only get something back with the kit");
+            self.count(match gone.is_empty() {
+                // There is a story about that in `undoing.rs`.
+                true => "somebody can only get something back with the kit",
+                false => "something void that nobody can have",
+            });
         }
         Ok(())
+    }
+
+    /// Whether this was only done by somebody who is out for good, and does not count. As long as
+    /// they have not heard of it, they shut out others, and delete the keys that they had given them.
+    fn is_void(&self, item: &Item) -> bool {
+        let (history, brain) = (&self.truth.history, self.truth.brain());
+        let counting = brain.counting();
+        let stores = (0..self.computers.len()).map(|computer| self.store(computer));
+        let users = stores.flat_map(|store| {
+            let contents = contents(store).into_iter();
+            let users = contents.filter(|(_, body)| body.as_str() == item);
+            users.map(|(change, _)| change).collect::<Vec<_>>()
+        });
+        let ids: BTreeSet<&str> = users.chain([item.as_str()]).collect();
+        let places = self.truth.places.iter();
+        let places = places.filter(|(id, _)| ids.contains(id.as_str()));
+        let places: Vec<usize> = places.map(|(_, place)| *place).collect();
+        let is_void = |place: &usize| {
+            let by = history.change(*place).by;
+            !counting.contains(*place) && !brain.belongs(by) && !brain.is_contested(by)
+        };
+        !places.is_empty() && places.iter().all(is_void)
     }
 }
 
