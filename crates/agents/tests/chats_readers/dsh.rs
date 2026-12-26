@@ -1,6 +1,6 @@
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
-use crate::support::{Home, assert_nothing_hidden, facts, said, sample};
+use crate::support::{Home, assert_nothing_hidden, facts, make_older, said, sample};
 
 const AGENT: &str = "dsh";
 const FOLDER: &str = ".dsh/sessions/--home-sara--";
@@ -82,6 +82,20 @@ fn an_old_chat() {
             ]
         );
     }
+}
+
+#[test]
+fn a_chat_in_two_folders_is_listed_once() {
+    let home = Home::new();
+    let write = |folder: &str, text: &str| {
+        let line = format!(
+            r#"{{"type":"user/message","data":{{"source":{{"kind":"user"}},"content":"{text}"}}}}"#
+        );
+        home.write(&format!(".dsh/sessions/{folder}/a/session.v4.jsonl"), line)
+    };
+    write("x", "new");
+    make_older(&write("y", "old"));
+    assert_eq!(said(&home.read_one(AGENT)), ["user: new"]);
 }
 
 #[test]

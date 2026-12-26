@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use mytopus_agents::{AgentError, Os};
+use proptest::prelude::{Strategy, any, prop, prop_oneof};
 use rusqlite::Connection;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::support::{Home, assert_nothing_hidden, facts, said, sample};
+use crate::support::{Home, assert_nothing_hidden, check, facts, said, sample};
 
 const AGENT: &str = "cursor";
 const LARGE: &str = ".config/Cursor/User/globalStorage/state.vscdb";
@@ -183,10 +184,9 @@ const SAID: [&str; 8] = [
     "user: Is it a long way? 🧭",
 ];
 
-#[test]
-fn a_chat_in_the_newest_app() {
-    let home = Home::new();
-    let pieces = app_chat(&home, HOST, A);
+/// The chat in the newest app.
+fn write_app_chat(home: &Home) {
+    let pieces = app_chat(home, HOST, A);
     let turns = turns(&pieces);
     let undone = pieces.turn(&bytes(1, "UNDONE"), &[]);
     // The names of all turns but the last are in rows of their own.
@@ -198,8 +198,38 @@ fn a_chat_in_the_newest_app() {
     let length = u32::try_from(header.len()).unwrap().to_le_bytes();
     let state = bytes(9, "file:///elsewhere");
     let root = pieces.add([&length[..], header.as_bytes(), &state].concat());
-    app_facts(&home, HOST, A, &root);
+    app_facts(home, HOST, A, &root);
+}
 
+/// The chat in the command line. Returns the facts about it, too.
+fn write_command_line_chat(home: &Home) -> (Pieces, serde_json::Value) {
+    let pieces = command_line_chat(home, ".cursor", B);
+    let mut root = bytes(1, pieces.add(r#"{"role":"system","content":"INJECTED"}"#));
+    for turn in turns(&pieces) {
+        root.extend(bytes(8, turn));
+    }
+    root.extend(bytes(9, "file:///home/sara/Fahrpl%C3%A4ne"));
+    let facts = json!({
+        "agentId": B,
+        "name": "New Agent",
+        "createdAt": 1_777_622_400_000_i64,
+        "latestRootBlobId": hex(&pieces.add(root)),
+        "blobEncryptionKey": "SECRET",
+    });
+    pieces.facts(&facts);
+    (pieces, facts)
+}
+
+/// Both, after the programs were closed.
+pub fn write_small_databases(home: &Home) {
+    write_app_chat(home);
+    write_command_line_chat(home);
+}
+
+#[test]
+fn a_chat_in_the_newest_app() {
+    let home = Home::new();
+    write_app_chat(&home);
     let chat = home.read_one(AGENT);
     assert_nothing_hidden(&chat);
     assert_eq!(chat.session, A);
@@ -218,20 +248,7 @@ fn a_chat_in_the_newest_app() {
 #[test]
 fn a_chat_of_the_command_line() {
     let home = Home::new();
-    let pieces = command_line_chat(&home, ".cursor", A);
-    let mut root = bytes(1, pieces.add(r#"{"role":"system","content":"INJECTED"}"#));
-    for turn in turns(&pieces) {
-        root.extend(bytes(8, turn));
-    }
-    root.extend(bytes(9, "file:///home/sara/Fahrpl%C3%A4ne"));
-    let mut facts_of_chat = json!({
-        "agentId": A,
-        "name": "New Agent",
-        "createdAt": 1_777_622_400_000_i64,
-        "latestRootBlobId": hex(&pieces.add(root)),
-        "blobEncryptionKey": "SECRET",
-    });
-    pieces.facts(&facts_of_chat);
+    let (pieces, mut facts_of_chat) = write_command_line_chat(&home);
     let chat = home.read_one(AGENT);
     assert_nothing_hidden(&chat);
     assert_eq!(facts(&chat)[..2], ["-", "/home/sara/Fahrpläne"]);
@@ -242,7 +259,7 @@ fn a_chat_of_the_command_line() {
     assert_eq!(home.read_one(AGENT).title.as_deref(), Some("Whales"));
     // The newer versions have this file, too.
     home.write(
-        &format!(".cursor/chats/{}/{A}/meta.json", "0f".repeat(16)),
+        &format!(".cursor/chats/{}/{B}/meta.json", "0f".repeat(16)),
         r#"{"title":"Wale","createdAtMs":1777622300000,"updatedAtMs":1777622600000}"#,
     );
     assert_eq!(home.read_one(AGENT).title.as_deref(), Some("Wale"));
@@ -339,6 +356,36 @@ fn chats_that_were_only_just_created() {
     app_facts(&home, HOST, A, &[7; 32]);
     command_line.facts(&json!({"latestRootBlobId": hex(&[7; 32])}));
     assert_eq!(read(&home), [None, None]);
+}
+
+#[test]
+fn missing_parts_are_mentioned() {
+    let home = Home::new();
+    let pieces = app_chat(&home, HOST, A);
+    let note = "mytopus: Mytopus could not find a part of this chat.";
+    let read = |root: Vec<u8>| {
+        app_facts(&home, HOST, A, &pieces.add(root));
+        said(&home.read_one(AGENT))
+    };
+    let gone = bytes(8, [7; 32]);
+    assert_eq!(read(gone.clone()), [note]);
+    let turn = |message: Vec<u8>, answer: &str| {
+        let step = pieces.add(bytes(1, bytes(1, answer)));
+        let turn = [bytes(1, message), bytes(2, step)].concat();
+        bytes(8, pieces.add(bytes(1, turn)))
+    };
+    let whole = turn(pieces.add(bytes(1, "one")), "two");
+    let without_question = turn(vec![7; 32], "three");
+    assert_eq!(
+        read([gone.clone(), gone, whole, without_question].concat()),
+        [
+            note,
+            "user: one",
+            "assistant: two",
+            note,
+            "assistant: three"
+        ]
+    );
 }
 
 #[test]
@@ -809,6 +856,42 @@ fn a_hostile_chat_has_an_end() {
     let root = pieces.add([&length[..], header.as_bytes()].concat());
     app_facts(&home, HOST, A, &root);
     assert!(home.read_one(AGENT).messages.len() < 5);
+}
+
+/// A random message in the format Protocol Buffers, with fields that Cursor knows and others.
+fn any_message() -> impl Strategy<Value = Vec<u8>> {
+    let small = prop_oneof![
+        (1..100_u64, any::<u64>()).prop_map(|(field, value)| number(field, value)),
+        (1..100_u64, any::<String>()).prop_map(|(field, text)| bytes(field, text)),
+        prop::collection::vec(any::<u8>(), 0..20),
+    ];
+    small.prop_recursive(6, 100, 8, |inner| {
+        let fields = prop::collection::vec(inner, 0..8);
+        (1..30_u64, fields).prop_map(|(field, fields)| bytes(field, fields.concat()))
+    })
+}
+
+#[test]
+fn random_tools_never_cause_a_crash() {
+    let home = Home::new();
+    let pieces = app_chat(&home, HOST, A);
+    let calls = prop::collection::vec(any_message(), 1..20);
+    check(200, calls, |calls| {
+        app_facts(&home, HOST, A, &pieces.root_with(&calls));
+        // Each one is shown, even if nobody knows what it was.
+        assert_eq!(home.read_one(AGENT).messages.len(), calls.len() + 1);
+    });
+
+    // A list in a list in a list, and so on.
+    let deep = (0..5_000).fold(bytes(3, "x"), |inner, _| bytes(6, bytes(1, inner)));
+    let input = bytes(2, [bytes(1, "deep"), bytes(2, deep)].concat());
+    let root = pieces.root_with(&[bytes(15, bytes(1, input))]);
+    app_facts(&home, HOST, A, &root);
+    let (open, close) = ("[".repeat(20), "]".repeat(20));
+    assert_eq!(
+        said(&home.read_one(AGENT))[1],
+        format!("MCP: Input:\ndeep: {open}null{close}")
+    );
 }
 
 #[test]

@@ -7,5 +7,6 @@ mod copilot;
 mod cursor;
 mod dsh;
 mod hermes;
+mod hostile;
 mod opencode;
 mod support;
