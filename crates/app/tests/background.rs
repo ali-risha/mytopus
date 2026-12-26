@@ -26,7 +26,9 @@ fn strange_files_in_the_brain_folder_do_not_lock_the_person_out() {
         .path()
         .join("user/Mytopus/x".to_owned() + &"x".repeat(230));
     let mut folder = area.join("facts");
-    for _ in 0..9 {
+    // Longer paths are not possible on a Mac.
+    let levels = if cfg!(target_os = "macos") { 2 } else { 9 };
+    for _ in 0..levels {
         folder.push("y".repeat(230));
     }
     fs::create_dir_all(&folder).unwrap();
