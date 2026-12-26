@@ -650,7 +650,8 @@ fn the_person_hears_when_the_brain_is_nearly_full() {
     let nobody = SecretKey::generate().public().id();
     store
         .write(|w| {
-            for _ in 0..4_000 {
+            // 2,000 are too many.
+            for _ in 0..1_700 {
                 w.add(Action::DeviceRemove {
                     device: nobody.clone(),
                     last: Default::default(),

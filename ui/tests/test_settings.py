@@ -226,14 +226,16 @@ def test_ask_on_each_computer(settings):
 
 def test_quick_choices_arrive_in_their_order(settings):
     """The last one is what stays, also when the program is slow. And the page does not show the first one again."""
-    settings.program.slow["settings.set"] = 0.5
     loaded = len(settings.program.called("settings.get"))
+    changes = settings.hold("settings.set")
     settings.tick("Dark")
     settings.tick("Light")
-    assert settings.asked("settings.set") == {"theme": "dark"}
+    changes.wait_for(1)
     settings.page.wait_for_timeout(200)
-    assert settings.program.called("settings.set") == [{"theme": "dark"}]
-    assert settings.asked("settings.set", times=2) == {"theme": "light"}
+    assert len(changes.requests) == 1, "The second one only starts when the first one has arrived."
+    changes.let_go()
+    settings.asked("settings.set", times=2)
+    assert settings.program.called("settings.set") == [{"theme": "dark"}, {"theme": "light"}]
     settings.asked("settings.get", times=loaded + 1)
     settings.settle()
     assert len(settings.program.called("settings.get")) == loaded + 1
