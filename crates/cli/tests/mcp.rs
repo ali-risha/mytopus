@@ -7,17 +7,8 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use common::{AGENT, Computer, Running, ask, call, request, stateless};
+use common::{AGENT, Computer, Running, ask, call, id_in, request, stateless, use_every_tool};
 use serde_json::{Value, json};
-
-/// The id in an answer such as `Saved as [0a1b2c3d].`
-fn id_in(text: &str) -> String {
-    let id = text
-        .strip_prefix("Saved as [")
-        .and_then(|rest| rest.strip_suffix("]."));
-    id.unwrap_or_else(|| panic!("it was not saved: {text}"))
-        .to_owned()
-}
 
 /// The titles of everything that is saved, as the person sees them.
 fn titles(pc: &Computer) -> Vec<String> {
@@ -28,48 +19,6 @@ fn titles(pc: &Computer) -> Vec<String> {
         .collect();
     titles.sort();
     titles
-}
-
-fn use_every_tool(server: &mut Running) {
-    let start = server.done("start", json!({}));
-    assert!(start.contains("Answer in German."), "{start}");
-    let saved = server.done(
-        "remember",
-        json!({"title": "Coffee ☕", "text": "No sugar, *ever*."}),
-    );
-    let id = id_in(&saved);
-    let found = server.done("recall", json!({"query": "sugar"}));
-    assert!(
-        found.contains("Coffee ☕") && found.contains(&id),
-        "{found}"
-    );
-    let forgotten = server.done("forget", json!({"ids": [id]}));
-    assert!(!forgotten.is_empty());
-    let found = server.done("recall", json!({"query": "sugar"}));
-    assert!(!found.contains("Coffee"), "{found}");
-
-    let skill = "---\nname: tidy\ndescription: Tidy up.\n---\nDo it.";
-    server.done(
-        "propose",
-        json!({"kind": "skill", "title": "tidy", "text": skill}),
-    );
-    server.done("task", json!({"title": "Water the plants"}));
-    assert!(server.done("tasks", json!({})).contains("Water the plants"));
-    let handoff = json!({"goal": "A garden", "done": "The plan.", "next": "Dig."});
-    server.done("handoff", handoff);
-    assert!(server.done("start", json!({})).contains("Dig."));
-    server.done("chats", json!({}));
-
-    // A wrong use is explained to the model, and is no error of the protocol.
-    for (tool, arguments, words) in [
-        ("chat", json!({"id": "missing"}), "chat"),
-        ("recall", json!({"querry": "x"}), "querry"),
-        ("remember", json!({"title": "x"}), "text"),
-        ("forget", json!({"ids": "all"}), "parameters"),
-    ] {
-        let (text, is_error) = server.call(tool, arguments);
-        assert!(is_error && text.contains(words), "{tool}: {text}");
-    }
 }
 
 #[test]

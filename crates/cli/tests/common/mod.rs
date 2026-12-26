@@ -172,11 +172,18 @@ impl Running {
         self.write(format!("{message}\n").as_bytes());
     }
 
-    pub fn line(&self) -> String {
-        self.output.recv_timeout(PATIENCE).expect("a line")
+    pub fn line(&mut self) -> String {
+        match self.output.recv_timeout(PATIENCE) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("nothing was said"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let errors = self.errors.take().unwrap().join().unwrap();
+                panic!("the program has ended: {errors}")
+            }
+        }
     }
 
-    pub fn read(&self) -> Value {
+    pub fn read(&mut self) -> Value {
         let line = self.line();
         serde_json::from_str(&line).unwrap_or_else(|_| panic!("only JSON is allowed here: {line}"))
     }
@@ -286,6 +293,50 @@ pub fn request(id: impl Into<Value>, method: &str, params: Value) -> Value {
 pub fn call(id: impl Into<Value>, tool: &str, arguments: Value) -> Value {
     let params = json!({"name": tool, "arguments": arguments});
     request(id, "tools/call", params)
+}
+
+/// The id in an answer such as `Saved as [0a1b2c3d].`
+pub fn id_in(text: &str) -> String {
+    let id = text
+        .strip_prefix("Saved as [")
+        .and_then(|rest| rest.strip_suffix("]."));
+    id.unwrap_or_else(|| panic!("it was not saved: {text}"))
+        .to_owned()
+}
+
+/// Uses all tools of the shared memory, in which the person has saved the rule “Answer in German.”
+pub fn use_every_tool(server: &mut Running) {
+    let start = server.done("start", json!({}));
+    assert!(start.contains("Answer in German."), "{start}");
+    let coffee = json!({"title": "Coffee ☕", "text": "No sugar, *ever*."});
+    let id = id_in(&server.done("remember", coffee));
+    let found = server.done("recall", json!({"query": "sugar"}));
+    assert!(found.contains("Coffee ☕"), "{found}");
+    assert!(found.contains(&id), "{found}");
+    server.done("forget", json!({"ids": [id]}));
+    let found = server.done("recall", json!({"query": "sugar"}));
+    assert!(!found.contains("Coffee"), "{found}");
+
+    let skill = "---\nname: tidy\ndescription: Tidy up.\n---\nDo it.";
+    let skill = json!({"kind": "skill", "title": "tidy", "text": skill});
+    server.done("propose", skill);
+    server.done("task", json!({"title": "Water the plants"}));
+    assert!(server.done("tasks", json!({})).contains("Water the plants"));
+    let handoff = json!({"goal": "A garden", "done": "The plan.", "next": "Dig."});
+    server.done("handoff", handoff);
+    assert!(server.done("start", json!({})).contains("Dig."));
+    server.done("chats", json!({}));
+
+    // A wrong use is explained to the model, and is no error of the protocol.
+    for (tool, arguments, words) in [
+        ("chat", json!({"id": "missing"}), "chat"),
+        ("recall", json!({"querry": "x"}), "querry"),
+        ("remember", json!({"title": "x"}), "text"),
+        ("forget", json!({"ids": "all"}), "parameters"),
+    ] {
+        let (text, is_error) = server.call(tool, arguments);
+        assert!(is_error && text.contains(words), "{tool}: {text}");
+    }
 }
 
 /// The same message in the way of version 2026-07-28, which has no `initialize`.
