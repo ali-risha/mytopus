@@ -5,7 +5,7 @@ import { closeAllDialogs } from './lib/dialog.js';
 import { h, mount, Part, whenThingsFail } from './lib/dom.js';
 import { live, look, watch } from './lib/live.js';
 import { likelyLanguage, useSettings, whenLanguageChanges } from './lib/look.js';
-import { startNews, tell, tellProblem, undoNewest } from './lib/news.js';
+import { clearNews, startNews, tell, tellProblem, undoNewest } from './lib/news.js';
 import { isGuarded, startRouter } from './lib/router.js';
 import { languageNow, t, useLanguage } from './lib/text.js';
 import { drawing, loading } from './lib/ui.js';
@@ -65,6 +65,8 @@ class App extends Part {
    */
   show() {
     if (this.page !== this.shown) closeAllDialogs();
+    // The program has ended, so nothing can be undone any more.
+    if (this.page === 'over') clearNews();
     this.shown = this.page;
     this.update();
   }

@@ -80,8 +80,17 @@ export function tell(text, { undo, level = 'ok', hint, link } = {}) {
   list?.add({ text, undo, level, hint, link });
 }
 
+/** Take back everything that was said. */
+export function clearNews() {
+  if (!list?.entries.length) return;
+  list.entries = [];
+  list.update();
+}
+
 /** Say that an action did not work. */
 export function tellProblem(error) {
+  // Then the whole window says so.
+  if (error?.code === 'over') return;
   if (!error?.code) console.error(error);
   const { message, hint } = wordsFor(error);
   tell(message, { level: 'problem', hint, link: wayOut(error) });

@@ -180,6 +180,7 @@ def test_somebody_else_answers(open_app, way):
     app = open_app(path="#/computers")
     app.title("Computers and recovery")
     app.click("Remove: Desktop")
+    expect(app.dialog).to_have_count(1)
     key = app.server.keys[0]
     more = {
         "no proof": {},
@@ -212,6 +213,21 @@ def test_somebody_else_answers(open_app, way):
     assert len(got) == 1
     app.page.reload()
     app.title(NOT_CONNECTED)
+
+
+def test_somebody_else_answers_a_click(open_app):
+    """The window says that the program has ended. Nothing else says it too, and nothing from before can be undone there."""
+    app = open_app(path="#/tasks")
+    app.click("Mark as done: Check the e-mail address in the order form")
+    app.news("Done: Check the e-mail address in the order form")
+    app.go("#/computers")
+    app.title("Computers and recovery")
+    app.page.route("**/api/**", functools.partial(answer_with, 200, NEW))
+    app.click("Remove: Desktop")
+    app.title(OVER)
+    app.page.wait_for_timeout(300)
+    expect(app.dialog).to_have_count(0)
+    expect(app.page.locator("nav, button, input, a").filter(visible=True)).to_have_count(0)
 
 
 def test_what_the_person_typed_goes_to_nobody_else(open_app):
