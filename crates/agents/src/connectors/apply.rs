@@ -8,11 +8,15 @@ use std::path::{Path, PathBuf};
 use super::files::{self, Temporary, failed, unknown};
 use crate::{AgentError, Change, Plan};
 
-/// Writes a plan. If anything goes wrong, everything that was already written is put back.
+/// Writes a plan. If anything goes wrong, everything that was already written is put back, and the
+/// error says why.
 ///
 /// The first time a file of the person is changed, a copy of it goes into `backup_dir` (see
-/// [`backup_file`]). Later changes keep that first copy, so use one folder for each connection and
-/// empty it after disconnecting. Only one plan may be written at a time.
+/// [`backup_file`]), which is made if it is missing. Later changes keep that first copy, so use one
+/// folder for each connected agent, and empty it after disconnecting that agent.
+///
+/// Hold the lock of Mytopus from planning until this returns. Two plans at the same time can't
+/// damage a file, but one of them could undo what the other one did.
 pub fn apply(plan: &Plan, backup_dir: &Path) -> Result<(), AgentError> {
     run(plan, backup_dir, &mut |_, _| Ok(()))
 }
@@ -71,17 +75,14 @@ fn run(plan: &Plan, backup_dir: &Path, watch: Watch) -> Result<(), AgentError> {
         }
     }
     let mut folders = Vec::new();
-    let mut started = 0;
+    let mut touched = Vec::new();
     let result = make_folders(&jobs, &mut folders, watch).and_then(|()| {
-        jobs.iter().try_for_each(|job| {
-            started += 1;
-            write(job, watch)
-        })
+        jobs.iter()
+            .try_for_each(|job| write(job, &mut touched, watch))
     });
     if let Err(error) = result {
-        // The last one may have stopped halfway, so it is looked at too.
         let mut problem = None;
-        for job in jobs.iter().take(started).rev() {
+        for job in touched.iter().rev() {
             if let Err(why) = put_back(job.change, job.old.as_ref()) {
                 problem.get_or_insert((job.change.path.clone(), why));
             }
@@ -169,7 +170,12 @@ fn make_folders(jobs: &[Job], made: &mut Vec<PathBuf>, watch: Watch) -> Result<(
     Ok(())
 }
 
-fn write(job: &Job, watch: Watch) -> Result<(), AgentError> {
+/// Writes one file. It is in `touched` from the moment on when it may have to be put back.
+fn write<'a>(
+    job: &'a Job<'a>,
+    touched: &mut Vec<&'a Job<'a>>,
+    watch: Watch,
+) -> Result<(), AgentError> {
     let path = &job.change.path;
     let fail = |error| failed(path, error);
     watch(Moment::BeforeWriting, path).map_err(fail)?;
@@ -178,11 +184,13 @@ fn write(job: &Job, watch: Watch) -> Result<(), AgentError> {
             let new = Temporary::write(path, after, job.old.as_ref()).map_err(fail)?;
             watch(Moment::BeforeReplacing, path).map_err(fail)?;
             job.check()?;
+            touched.push(job);
             new.put().map_err(fail)?;
         }
         None => {
             watch(Moment::BeforeReplacing, path).map_err(fail)?;
             job.check()?;
+            touched.push(job);
             fs::remove_file(path).map_err(fail)?;
         }
     }
@@ -215,7 +223,9 @@ fn remove_empty_folders(plan: &Plan) {
     folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
     for folder in folders {
         let real = fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir());
-        if real && files::guard(&folder, &plan.places).is_ok() {
+        // A folder above the agent's own one was made only to put that one into it.
+        let above = plan.places.iter().any(|place| place.starts_with(&folder));
+        if real && (above || files::guard(&folder, &plan.places).is_ok()) {
             // This only works for an empty folder. One with something in it stays.
             let _ = fs::remove_dir(&folder);
         }

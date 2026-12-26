@@ -127,7 +127,8 @@ pub struct Change {
 /// a refresh and a removal know exactly what is ours.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
-    /// Files that belong to Mytopus completely (skill copies), with the SHA-256 we wrote.
+    /// Files that belong to Mytopus completely (copies of skills and customizations), with the
+    /// SHA-256 we wrote.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
     /// Names of the tool connections we added.
@@ -141,10 +142,10 @@ pub struct Record {
     /// it, so that a removal gives back exactly the file from before.
     #[serde(default)]
     pub created: BTreeMap<PathBuf, Vec<String>>,
-    /// The tool connections exactly as we wrote them, to notice if the person changed one. They
-    /// never hold a secret.
+    /// Our entries in each settings file (tool connections and the hook) exactly as we wrote them,
+    /// to notice if the person changed one. They never hold a secret.
     #[serde(default)]
-    pub entries: BTreeMap<String, serde_json::Value>,
+    pub entries: BTreeMap<PathBuf, BTreeMap<String, serde_json::Value>>,
 }
 
 /// Everything a connect, refresh or removal will do.

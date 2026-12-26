@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::{Edit, Node, Step, What, decode, encode, json, toml, yaml};
+use super::{Edit, Node, Step, What, decode, encode, json, line_end, toml, yaml};
 
 /// How a settings file is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl Format {
 }
 
 /// The note in [`Settings::created`] for a file that did not exist before.
-const FILE: &str = "file";
+pub(crate) const FILE: &str = "file";
 /// The same for a file that existed, but was empty.
 const CONTENT: &str = "content";
 
@@ -172,7 +172,12 @@ impl Settings {
             return Ok(());
         }
         let text = self.format.cut(&self.text, root, path)?;
-        self.root = self.checked(&text, path)?;
+        let root = self.format.read(&text).map_err(|_| unexpected())?;
+        // The new text counts as a whole: in a list, the next item has the same path now.
+        if !is_same(&without(&self.root, path), &root) {
+            return Err(unexpected());
+        }
+        self.root = root;
         self.text = text;
         Ok(())
     }
@@ -180,12 +185,7 @@ impl Settings {
     /// Reads a new text and makes sure that nothing changed except what is at `path`.
     fn checked(&self, text: &str, path: &[Step]) -> Edit<Option<Node>> {
         let new = self.format.read(text).map_err(|_| unexpected())?;
-        let rest = |root: &Option<Node>| root.clone().map(|root| root.without(path));
-        let same = match (rest(&self.root), rest(&new)) {
-            (Some(old), Some(new)) => old.same(&new),
-            (Some(rest), None) | (None, Some(rest)) => rest.is_empty(),
-            (None, None) => true,
-        };
+        let same = is_same(&without(&self.root, path), &without(&new, path));
         if same { Ok(new) } else { Err(unexpected()) }
     }
 
@@ -222,12 +222,42 @@ impl Settings {
         Ok(())
     }
 
+    /// Leaves an empty list in a file that has nothing but comments left, for a program that can't
+    /// read such a file. A file that was like this before stays as it was.
+    pub fn keep_list(&mut self) -> Edit<()> {
+        let left = !self.text.trim().is_empty() || !self.is_our_file();
+        if self.root.is_some() || !left || self.created.contains(CONTENT) {
+            return Ok(());
+        }
+        let end = line_end(&self.text);
+        let gap = match self.text.is_empty() || self.text.ends_with('\n') {
+            true => "",
+            false => end,
+        };
+        self.text = [&self.text, gap, "[]", end].concat();
+        self.root = self.format.read(&self.text)?;
+        Ok(())
+    }
+
     /// The new content of the file. `None` if Mytopus made the file and nothing is left in it.
     pub fn finish(&self) -> Option<Vec<u8>> {
         if self.is_our_file() && self.text.trim().is_empty() {
             return None;
         }
         Some(encode(self.mark, &self.text))
+    }
+}
+
+fn without(root: &Option<Node>, path: &[Step]) -> Option<Node> {
+    root.clone().map(|root| root.without(path))
+}
+
+/// Whether two files say the same. One without anything in it says as much as an empty section.
+fn is_same(one: &Option<Node>, other: &Option<Node>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.same(other),
+        (Some(rest), None) | (None, Some(rest)) => rest.is_empty(),
+        (None, None) => true,
     }
 }
 
@@ -339,6 +369,35 @@ mod tests {
             let mut settings = open(format, text, &[]);
             assert!(settings.set(&ENTRY, &json!({"a": 1})).is_err(), "{text}");
             assert_eq!(settings.finish().unwrap(), text.as_bytes());
+        }
+    }
+
+    #[test]
+    fn items_in_the_middle_of_a_list_can_go() {
+        for (format, text, rest) in [
+            (
+                Format::Json,
+                "{\"hooks\": {\"SessionStart\": [ {\"a\": 1}, {\"b\": 2}, {\"c\": 3} ]}}",
+                "{\"hooks\": {\"SessionStart\": [ {\"a\": 1}, {\"c\": 3} ]}}",
+            ),
+            (
+                Format::Toml,
+                "[[hooks.SessionStart]]\na = 1\n\n[[hooks.SessionStart]]\nb = 2\n\n\
+                 [[hooks.SessionStart]]\nc = 3\n",
+                "[[hooks.SessionStart]]\na = 1\n\n[[hooks.SessionStart]]\nc = 3\n",
+            ),
+            (
+                Format::Yaml,
+                "hooks:\n  SessionStart:\n  - a: 1\n  - b: 2\n  - c: 3\n",
+                "hooks:\n  SessionStart:\n  - a: 1\n  - c: 3\n",
+            ),
+        ] {
+            let mut settings = open(format, text, &[]);
+            settings
+                .remove(&[HOOKS[0], HOOKS[1], Step::Item(1)])
+                .unwrap();
+            let left = String::from_utf8(settings.finish().unwrap()).unwrap();
+            assert_eq!(left, rest);
         }
     }
 
