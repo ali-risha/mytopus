@@ -102,8 +102,9 @@ def compare(said, result, expected):
     check("the list names all computers", all(f" on {n}" in names for n in expected["listed"]))
     read_me = found["READ-ME.txt"].decode()
     for name, verdict in expected["computers"].items():
+        forms = {word: form.format(re.escape(name)) for word, form in WORDS.items()}
         for text in (said, read_me):
-            words = {w for w, form in WORDS.items() if re.search(form.format(re.escape(name)), text)}
+            words = {word for word, form in forms.items() if re.search(form, text)}
             check(f'it says in plain words that "{name}" is {verdict}', words == {verdict})
     for text in expected["said"]:
         check(f"it says: {text}", text in said and text in read_me)
@@ -132,7 +133,8 @@ def compare_rules(script, copy, kit, age, expected):
         f"{len(changes)} changes, {len(counts)} are taken in, {sum(counts.values())} count",
         counts == expected["changes"],
     )
-    check("the same computers and kits belong to the brain", verdicts(members) == expected["signers"])
+    found = verdicts(members)
+    check("the same computers and kits belong to the brain", found == expected["signers"])
     return packs
 
 
@@ -147,7 +149,8 @@ def compare_histories(script, path):
         members = script.Members({change.id: change for change in changes}, first)
         found = verdicts(members)
         counts = [change.counts for change in changes]
-        if counts != [is_right for _, is_right in history["changes"]] or found != history["signers"]:
+        expected = [does_count for _, does_count in history["changes"]]
+        if counts != expected or found != history["signers"]:
             wrong.append(number)
         seen.update(found.values())
         seen.update("counts" if one else "does not count" for one in counts)

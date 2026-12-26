@@ -419,8 +419,8 @@ class Members:
             self.holding = 0
             for change in self.deciding:
                 for cut in self.those_in(change.hit_by & self.counting & ~before):
-                    # It is applied in the questions about all cuts that it has seen. If it is signed
-                    # with a kit, it is applied in all questions.
+                    # It is applied in the questions about all cuts that it has seen, and in every
+                    # question if it is signed with a kit.
                     change.falls |= everything if self.is_kit(cut.dev) else cut.past
                 change.stands = everything if change.dev in self.first else 0
                 for add in change.brought_by:
@@ -667,7 +667,7 @@ def newest(versions, good):
 
 
 def find_places(versions, names):
-    """Say in which folder each version of an entry belongs. Without a word from here it is `older`."""
+    """Say in which folder each version of an entry belongs. All others stay in `older`."""
     last = {}
     for v in sorted(versions, key=lambda v: (v.at, v.id)):
         if not v.counts:
