@@ -61,8 +61,8 @@ jobs:
     name: Linux
     if: inputs.systems != 'Mac'
     runs-on: ubuntu-24.04
-    # With the libraries of an earlier run, all jobs only need a few minutes. Without them, they are
-    # much slower, and only a job that gets to its end can save them for the next time.
+    # With the libraries of an earlier run, this only takes a few minutes. Without them, it is much
+    # slower, and only a job that gets to its end can save them for the next time.
     timeout-minutes: 60
     steps:
       - &code
@@ -89,7 +89,11 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
-          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          # The second line finds what the very first runs saved, under the name of that time. It can go as
+          # soon as a run on main has saved under the new name.
+          restore-keys: |
+            rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+            rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-
 
       - name: Format
         run: cargo fmt --all --check
