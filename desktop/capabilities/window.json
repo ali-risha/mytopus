@@ -1,0 +1,12 @@
+{
+  "identifier": "window",
+  "description": "All that the one window of Mytopus can ask the app for",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "allow-call",
+    "allow-pick-folder",
+    "allow-save-text",
+    "allow-start-with-computer"
+  ]
+}

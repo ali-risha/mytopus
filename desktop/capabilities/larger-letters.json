@@ -1,0 +1,8 @@
+{
+  "identifier": "larger-letters",
+  "description": "Lets people make everything larger with the keyboard. Windows does that by itself",
+  "platforms": ["linux", "macOS"],
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["core:webview:allow-set-webview-zoom"]
+}

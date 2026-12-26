@@ -1,0 +1,145 @@
+"""Windows, dialogs and the icon next to the clock, as Windows sees them.
+
+Only messages to windows of the app that a test started itself. The mouse and the keyboard stay with the person.
+"""
+
+import ctypes
+import time
+from ctypes import wintypes
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+Callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.SendMessageTimeoutW.argtypes = [
+    wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+DIALOG = "#32770"
+TRAY = "tray_icon_app"
+
+WM_CLOSE, WM_SETTEXT, WM_COMMAND, WM_LBUTTONUP = 0x10, 0x0C, 0x111, 0x202
+# Presses a button of a message, by its number.
+TDM_CLICK_BUTTON = 0x400 + 102
+# What the system sends when somebody uses the icon next to the clock.
+TRAY_MESSAGE = 6002
+IDOK, IDCANCEL = 1, 2
+
+
+def text_of(window):
+    text = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(window, text, 512)
+    return text.value
+
+
+def class_of(window):
+    name = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(window, name, 256)
+    return name.value
+
+
+def windows_of(process, kind=None):
+    """The top windows of a process, also the ones that nobody can see."""
+    found = []
+
+    def look(window, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == process and (kind is None or class_of(window) == kind):
+            found.append(window)
+        return True
+
+    user32.EnumWindows(Callback(look), 0)
+    return found
+
+
+def children_of(window, kind):
+    found = []
+
+    def look(child, _):
+        if class_of(child) == kind:
+            found.append(child)
+        return True
+
+    user32.EnumChildWindows(window, Callback(look), 0)
+    return found
+
+
+def is_visible(window):
+    return bool(user32.IsWindowVisible(window))
+
+
+def is_minimized(window):
+    return bool(user32.IsIconic(window))
+
+
+def minimize(window):
+    user32.ShowWindow(window, 6)
+
+
+def place_of(window):
+    place = wintypes.RECT()
+    user32.GetWindowRect(window, ctypes.byref(place))
+    return place.left, place.top, place.right - place.left, place.bottom - place.top
+
+
+def move(window, left, top, width, height):
+    # The last number: leave the order of the windows alone, and do not make this one active.
+    user32.SetWindowPos(window, None, left, top, width, height, 0x4 | 0x10)
+
+
+def post(window, message, first=0, second=0):
+    assert user32.PostMessageW(window, message, first, second)
+
+
+def send_text(window, text):
+    buffer = ctypes.create_unicode_buffer(text)
+    done = user32.SendMessageTimeoutW(window, WM_SETTEXT, 0, ctypes.addressof(buffer), 2, 5000, None)
+    assert done, "The field does not answer."
+
+
+def wait_until(look, what, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        found = look()
+        if found:
+            return found
+        time.sleep(0.05)
+    raise AssertionError(f"It never happened: {what}")
+
+
+def dialog_of(process, seconds=30):
+    """The next dialog that the app shows."""
+    seen = wait_until(lambda: [w for w in windows_of(process, DIALOG) if is_visible(w)], "a dialog", seconds)
+    # A new dialog gets its fields a moment after it is there.
+    time.sleep(0.5)
+    return seen[0]
+
+
+def is_gone(window):
+    return not user32.IsWindow(window)
+
+
+def press(dialog, number):
+    """Press a button of a message."""
+    post(dialog, TDM_CLICK_BUTTON, number)
+    wait_until(lambda: is_gone(dialog), "the message goes away")
+
+
+def choose_path(dialog, path):
+    """Type a path into a dialog for files or folders, and press its main button."""
+    field = next(f for f in children_of(dialog, "Edit") if is_visible(f))
+    send_text(field, str(path))
+    post(dialog, WM_COMMAND, IDOK)
+
+
+def name_in(dialog):
+    """The name that a dialog for files suggests."""
+    field = next(f for f in children_of(dialog, "Edit") if is_visible(f))
+    text = ctypes.create_unicode_buffer(1024)
+    user32.SendMessageTimeoutW(field, 0x0D, 1024, ctypes.addressof(text), 2, 5000, None)
+    return text.value
+
+
+def cancel(dialog):
+    post(dialog, WM_COMMAND, IDCANCEL)
+    wait_until(lambda: is_gone(dialog), "the dialog goes away")
