@@ -73,7 +73,9 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 - **Passwords that look like any other word.** Mytopus takes out or refuses what it recognizes. That is not everything.
 - **Copies that are out of reach.** What you erase for good is gone from Mytopus, on all your computers and in the copy.
   An agent can still have it in its own memory, and a backup of your computer, too. A cloud drive can keep deleted files
-  for a while. They are encrypted, but your computers and your kit could still open them.
+  for a while. They are encrypted, but your computers and your kit could still open them. And if you set up a computer
+  again, Mytopus only puts its old files aside, into a folder `old-…` in `.mytopus`. What you erase after that is still
+  in there until you delete this folder.
 - **Somebody who deletes the copy.** As long as you have one of your computers, nothing is lost, because each of them
   has everything.
 - **A harmful program that pretends to be Mytopus.** Mytopus is [not signed yet](../README.md#how-do-i-get-it), so your
@@ -116,7 +118,7 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 
 | What | Where it is | How it is kept |
 |---|---|---|
-| Your memory with all older versions | `~/Mytopus`, and `vault/`, `history.git/` and `checkout.json` in `~/.mytopus` | Not encrypted. On a Mac and on Linux, only you can read these files (0600, folders 0700). On Windows, they have the permissions of your personal folder. |
+| Your memory with all older versions | `~/Mytopus`, and `vault/`, `history.git/`, `checkout.json` and `old-<time>/` in `~/.mytopus` | Not encrypted. On a Mac and on Linux, only you can read these files (0600, folders 0700). On Windows, they have the permissions of your personal folder. |
 | Saved chats and the list of their titles | `~/.mytopus/vault/chats` | Encrypted. A search opens them in memory only. |
 | The key of this computer | The password store of the system | On a system without one, in a file in `~/.mytopus/secrets` that only you can read. The app says so. |
 | The vault keys, which encrypt the copy and the chats | `~/.mytopus/vault/keys`, and `keys/` in the storage | Each of them is encrypted for every computer and for the recovery kit. |
@@ -215,6 +217,10 @@ What the storage provider can do:
 - `http` is only possible after a clear warning, and only to this computer or a private network. The copy is encrypted
   even then, but others in this network could read the password of a web folder.
 - A login is never sent to another server, also not if the first one asks for that.
+- If a tool on the web repeats its login in an answer, for example in an error, the agent reads “[login hidden by
+  Mytopus]” instead. Otherwise the login would get into the chat, and from there to the company behind the agent. This
+  does not work for logins with fewer than 8 characters, or if the server changes the login in an unusual way. Tools
+  that are programs on this computer answer the agent directly, so Mytopus can't do this for them.
 - For SSH, Mytopus uses the OpenSSH programs of the computer, with a list of known servers of its own. A new server has
   to be confirmed by the person, and one that suddenly has another key is refused. Only logins with an SSH key work.
 

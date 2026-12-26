@@ -149,7 +149,7 @@ fn the_person_can_say_no_to_a_new_computer() {
     joining.step(dir.path(), &*keychain, &remote).unwrap();
     let guest = invitation.guest(&remote).unwrap().unwrap();
     assert_eq!(guest.name(), "Strange computer");
-    invitation.refuse(&remote).unwrap();
+    invitation.refusal().unwrap().tell(&remote).unwrap();
     let step = joining.step(dir.path(), &*keychain, &remote).unwrap();
     assert!(matches!(step, Step::Refused));
     invitation.clean_up(&remote);

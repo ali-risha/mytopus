@@ -6,6 +6,7 @@ use mytopus_core::files;
 use mytopus_core::keychain;
 use mytopus_core::setup::{self, Opened, SetupError};
 use mytopus_core::store::{Store, StoreError};
+use mytopus_core::sync::is_twin;
 
 use crate::config::Config;
 use crate::error::{Answer, ApiError, Code};
@@ -134,5 +135,15 @@ pub(crate) fn check_member(store: &Store) -> Answer<()> {
         Ok(())
     } else {
         Err(StoreError::Removed.into())
+    }
+}
+
+/// What a doubled computer decides about computers and kits would only count on this computer, and
+/// the person would rely on it.
+pub(crate) fn check_heard(store: &Store) -> Answer<()> {
+    if is_twin(store)? {
+        Err(SetupError::Twin.into())
+    } else {
+        Ok(())
     }
 }

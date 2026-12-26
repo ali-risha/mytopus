@@ -137,6 +137,8 @@ pub enum Alarm {
     Twice(String),
     /// There were records that are not from the person's computers.
     Refused,
+    /// The computer with this name was let in here, and is shut out again.
+    Withdrawn(String),
 }
 
 impl Alarm {
@@ -145,6 +147,7 @@ impl Alarm {
         match self {
             Self::Twice(name) => format!("twice:{name}"),
             Self::Refused => "refused".into(),
+            Self::Withdrawn(name) => format!("withdrawn:{name}"),
         }
     }
 }

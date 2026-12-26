@@ -14,11 +14,12 @@ use crate::files;
 use crate::ids::{DeviceId, KeyId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
 use crate::keys::{SecretKey, VaultKey};
+use crate::names::is_invisible;
 use crate::op::{Action, FORMAT, SignedGenesis, check_recovery_proof, recovery_proof};
 use crate::remote::Remote;
 use crate::ring::{Ring, RingError, parse_wrapped_name};
 use crate::store::{Store, StoreError, now_ms};
-use crate::sync::{Place, SyncError, look, pull, read_brain, sync, wrapped_for};
+use crate::sync::{Place, Report, SyncError, has_keys, look, pull, read_brain, sync, wrapped_for};
 
 /// Longest name of a computer, in characters.
 const MAX_NAME: usize = 60;
@@ -44,6 +45,12 @@ pub enum SetupError {
     NoBrain,
     #[error("This recovery kit does not fit the brain in this place.")]
     WrongKit,
+    #[error("The copy in this place has changed since you looked at it.")]
+    Changed,
+    #[error("This computer was not let in.")]
+    NotLetIn,
+    #[error("This computer seems to exist twice, so your other computers don't listen to it.")]
+    Twin,
 }
 
 /// A brain that is ready to use.
@@ -67,18 +74,22 @@ fn keys_dir(home: &Path) -> PathBuf {
     home.join("vault").join("keys")
 }
 
-/// Names of computers are shown on other computers, so keep them short and in one line.
+/// Names of computers are shown on other computers, in the middle of a sentence and in quotation
+/// marks. So keep them short and in one line, and don't let them look like the text around them.
 pub fn clean_computer_name(name: &str) -> String {
-    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = line
+    let is_fine = |c: &char| {
+        let is_mark = matches!(c, '"' | '\u{ab}' | '\u{bb}' | '\u{201c}'..='\u{201f}');
+        !c.is_control() && !is_mark && !is_invisible(*c)
+    };
+    let name: String = name
         .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME)
+        .filter(|c| c.is_whitespace() || is_fine(c))
         .collect();
-    if short.is_empty() {
-        "Computer".into()
-    } else {
-        short
+    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().take(MAX_NAME).collect();
+    match short.trim_end() {
+        "" => "Computer".into(),
+        name => name.into(),
     }
 }
 
@@ -152,23 +163,12 @@ pub fn open(home: &Path, keychain: &dyn Keychain) -> Result<Opened, SetupError> 
     Ok(Opened { store, ring })
 }
 
-/// The vault keys that this recovery kit opens in the storage.
-fn keys_for(remote: &dyn Remote, kit: &SecretKey) -> Result<Vec<VaultKey>, SyncError> {
-    let wrapped = wrapped_for(remote, &kit.public().id())?;
-    let keys = wrapped.iter().filter_map(|(name, data)| {
-        let (id, _) = parse_wrapped_name(name)?;
-        let key = VaultKey::unwrap(kit, data).ok()?;
-        (*key.id() == id).then_some(key)
-    });
-    Ok(keys.collect())
-}
-
-/// The vault keys that this recovery kit opens in the storage, and the first record. `None` if it
-/// opens nothing.
+/// The vault keys that this recovery kit opens in the storage, and the first record. `None` if
+/// there is nothing for this kit.
 ///
-/// A kit that opens some key belongs to this brain. If the first record does not open with it, then
-/// something is missing at the moment, for example because another computer is sending the keys of a
-/// new kit one after the other, or is deleting those of an old one.
+/// A kit for which there is a key belongs to this brain. If that key or the first record does not
+/// open, then something is missing at the moment. For example, a cloud drive is still copying these
+/// files, or another computer is sending the keys of a new kit one after the other.
 fn open_with_kit(
     remote: &dyn Remote,
     kit: &SecretKey,
@@ -177,10 +177,16 @@ fn open_with_kit(
         if number > 0 {
             thread::sleep(NEXT_LOOK);
         }
-        let keys = keys_for(remote, kit)?;
-        if keys.is_empty() {
+        let wrapped = wrapped_for(remote, &kit.public().id())?;
+        if wrapped.is_empty() {
             return Ok(None);
         }
+        let keys = wrapped.iter().filter_map(|(name, data)| {
+            let (id, _) = parse_wrapped_name(name)?;
+            let key = VaultKey::unwrap(kit, data).ok()?;
+            (*key.id() == id).then_some(key)
+        });
+        let keys: Vec<VaultKey> = keys.collect();
         match read_brain(remote, keys.iter()) {
             Ok(genesis) => return Ok(Some((keys, genesis))),
             Err(SyncError::OtherBrain | SyncError::Incomplete) => {}
@@ -200,19 +206,64 @@ pub fn recover(
     computer: &str,
 ) -> Result<Opened, SetupError> {
     let mut recovery = Recovery::open(home, keychain, remote, kit)?;
-    let result = recovery.finish(remote, computer, &BTreeSet::new());
-    if result.is_err() {
-        clean_up(home, keychain);
+    let result = recovery.finish(keychain, remote, computer, &BTreeSet::new());
+    match (result.map(|_| ()), recovery.opened) {
+        (Ok(()), Some(opened)) => Ok(opened),
+        (result, _) => {
+            clean_up(home, keychain);
+            Err(result.err().unwrap_or(SetupError::Changed))
+        }
     }
-    result.map(|()| recovery.opened)
 }
 
 /// A brain that was opened with the recovery kit. This computer does not belong to it yet, and
 /// nothing has changed in the storage. So the person can say first which computers are lost.
 pub struct Recovery {
-    opened: Opened,
+    home: PathBuf,
     kit: SecretKey,
+    /// Nothing after a try to open it anew that did not work.
+    opened: Option<Opened>,
+    shown: Shown,
+    /// The answers of a try that has failed. Perhaps they have arrived in the storage.
+    tried: Option<Answers>,
+}
+
+/// What there was to see before the person answered.
+struct Shown {
+    /// The computers that belong to the brain.
+    computers: BTreeSet<DeviceId>,
+    /// The number of the last change of each computer.
+    heights: BTreeMap<DeviceId, u64>,
     missing: BTreeSet<DeviceId>,
+    is_incomplete: bool,
+}
+
+#[derive(PartialEq, Eq)]
+struct Answers {
+    computer: String,
+    gone: BTreeSet<DeviceId>,
+}
+
+fn members(store: &Store) -> BTreeSet<DeviceId> {
+    let active = store.state().membership.active();
+    active.map(|(id, _)| id.clone()).collect()
+}
+
+/// Whether there is something in the storage that can't be read, or something is not there that
+/// belongs to a change.
+fn is_incomplete(report: &Report) -> bool {
+    report.unreadable > 0 || report.missing_contents > 0
+}
+
+/// Fails if this kit was replaced, or if the change that made it valid has not arrived yet.
+fn check_kit(store: &Store, kit: &SecretKey) -> Result<(), SetupError> {
+    if kit_fits(store, kit) {
+        Ok(())
+    } else if is_proven(store, kit) {
+        Err(SetupError::WrongKit)
+    } else {
+        Err(SyncError::Incomplete.into())
+    }
 }
 
 impl Recovery {
@@ -228,6 +279,8 @@ impl Recovery {
         let Some((keys, genesis)) = open_with_kit(remote, kit)? else {
             return Err(match look(remote, None)? {
                 Place::Empty => SetupError::NoBrain,
+                // Not a single key has arrived yet, so nobody can say that this kit is wrong.
+                _ if !has_keys(remote)? => SyncError::Incomplete.into(),
                 _ => SetupError::WrongKit,
             });
         };
@@ -241,13 +294,18 @@ impl Recovery {
             }
             let mut store = Store::create(home, key, &genesis)?;
             let report = pull(&mut store, &mut ring, remote)?;
-            if !kit_fits(&store, kit) {
-                return Err(SetupError::WrongKit);
-            }
+            check_kit(&store, kit)?;
             Ok(Self {
-                opened: Opened { store, ring },
+                home: home.to_owned(),
                 kit: kit.clone(),
-                missing: report.missing,
+                shown: Shown {
+                    computers: members(&store),
+                    heights: store.heights(),
+                    is_incomplete: is_incomplete(&report),
+                    missing: report.missing,
+                },
+                opened: Some(Opened { store, ring }),
+                tried: None,
             })
         })();
         if result.is_err() {
@@ -256,51 +314,135 @@ impl Recovery {
         result
     }
 
-    /// What was in the storage.
-    pub fn store(&self) -> &Store {
-        &self.opened.store
+    /// What was in the storage. Nothing after a [`Self::finish`] that has failed.
+    pub fn store(&self) -> Option<&Store> {
+        Some(&self.opened.as_ref()?.store)
     }
 
     /// Computers whose changes had not arrived completely. What is missing of a computer that is
     /// shut out does not count later either.
     pub fn missing(&self) -> &BTreeSet<DeviceId> {
-        &self.missing
+        &self.shown.missing
+    }
+
+    /// There were files that can't be read, because only a part of them or none of their keys has
+    /// arrived, or some texts were missing. Nobody can say whose they are.
+    pub fn is_incomplete(&self) -> bool {
+        self.shown.is_incomplete
     }
 
     /// Make this computer a part of the brain. Those that are gone are shut out before anybody
-    /// gets a new key. If this fails, for example because the network does, it can be done again
-    /// with the same answers.
+    /// gets a new key, and nothing counts that they did since the person has looked.
+    ///
+    /// If this fails, for example because the network does, it can be done again, also with other
+    /// answers. After [`SetupError::Changed`], the person has to look at everything once more.
     pub fn finish(
         &mut self,
+        keychain: &dyn Keychain,
         remote: &dyn Remote,
         computer: &str,
         gone: &BTreeSet<DeviceId>,
+    ) -> Result<&Store, SetupError> {
+        let answers = Answers {
+            computer: clean_computer_name(computer),
+            gone: gone.clone(),
+        };
+        let mut opened = match self.opened.take() {
+            Some(opened) if self.tried.as_ref().is_none_or(|last| *last == answers) => opened,
+            // Nobody knows whether the other answers have arrived in the storage. They must not
+            // count if they have not.
+            old => {
+                drop(old);
+                self.open_anew(keychain, remote)?
+            }
+        };
+        let result = self.work(&mut opened, remote, answers);
+        let opened = self.opened.insert(opened);
+        result.map(|()| &opened.store)
+    }
+
+    /// See what is in the storage without anything that was tried on this computer.
+    fn open_anew(
+        &mut self,
+        keychain: &dyn Keychain,
+        remote: &dyn Remote,
+    ) -> Result<Opened, SetupError> {
+        clean_up(&self.home, keychain);
+        self.tried = None;
+        let new = Self::open(&self.home, keychain, remote, &self.kit)?;
+        match new.opened {
+            Some(opened) if new.shown.computers == self.shown.computers => Ok(opened),
+            _ => {
+                clean_up(&self.home, keychain);
+                Err(SetupError::Changed)
+            }
+        }
+    }
+
+    fn work(
+        &mut self,
+        Opened { store, ring }: &mut Opened,
+        remote: &dyn Remote,
+        answers: Answers,
     ) -> Result<(), SetupError> {
-        let Opened { store, ring } = &mut self.opened;
         // Something can have changed while the person was thinking.
-        pull(store, ring, remote)?;
-        if !kit_fits(store, &self.kit) {
-            return Err(SetupError::WrongKit);
+        let report = pull(store, ring, remote)?;
+        check_kit(store, &self.kit)?;
+        let mut missing = report.missing.difference(&self.shown.missing);
+        let is_worse = is_incomplete(&report) && !self.shown.is_incomplete;
+        if is_worse || missing.any(|id| !answers.gone.contains(id)) {
+            // The person has not heard of that. What is missing now could be gone for good.
+            return Err(SetupError::Changed);
         }
         let me = store.key().public();
+        let Answers { computer, gone } = &*self.tried.insert(answers);
         store.write(|w| {
             let membership = w.store().state().membership.clone();
             for (id, _) in membership.active().filter(|(id, _)| gone.contains(id)) {
-                let action = removal(w.store(), id);
+                let last = self.shown.heights.get(id).copied().unwrap_or(0);
+                let action = removal(w.store(), id, Some(last));
                 w.add_as(&self.kit, action)?;
             }
             if !membership.members.contains_key(&me.id()) {
-                let name = clean_computer_name(computer);
+                let name = computer.clone();
                 w.add_as(&self.kit, Action::DeviceAdd { key: me, name })?;
             }
             Ok::<_, StoreError>(())
         })?;
+        // What a lost computer has done since then is void now, but somebody else can have added
+        // one, too. The person was not asked about it, so it must not get the new key.
+        let is_new = |id: &DeviceId| id != store.me() && !self.shown.computers.contains(id);
+        if members(store).iter().any(is_new) {
+            return Err(SetupError::Changed);
+        }
+        exchange(store, ring, remote)
+    }
+}
+
+/// Bring this computer and the storage to the same state while the members change. Fails if the
+/// storage has not heard of everything afterwards.
+pub(crate) fn exchange(
+    store: &mut Store,
+    ring: &mut Ring,
+    remote: &dyn Remote,
+) -> Result<(), SetupError> {
+    for _ in 0..3 {
         let report = sync(store, ring, remote)?;
         if report.busy {
-            return Err(StoreError::Busy.into());
+            break;
         }
-        Ok(())
+        if report.removed {
+            return Err(StoreError::Removed.into());
+        }
+        if report.forked.contains(store.me()) {
+            return Err(SetupError::Twin);
+        }
+        // Without a key, nothing was sent. The next run makes one.
+        if !report.no_key {
+            return Ok(());
+        }
     }
+    Err(StoreError::Busy.into())
 }
 
 /// Whether this kit opens the brain in the storage, up to its newest files. It has to be the kit
@@ -318,13 +460,17 @@ pub fn kit_opens(
 
 /// Whether this is the kit that is valid now, and whether its owner made it for this brain.
 pub fn kit_fits(store: &Store, kit: &SecretKey) -> bool {
+    is_proven(store, kit) && store.state().membership.recovery_id == kit.public().id()
+}
+
+/// Whether this kit was made for this brain. It may have been replaced since then.
+fn is_proven(store: &Store, kit: &SecretKey) -> bool {
     let id = kit.public().id();
-    let proven = store.genesis().recovery.id() == id
+    store.genesis().recovery.id() == id
         || store.entries().any(|entry| {
             matches!(&entry.op.action, Action::RecoverySet { key, proof }
                 if key.id() == id && check_recovery_proof(store.vault(), key, proof))
-        });
-    proven && store.state().membership.recovery_id == id
+        })
 }
 
 /// Make this the recovery kit from now on. The old one stops working. The next sync gives the
@@ -343,20 +489,30 @@ pub fn replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<()
 /// gives everybody else a new vault key. Bring this computer up to date first, because changes of
 /// the removed one that have not arrived here will be ignored.
 pub fn remove_computer(store: &mut Store, id: &DeviceId) -> Result<(), StoreError> {
-    let action = removal(store, id);
+    let action = removal(store, id, None);
     store.write(|w| w.add(action).map(|_| ()))
 }
 
-/// The change that removes a computer. Everything counts that has arrived from it here.
-fn removal(store: &Store, id: &DeviceId) -> Action {
+/// The change that removes a computer. Everything counts that has arrived from it here, or less if
+/// there is another last number.
+pub(crate) fn removal(store: &Store, id: &DeviceId, last: Option<u64>) -> Action {
+    let here = store.heights().get(id).copied().unwrap_or(0);
     Action::DeviceRemove {
         device: id.clone(),
-        last: store.heights().get(id).copied().unwrap_or(0),
+        last: last.map_or(here, |last| last.min(here)),
     }
 }
 
-/// Finish joining a brain after another computer said yes. `None` if not everything that is
-/// needed has arrived in the storage yet.
+/// What came of joining a brain.
+pub(crate) enum Joined {
+    Yes(Box<Opened>),
+    /// Not everything that is needed has arrived in the storage.
+    NotYet,
+    /// This computer was let in and shut out again.
+    No,
+}
+
+/// Finish joining a brain after another computer said yes. Without success, nothing is left of it.
 pub(crate) fn join(
     home: &Path,
     keychain: &dyn Keychain,
@@ -364,7 +520,7 @@ pub(crate) fn join(
     key: &SecretKey,
     genesis: &SignedGenesis,
     limits: BTreeMap<DeviceId, u64>,
-) -> Result<Option<Opened>, SetupError> {
+) -> Result<Joined, SetupError> {
     if Store::exists(home) {
         return Err(StoreError::Exists.into());
     }
@@ -376,15 +532,40 @@ pub(crate) fn join(
         match sync(&mut store, &mut ring, remote) {
             Ok(_) => {}
             // The keys for this computer are still on their way.
-            Err(SyncError::OtherBrain | SyncError::Incomplete) => return Ok(None),
+            Err(SyncError::OtherBrain | SyncError::Incomplete) => return Ok(Joined::NotYet),
             Err(e) => return Err(e.into()),
         }
-        let me = key.public().id();
-        let is_member = store.state().membership.active().any(|(id, _)| *id == me);
-        Ok(is_member.then_some(Opened { store, ring }))
+        let members = &store.state().membership.members;
+        Ok(match members.get(store.me()).map(|member| member.cut) {
+            Some(None) => Joined::Yes(Box::new(Opened { store, ring })),
+            Some(Some(_)) => Joined::No,
+            None => Joined::NotYet,
+        })
     })();
-    if !matches!(result, Ok(Some(_))) {
+    if !matches!(result, Ok(Joined::Yes(_))) {
         clean_up(home, keychain);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_computers_look_like_names() {
+        for (name, clean) in [
+            ("Sam's laptop", "Sam's laptop"),
+            ("  Büro\n\tPC  ", "Büro PC"),
+            ("Lap\u{200b}top\u{202e}", "Laptop"),
+            ("Desk” was removed. “Laptop", "Desk was removed. Laptop"),
+            ("\"«»„", "Computer"),
+            ("\u{7}", "Computer"),
+            ("", "Computer"),
+        ] {
+            assert_eq!(clean_computer_name(name), clean);
+        }
+        let long = format!("{} x", "a".repeat(MAX_NAME - 1));
+        assert_eq!(clean_computer_name(&long), "a".repeat(MAX_NAME - 1));
+    }
 }
