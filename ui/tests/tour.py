@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
-from mock.program import KEY_START, pretend_server_key
+from mock.program import KEY_START, agent, pretend_server_key
 from window import App
 
 CODE = "0123456789ABCDEFGHJKMNPQR"
@@ -79,6 +79,23 @@ def something_deleted(app):
 
 def codex_knows_more(app):
     app.program.known["codex"] = app.program.known["antigravity"]
+
+
+def propose_again(app):
+    """An agent changes what it has proposed, while the person has it open."""
+    program = app.program
+    one = app.item("Say what you tested")
+    first = program.items[one]["versions"][-1]
+    first["waiting"] = False
+    text = f"{first['text']} Say also what you did not test."
+    program.put(one, first["by"], text=text, waiting=True, reasons=first["reasons"])
+    app.look()
+
+
+def cannot_be_shown(app):
+    files = [{"path": "pages/all-pages.txt", "text": "(512340 bytes, can't be shown)"}]
+    reasons = ["This is too long to be shown here: pages/all-pages.txt", "An agent wants to add a skill."]
+    app.program.add("skill", "work", "Compare two pages", "# Compare two pages", agent("codex", "Codex"), waiting=True, reasons=reasons, files=files)
 
 
 def nobody_answers(app):
@@ -206,6 +223,13 @@ TOUR = [
     Stop("waiting, empty", "#/waiting", (sees("Nothing waits for your OK"),), scene="empty"),
     Stop("waiting, a change", "#/waiting", (link("Check a page"), sees("OK, use it"))),
     Stop("waiting, edit first", "#/waiting", (link("How to update the website"), click("Edit first"), sees("Use my wording"))),
+    Stop("waiting, a newer version", "#/waiting", (link("Say what you tested"), sees("OK, use it"), propose_again, sees("There is a newer version of this."))),
+    Stop(
+        "waiting, my own wording",
+        "#/waiting",
+        (link("Say what you tested"), click("Edit first"), fill("Text", "Say what you tested, and how."), propose_again, click("Look at the new version"), sees("Your wording")),
+    ),
+    Stop("waiting, a file nobody can see", "#/waiting", (link("Compare two pages"), sees("This can’t be shown here.")), prepare=cannot_be_shown),
     Stop("waiting, two versions", "#/waiting", (link("Opening hours"), sees("Write my own version"))),
     Stop("waiting, my own version", "#/waiting", (link("Opening hours"), click("Write my own version"), sees("Use my version"))),
     Stop("tasks", "#/tasks", (fold("Details"),)),

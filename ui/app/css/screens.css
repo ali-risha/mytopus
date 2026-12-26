@@ -275,16 +275,30 @@
   background: var(--sunken);
 }
 
-.detail .actions.decide {
+/* What can be done stays in sight below a long text. So does the news that there is a newer version of it. */
+.decide:has(> .actions) {
   position: sticky;
   inset-block-end: 0;
+  display: grid;
+  gap: var(--s3);
   padding-block: var(--s3);
   border-block-start: 1px solid var(--line);
   background: var(--page);
 }
 
+/* What gets the focus is not hidden behind it. */
+:root:has(.decide > .actions),
+.split-detail:has(.decide > .actions) {
+  scroll-padding-block-end: 6rem;
+}
+
+:root:has(.decide .note),
+.split-detail:has(.decide .note) {
+  scroll-padding-block-end: 12rem;
+}
+
 /* So that all three are side by side in the smallest window with a list of screens. */
-.actions.decide > .button {
+.decide > .actions > .button {
   padding-inline: var(--s3);
 }
 
@@ -309,7 +323,9 @@
 }
 
 @container window (min-width: 70.5rem) {
-  .detail .actions.decide {
+  .decide:has(> .actions) {
+    /* At the lower edge of the window, not above the empty end of the page. */
+    inset-block-end: calc(-1 * var(--s6));
     background: var(--surface);
   }
 }

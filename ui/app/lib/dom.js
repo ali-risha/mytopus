@@ -348,7 +348,10 @@ const CAN_FOCUS = 'a[href], button, input, select, textarea, summary, [tabindex]
 const isSeen = (node) => node.isConnected && !node.disabled && node.getClientRects().length > 0;
 
 export function focusOn(node) {
-  if (node?.isConnected) node.focus();
+  if (!node?.isConnected) return;
+  node.focus();
+  // In a field, browsers only take care that the cursor can be seen, and not the whole field.
+  node.scrollIntoView({ block: 'nearest' });
 }
 
 /** Where the focus is, and everything around it that could take it over. */
