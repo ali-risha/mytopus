@@ -254,24 +254,23 @@ impl Office {
     /// "Nothing may get lost by it, no matter what this computer has not heard of yet, what other
     /// computers do at the same moment, and where the run stops."
     fn check_that_nothing_is_lost(&mut self) -> Check {
-        let packs = self.storage.memory.names("packs/");
-        for (reader, items) in self.look_around() {
-            for item in items {
-                let content = |name: &&String| {
-                    let content = self.library.content(name);
-                    content.is_some_and(|content| content.items.contains(&item))
-                };
-                let places: Vec<&String> = packs.iter().filter(content).collect();
-                let what = self.describe(&item);
-                return Err(format!(
-                    "{reader:?} could have {what} before, and now it is only in {places:?}"
-                ));
+        let lost = self.look_around();
+        let members = self.members();
+        let can_have = members
+            .iter()
+            .map(|one| self.within_reach(one, &self.keys_for(one)));
+        let together: BTreeSet<Item> = can_have.flatten().collect();
+        for (reader, items) in lost {
+            if let Some(item) = items.difference(&together).next() {
+                let what = self.describe(item);
+                return Err(format!("{reader:?} could have {what}, and now nobody can"));
             }
+            // There is a story about that in `undoing.rs`.
+            self.count("somebody can only get something back with the kit");
         }
         Ok(())
     }
 }
-
 #[test]
 fn real_computers_keep_what_the_rules_promise() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
