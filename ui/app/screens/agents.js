@@ -11,7 +11,7 @@ import { justArrived, linkTo } from '../lib/router.js';
 import { backLink, head, Screen } from '../lib/screen.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs, withBoxes } from '../lib/theirs.js';
-import { button, cardLink, Field, Fold, icon, linkButton, note, nothing, programNote, since, trouble } from '../lib/ui.js';
+import { button, cardLink, Field, Fold, icon, linkButton, note, nothing, programNote, since, toFirstWrong, trouble } from '../lib/ui.js';
 import { EVERYTHING, Known, leftOut, optionTicks, Plan } from './connect.js';
 import { Secrets } from './secrets.js';
 
@@ -151,7 +151,12 @@ class AddOther extends Part {
       h('p', null, t('other.text')),
       h(
         'form',
-        { onsubmit: () => this.go() },
+        {
+          onsubmit: () => this.go(),
+          ref: (node) => {
+            this.node = node;
+          },
+        },
         h(Field, {
           label: t('other.name'),
           value: this.name,
@@ -184,6 +189,7 @@ class AddOther extends Part {
       }
     }
     this.update();
+    if (this.wrong) toFirstWrong(this.node);
     if (text === null) return;
     await offerText({ title: say('other.how.title', { agent: name }), intro: t('other.how'), text, mono: true });
     await this.props.changed();
@@ -246,8 +252,10 @@ class AgentPage extends Part {
   choose(options) {
     this.options = options;
     this.error = null;
+    const isLoaded = this.plan.choose(options);
+    // Until the new changes are here, there is nothing to say yes to.
     this.update();
-    return this.plan.choose(options);
+    return isLoaded;
   }
 
   async connect() {

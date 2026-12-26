@@ -179,10 +179,10 @@ def test_two_versions_and_waiting_lead_to_the_decision(memory):
 
 def test_write_a_fact(memory):
     memory.link("New entry").click()
-    assert memory.focused() == "New entry"
+    memory.has_focus("New entry")
     memory.click("Save")
     memory.sees("Write a short title.", "Write something here.")
-    assert memory.focused() == "Title"
+    memory.has_focus("Title")
     memory.field("Title").fill("  The oven  ")
     memory.field("Text").fill("It needs 20 minutes to get hot.\n\nDon't open it.")
     memory.page.locator(".split-detail").get_by_label("Area", exact=True).select_option(label="Work")
@@ -232,7 +232,7 @@ def test_a_password_in_the_text(memory):
 def test_edit(memory):
     open_item(memory, "Test shop for payments")
     memory.click("Edit")
-    assert memory.focused() == "Edit"
+    memory.has_focus("Edit")
     expect(memory.field("Text")).to_have_value("Try payments only in the test shop. It never charges anyone.")
     expect(memory.field("Fact")).to_have_count(0)  # the kind stays
     memory.field("Text").fill("Always use the test shop.")
@@ -280,7 +280,7 @@ def test_nothing_written_is_lost_by_accident(memory):
     memory.field("Text").fill("A long thought")
     memory.link("Tasks").click()
     expect(memory.dialog).to_contain_text("It is not saved yet.")
-    assert memory.focused() == "Keep writing"
+    memory.has_focus("Keep writing")
     memory.press("Escape")
     expect(memory.dialog).to_have_count(0)
     expect(memory.field("Text")).to_have_value("A long thought")
@@ -403,15 +403,15 @@ def test_erase_for_good(memory):
     memory.fold("More").click()
     memory.click("Erase for good")
     expect(memory.dialog).to_contain_text("This can’t be undone, not even with your recovery kit.")
-    assert memory.focused() == "Cancel"
+    memory.has_focus("Cancel")
     memory.press("Enter")
     expect(memory.dialog).to_have_count(0)
     assert memory.program.called("items.erase") == []
-    assert memory.focused() == "Erase for good"
+    memory.has_focus("Erase for good")
     memory.press("Enter")
     memory.dialog.get_by_role("button", name="Erase for good").click()
     memory.sees("These agents still have a copy of their own.", "C:\\Users\\sam\\.codex\\old.md")
     memory.dialog.get_by_role("button", name="Close").last.click()
     assert memory.asked("items.erase") == {"id": one}
     expect(memory.link("Short answers")).to_have_count(0)
-    assert memory.focused() == "Memory"
+    memory.has_focus("Memory")

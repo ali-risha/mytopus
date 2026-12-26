@@ -62,7 +62,7 @@ def test_say_yes(waiting):
     assert waiting.program.called("waiting.approve") == [{"id": waiting.item("Check a page"), "version": version}]
     # The next one opens, and reading goes on there.
     is_shown(waiting, "Say what you tested")
-    assert waiting.focused() == "Say what you tested"
+    waiting.has_focus("Say what you tested")
     expect(waiting.page.locator("nav .badge")).to_have_text("3")
     waiting.go(f"#/memory/{waiting.item('Check a page')}")
     waiting.sees("4. Enlarge the text to 200% and look for anything that is cut off.")
@@ -81,7 +81,7 @@ def test_say_no(waiting):
 def test_change_the_wording(waiting):
     open_one(waiting, "Say what you tested")
     waiting.click("Edit first")
-    assert waiting.focused() == "Text"
+    waiting.has_focus("Text")
     expect(waiting.button("OK, use it")).to_have_count(0)
     waiting.field("Text").fill("Say what you tested.")
     waiting.click("Use my wording")
@@ -93,7 +93,7 @@ def test_stop_changing_the_wording(waiting):
     open_one(waiting, "Say what you tested")
     waiting.click("Edit first")
     waiting.click("Back")  # nothing is written, so nothing is asked
-    assert waiting.focused() == "Edit first"
+    waiting.has_focus("Edit first")
     waiting.click("Edit first")
     waiting.field("Text").fill("Something else")
     waiting.click("Back")
@@ -143,7 +143,7 @@ def test_a_long_text_has_to_be_opened(waiting):
     waiting.sees("3,000 new lines", "2,800 more lines are not shown.")
     waiting.click("OK, use it")
     expect(waiting.dialog.get_by_role("heading")).to_have_text("You have not seen all of it")
-    assert waiting.focused() == "Go back and read"
+    waiting.has_focus("Go back and read")
     waiting.press("Enter")
     expect(waiting.dialog).to_have_count(0)
     waiting.click("Show 1,000 more")
@@ -278,11 +278,11 @@ def test_choose_a_version(waiting):
 
 def test_write_a_combined_version(waiting):
     waiting.click("Write my own version")
-    assert waiting.focused() == "Your version"
+    waiting.has_focus("Your version")
     expect(waiting.field("Your version")).to_have_value("Monday to Friday, 7:00 to 18:00.\nSaturday, 8:00 to 12:00.")
     expect(waiting.page.locator(".version-card")).to_have_count(2)  # both can still be read
     waiting.click("Cancel")
-    assert waiting.focused() == "Write my own version"
+    waiting.has_focus("Write my own version")
     waiting.press("Enter")
     waiting.field("Your version").fill("Monday to Saturday.")
     waiting.click("Cancel")
@@ -308,7 +308,7 @@ def test_in_a_narrow_window(open_app):
     expect(app.button("OK, use it")).to_have_count(0)
     app.link("Say what you tested").click()
     is_shown(app, "Say what you tested")
-    assert app.focused() == "Say what you tested"
+    app.has_focus("Say what you tested")
     expect(app.page.locator(".rows")).to_be_hidden()
     app.link("Back to the list").click()
     expect(app.page.locator(".rows")).to_be_visible()

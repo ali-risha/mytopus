@@ -193,7 +193,7 @@ def test_the_list_of_screens(app):
         app.title(title)
         expect(navigation.locator("[aria-current=page]")).to_have_text(re.compile(f"^{name}"))
         expect(app.page).to_have_title(f"{name} – Mytopus")
-        assert app.focused() == title
+        app.has_focus(title)
     app.page.go_back()
     app.title("Computers and recovery")
 
@@ -212,10 +212,10 @@ def test_skip_to_the_content(app):
     app.page.reload()
     app.title("Tasks")
     app.press("Tab")
-    assert app.focused() == "Skip to the content"
+    app.has_focus("Skip to the content")
     expect(app.button("Skip to the content")).to_be_in_viewport()
     app.press("Enter")
-    assert app.focused() == "Tasks"
+    app.has_focus("Tasks")
 
 
 def test_what_happens_elsewhere_shows_up(app):

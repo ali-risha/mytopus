@@ -73,10 +73,16 @@ export class PlacePicker extends Part {
   constructor(props) {
     super(props);
     const { places, wants, start } = props;
-    this.values = { port: '22', ...start, ...(start?.port && { port: String(start.port) }) };
+    this.values = { port: '22' };
     const known = start ? places.findIndex(({ place }) => isSamePlace(place, start)) : -1;
-    if (known >= 0) this.chosen = known;
-    else this.chosen = start ? start.type : this.safest(places, wants);
+    if (known >= 0) {
+      this.chosen = known;
+    } else if (start) {
+      this.chosen = start.type;
+      Object.assign(this.values, start, start.port && { port: String(start.port) });
+    } else {
+      this.chosen = this.safest(places, wants);
+    }
   }
 
   /** What is chosen at first: a drive with a brain or without one, just as it is needed. */

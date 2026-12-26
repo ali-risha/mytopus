@@ -39,7 +39,8 @@ class App:
             self.start()
 
     def on_request(self, request):
-        if not request.url.startswith((self.server.origin, "data:", "blob:")):
+        # The last two are pages of the browser itself, for example its list of downloads.
+        if not request.url.startswith((self.server.origin, "data:", "blob:", "edge://", "chrome://")):
             self.outside.append(request.url)
 
     def on_question(self, dialog):
@@ -131,6 +132,14 @@ class App:
             }"""
         )
 
+    def has_focus(self, name):
+        """The focus comes to the thing with this label."""
+        for _ in range(60):
+            if self.focused() == name:
+                return
+            self.page.wait_for_timeout(50)
+        raise AssertionError(f"“{self.focused()}” has the focus, not “{name}”.")
+
     # ---- what the program got ----
 
     def expects(self, *methods):
@@ -185,7 +194,7 @@ class App:
         assert self.errors == []
         lines = [line for line in self.console if not FROM_BROWSER.match(line)]
         assert [line for line in lines if not (self.was_silent and line == NO_ANSWER)] == []
-        assert self.outside == []
+        assert self.outside == [], self.outside
         assert set(self.questions) <= {"beforeunload"}
         assert self.page.evaluate("window.hacked ?? null") is None
         if not self.scene.startswith("hostile") and "places" not in self.expected:

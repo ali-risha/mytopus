@@ -43,7 +43,7 @@ def test_start_new(open_app):
     app.button("Start new", exact=False).click()
 
     app.title("What is this computer called?")
-    assert app.focused() == "What is this computer called?"
+    app.has_focus("What is this computer called?")
     steps = app.page.get_by_role("list", name="Steps")
     expect(steps.get_by_role("listitem")).to_have_count(6)
     expect(steps.locator("[aria-current=step]")).to_contain_text("This computer")
@@ -52,7 +52,7 @@ def test_start_new(open_app):
     name.fill("  ")
     app.click("Next")
     app.sees("This is still empty.")
-    assert app.focused() == "Name of this computer"
+    app.has_focus("Name of this computer")
     name.fill(" Kitchen ")
     app.press("Enter")
 
@@ -72,7 +72,7 @@ def test_start_new(open_app):
     expect(app.page.get_by_alt_text("The same key as a picture for a camera")).to_be_visible()
 
     app.click("I have saved it")
-    assert app.focused() == "Is it really saved?"
+    app.has_focus("Is it really saved?")
     expect(app.page.locator(".kit-sheet")).to_have_count(0)
     typed = app.field("Type the last 6 letters")
     app.click("Check")
@@ -81,7 +81,7 @@ def test_start_new(open_app):
     typed.fill("WRONG1")
     app.press("Enter")
     app.sees("These aren't the last 6 letters. Look at the kit that you saved, not at the screen.")
-    assert app.focused() == "Type the last 6 letters"
+    app.has_focus("Type the last 6 letters")
     app.click("Show the kit again")
     expect(app.page.locator(".kit-sheet")).to_be_visible()
     prove(app)
@@ -113,7 +113,7 @@ def test_start_new(open_app):
     app.sees("2 entries were brought in.", app.program.brain_folder)
     app.click("Open Mytopus")
     app.title("Everything is fine")
-    assert app.focused() == "Everything is fine"
+    app.has_focus("Everything is fine")
     assert app.asked("settings.set") == {"language": "en"}
     assert app.program.computer["name"] == "Kitchen"
     app.is_nowhere(key)
@@ -198,7 +198,7 @@ def test_the_place_does_not_work(open_app):
     app.tick("Another folder")
     app.click("Next")
     app.sees("This is still empty.")
-    assert app.focused() == "Path of the folder"
+    app.has_focus("Path of the folder")
     app.field("Path of the folder").fill("E:\\missing")
     app.click("Next")
     app.sees("This folder doesn't exist.", "Choose another folder.")
@@ -223,7 +223,7 @@ def test_a_web_folder(open_app):
     own_server(app, "Nextcloud or another web folder")
     app.click("Next")
     expect(app.page.locator("[aria-invalid=true]")).to_have_count(3)
-    assert app.focused() == "Address"
+    app.has_focus("Address")
     app.field("Address").fill("http://cloud.example/brain")
     app.field("User name").fill("sam")
     app.field("Password").fill("wrong")
@@ -287,7 +287,7 @@ def test_a_new_ssh_server(open_app):
     app.field("Folder on the server").fill("brain")
     app.click("Next")
     app.sees("A port is a number from 1 to 65535.")
-    assert app.focused() == "Port"
+    app.has_focus("Port")
     app.field("Port").fill("2222")
     app.click("Next")
     expect(app.dialog.get_by_role("heading")).to_have_text("Is this your server?")
@@ -325,14 +325,14 @@ def test_add_this_computer(open_app):
     field.fill("0123-4567")
     app.press("Enter")
     app.sees("The code has 25 letters and digits. Here are 8.")
-    assert app.focused() == "Code from the other computer"
+    app.has_focus("Code from the other computer")
     assert app.program.called("setup.join_start") == []
 
     # O, I and L are easily mixed up with 0 and 1.
     field.fill(CODE_IN_GROUPS.lower().replace("0", "o", 1).replace("1", "l", 1).replace("-", " "))
     app.click("Next")
     app.title("Look at your other computer")
-    assert app.focused() == "Look at your other computer"
+    app.has_focus("Look at your other computer")
     place = {"type": "folder", "path": GOOGLE_DRIVE}
     assert app.asked("setup.join_start") == {"code": CODE_IN_GROUPS, "place": place, "computer_name": "Desk"}
     app.is_nowhere(CODE_IN_GROUPS)
@@ -365,7 +365,7 @@ def test_wrong_code_and_no_connection(open_app):
     app.field("Code from the other computer").fill(CODE)
     app.click("Next")
     app.sees("This code has a typing mistake. Compare it.")
-    assert app.focused() == "Code from the other computer"
+    app.has_focus("Code from the other computer")
     app.click("Next")
     app.sees("Google Drive can't be reached.")
     app.click("Next")
@@ -428,7 +428,7 @@ def test_use_my_recovery_kit(open_app, tmp_path):
     field.fill("AGE-SECRET-KEY and so on")
     app.click("Next")
     app.sees("This recovery key is not complete.")
-    assert app.focused() == "Recovery key"
+    app.has_focus("Recovery key")
     field.fill(app.program.new_key())
     app.click("Next")
     app.sees("This recovery kit does not fit the brain in this place.")

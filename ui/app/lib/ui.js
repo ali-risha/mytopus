@@ -172,21 +172,28 @@ const SLOW = 300;
 
 /**
  * Data from the program for one part of the page. While it is loaded again, the old data stays on the screen. A late
- * answer to an older question is ignored.
+ * answer to an older question is ignored, and who waited for it waits for the newest one instead.
  */
 export class Answer {
   data = undefined;
   error = null;
   slow = false;
   turn = 0;
+  newest = null;
 
   constructor(part, get) {
     this.part = part;
     this.get = get;
   }
 
-  async load() {
-    const turn = ++this.turn;
+  /** Resolved as soon as the page shows the newest data, or what went wrong. */
+  load() {
+    this.turn += 1;
+    this.newest = this.fetch(this.turn);
+    return this.newest;
+  }
+
+  async fetch(turn) {
     if (this.data === undefined) {
       setTimeout(() => {
         if (turn !== this.turn || this.data !== undefined || this.error) return;
@@ -196,20 +203,22 @@ export class Answer {
     }
     try {
       const data = await this.get();
-      if (turn !== this.turn) return;
+      if (turn !== this.turn) return this.newest;
       this.data = data;
       this.error = null;
     } catch (error) {
-      if (turn !== this.turn) return;
+      if (turn !== this.turn) return this.newest;
       this.error = error;
     }
     this.slow = false;
     this.part.update();
+    return null;
   }
 
   /** Forget everything, for a new question. */
   reset() {
     this.turn += 1;
+    this.newest = null;
     this.data = undefined;
     this.error = null;
     this.slow = false;

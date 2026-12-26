@@ -100,7 +100,8 @@ export class Lines extends Part {
       { class: name },
       hasSigns && h('span', { class: 'sign', 'aria-hidden': 'true' }, sign),
       words && h('span', { class: 'sr' }, t(words), ' '),
-      theirs(cut ? startOf(row.s, LONG_LINE) : row.s, 'span', { class: 'line' }),
+      // With a line break in it, an empty line is still there when somebody copies the text by hand.
+      row.s === '' ? h('span', { class: 'line' }, h('br')) : theirs(cut ? startOf(row.s, LONG_LINE) : row.s, 'span', { class: 'line' }),
       cut &&
         button(t('lines.wide', { n: row.s.length - LONG_LINE }), () => {
           this.open.add(index);
