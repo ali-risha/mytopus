@@ -11,13 +11,14 @@ on:
   push:
     branches: [main]
     # Texts and the other files for GitHub need no tests. But the tests of the screens compare
-    # docs/app-api.md with the program.
+    # docs/app-api.md with the program, and docs/recovery is a small program.
     paths:
       - '**'
       - '!*.md'
       - '!**/README.md'
       - '!docs/**'
       - docs/app-api.md
+      - docs/recovery/**
       - '!.github/**'
       - .github/workflows/ci.yml
   pull_request:
@@ -126,6 +127,19 @@ jobs:
             echo '::error::A test was skipped, but here all of them have to run.'
             exit 1
           fi
+
+      # People have to get everything back even if nobody can start Mytopus any more.
+      - name: Open a copy of a memory without Mytopus
+        if: hashFiles('docs/recovery/test_open_brain.py') != ''
+        env:
+          VERSION: 1.4.0
+          CHECKSUM: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+        run: |
+          scripts/download.sh "https://github.com/FiloSottile/age/releases/download/v$VERSION/age-v$VERSION-linux-amd64.tar.gz" \
+            "$CHECKSUM" "$RUNNER_TEMP/age/age.tar.gz"
+          tar -xzf "$RUNNER_TEMP/age/age.tar.gz" -C "$RUNNER_TEMP/age" --strip-components=1
+          target/debug/examples/sample_storage "$RUNNER_TEMP/sample"
+          python3 docs/recovery/test_open_brain.py "$RUNNER_TEMP/sample" --age "$RUNNER_TEMP/age/age"
 
       # Our own crates change with every push, so they would only take up space.
       - &drop-own-crates
