@@ -21,6 +21,8 @@ use crate::{Brain, Inner, hold};
 
 /// How often to look for something to do.
 const TICK: Duration = Duration::from_secs(2);
+/// So many files with problems are named, the others are only counted.
+const MAX_PROBLEMS: usize = 100;
 const FOLDER_EVERY: Duration = Duration::from_secs(10);
 const COPY_EVERY: Duration = Duration::from_secs(60);
 const COPY_AT_MOST: Duration = Duration::from_secs(15 * 60);
@@ -255,11 +257,22 @@ impl Worker {
             let (problem, files) = match result {
                 Ok(report) if report.busy => return Ok(()),
                 Ok(report) => {
+                    let count = report.problems.len();
                     let files = report.problems.into_iter().map(|p| FileProblem {
                         path: p.path,
                         message: p.message,
                     });
-                    (None, files.collect())
+                    let mut files: Vec<FileProblem> = files.take(MAX_PROBLEMS).collect();
+                    if count > files.len() {
+                        files.push(FileProblem {
+                            path: String::new(),
+                            message: format!(
+                                "There are {} more files with problems like these.",
+                                count - files.len()
+                            ),
+                        });
+                    }
+                    (None, files)
                 }
                 Err(e) => (Some(ApiError::from(e)), Vec::new()),
             };

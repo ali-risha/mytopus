@@ -3,14 +3,14 @@
 use std::path::Path;
 
 use mytopus_agents::{Tool, Transport};
-use mytopus_core::items::{Waiting, Who};
+use mytopus_core::items::{Waiting, Who, some_of};
 use mytopus_core::op::Kind;
 use serde::{Deserialize, Serialize};
 
 use crate::Inner;
 use crate::error::{Answer, ApiError};
 use crate::items::{VersionRequest, item_id, tool_text, version_id};
-use crate::show::{By, FileDiff, kind_name, shown_text, where_to};
+use crate::show::{By, FileDiff, MAX_SHOWN, kind_name, shown_text, where_to};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct WaitingList {
@@ -79,6 +79,22 @@ const PROGRAMS: [&str; 17] = [
 
 /// What the person should know before they say yes, besides what looks odd.
 fn consequences(waiting: &Waiting) -> Vec<String> {
+    let mut list = what_it_does(waiting);
+    let files = waiting.body.files.iter();
+    let long: Vec<&str> = files
+        .filter(|(_, file)| file.size > MAX_SHOWN as u64)
+        .map(|(path, _)| path.as_str())
+        .collect();
+    if !long.is_empty() {
+        list.push(format!(
+            "These files are too long to be shown here: {}",
+            some_of(&long)
+        ));
+    }
+    list
+}
+
+fn what_it_does(waiting: &Waiting) -> Vec<String> {
     match waiting.kind {
         Kind::Tool => match serde_json::from_str::<Tool>(&waiting.body.text) {
             Ok(tool) => vec![match tool.transport {
@@ -109,7 +125,7 @@ fn consequences(waiting: &Waiting) -> Vec<String> {
             }
             vec![format!(
                 "It has programs in it that your agents may run: {}",
-                programs.join(", ")
+                some_of(&programs)
             )]
         }
         _ => Vec::new(),
