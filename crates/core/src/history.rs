@@ -6,18 +6,22 @@
 //! Every change becomes a new pack, the file in which Git keeps many objects, and then the
 //! branch `main` moves on to the new commit. Each file gets its final name only when it is
 //! complete and on the disk, and the branch moves last. So a crash leaves the old state or the
-//! new one. What it leaves half done is finished or removed by the next call.
+//! new one. The next call deletes unfinished files, and goes on with erasing the past if the
+//! crash came in the middle of that.
 //!
 //! The files are only readable by the person: by their permissions on Mac and Linux, and on
 //! Windows by the permissions that new files get from the folder they are in.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::{Compression, Crc};
 use sha1::{Digest, Sha1};
@@ -27,13 +31,16 @@ use crate::guard::clean;
 use crate::names::{PathProblem, check_rel_path};
 
 const BRANCH: &str = "refs/heads/main";
+/// All Git programs respect this lock.
+const BRANCH_LOCK: &str = "refs/heads/main.lock";
+/// Git programs need it only for a moment, so an older one is left over from a crash.
+const LONGEST_LOCK: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3_000 });
 const PACKS: &str = "objects/pack";
 /// Unfinished files. What is in here at the start of a call is left over from a crash.
 const TEMP: &str = "tmp";
 const FOLDERS: [&str; 5] = [PACKS, "objects/info", "refs/heads", "refs/tags", TEMP];
 const LOCK: &str = "mytopus.lock";
-/// The newest states, to see whether anything changed since then. There are two, because the
-/// branch still points to the older one if a crash comes at the wrong moment.
+/// What the next change needs, see [`Last`]
 const LAST: &str = "mytopus-last";
 /// What [`History::rewrite`] still has to do: the new state or [`NOTHING`], and the packs that
 /// stay
@@ -51,12 +58,18 @@ const MAX_MESSAGE_BYTES: usize = 10_000;
 /// Git has only 34 bits for the time in one of its files. They end in the year 2514.
 const MAX_TIME: i64 = (1 << 34) - 1;
 
-/// Smaller packs are always joined with the next change, bigger ones only now and then.
-const SMALL_PACK_BYTES: u64 = if cfg!(test) { 3_000 } else { 1 << 20 };
-/// Bigger packs are never touched again.
-const BIG_PACK_BYTES: u64 = 1 << 26;
+/// Smaller packs are always joined with the next change, bigger ones only now and then, and the
+/// biggest ones never.
+const SMALL_PACK_BYTES: u64 = if cfg!(test) { 100_000 } else { 1 << 20 };
+const BIG_PACK_BYTES: u64 = if cfg!(test) { 300_000 } else { 1 << 24 };
 /// After this size a new pack is started, because the index of a pack has 31 bits for a place.
-const MAX_PACK_BYTES: u64 = 1 << 30;
+const MAX_PACK_BYTES: u64 = if cfg!(test) { 500_000 } else { 1 << 30 };
+
+/// Smaller folders are always written completely, bigger ones as the difference to an older
+/// version. Otherwise each change of one small fact would add a list of all facts.
+const SMALL_FOLDER_BYTES: usize = 500;
+/// The longest list of files in one folder that is read again
+const MAX_FOLDER_BYTES: u64 = 1 << 24;
 
 /// Why the history could not be written. The texts are for the person.
 #[derive(Debug, Error)]
@@ -120,7 +133,9 @@ impl History {
 
     /// Store all files as one commit and return its id, or `None` if nothing changed.
     ///
-    /// Files that are not in `files` count as deleted. The time is in seconds.
+    /// Files that are not in `files` count as deleted. The time is in seconds. As long as
+    /// something can't be erased that [`rewrite`](Self::rewrite) has to erase, nothing new is
+    /// stored, and the error is [`HistoryError::InUse`].
     pub fn record(
         &self,
         files: &BTreeMap<String, Vec<u8>>,
@@ -131,27 +146,37 @@ impl History {
         let _lock = self.lock()?;
         self.repair()?;
         let parent = self.tip()?;
-        let mut last = self.last()?;
-        last.retain(|state| Some(state.commit) == parent);
-        let mut writer = Writer::new(self, self.known_objects()?);
-        let (tree, _) = writer.add_files(files, &Stored::default())?;
-        let is_same = match parent {
-            None => files.is_empty(),
-            Some(_) => last.iter().any(|state| state.tree == tree),
-        };
-        if is_same {
+        if parent.is_none() && files.is_empty() {
             return Ok(None);
         }
-        let commit = commit(&tree, parent.as_ref(), author, message, unix_time);
+        let mut last = self.last()?;
+        last.states.retain(|state| Some(state.commit) == parent);
+        let old_packs = self.small_packs()?;
+        let mut writer = Writer::new(self, self.known_objects()?);
+        for (path, id) in last.bases {
+            if let Some(tree) = old_packs.iter().find_map(|pack| pack.tree(&id)) {
+                writer.bases.insert(path, (id, tree));
+            }
+        }
+        writer.old_packs = old_packs;
+        let tree = writer.add_files(&mut Folder::default(), &BTreeMap::new(), files)?;
+        if last.states.iter().any(|state| state.tree == tree) {
+            return Ok(None);
+        }
+        let commit = commit_text(&tree, parent.as_ref(), author, message, unix_time);
         let commit = writer.add(Kind::Commit, &commit)?;
-        let joined = writer.join(self.small_packs()?)?;
+        last.states.insert(0, State { commit, tree });
+        last.bases = writer
+            .bases
+            .iter()
+            .map(|(path, (id, _))| (path.clone(), *id))
+            .collect();
         writer.finish()?;
-        last.insert(0, State { commit, tree });
-        self.write(LAST, &last.iter().map(State::to_line).collect::<String>())?;
+        self.write(LAST, &last.to_text())?;
         self.move_branch(parent, commit)?;
         // The change is safe now. If another program has one of these packs open, that does no
         // harm, and the next change deletes them.
-        let _ = self.remove_packs(&joined);
+        let _ = self.remove_packs(&writer.replaced);
         Ok(Some(hex(&commit)))
     }
 
@@ -174,32 +199,31 @@ impl History {
         }
         // Nothing of the old history counts as known, so the new packs have all that is needed.
         let mut writer = Writer::new(self, HashSet::new());
-        let mut before = Stored::default();
+        let mut root = Folder::default();
+        let mut before = BTreeMap::new();
         let mut last: Option<State> = None;
         for snapshot in snapshots {
-            let (tree, ids) = writer.add_files(&snapshot.files, &before)?;
-            let is_same = match &last {
-                None => snapshot.files.is_empty(),
-                Some(last) => last.tree == tree,
-            };
-            if !is_same {
-                let commit = commit(
-                    &tree,
-                    last.as_ref().map(|last| &last.commit),
-                    &snapshot.author,
-                    &snapshot.message,
-                    snapshot.unix_time,
-                );
-                let commit = writer.add(Kind::Commit, &commit)?;
-                last = Some(State { commit, tree });
+            if last.is_none() && snapshot.files.is_empty() {
+                continue;
             }
-            before = Stored {
-                files: snapshot.files,
-                ids,
-            };
+            let tree = writer.add_files(&mut root, &before, &snapshot.files)?;
+            before = snapshot.files;
+            if last.as_ref().is_some_and(|last| last.tree == tree) {
+                continue;
+            }
+            let commit = commit_text(
+                &tree,
+                last.as_ref().map(|last| &last.commit),
+                &snapshot.author,
+                &snapshot.message,
+                snapshot.unix_time,
+            );
+            let commit = writer.add(Kind::Commit, &commit)?;
+            last = Some(State { commit, tree });
         }
+        writer.finish()?;
         let mut plan = last.map_or(format!("{NOTHING}\n"), |last| last.to_line());
-        for pack in writer.finish()? {
+        for pack in &writer.finished {
             plan += &format!("{pack}\n");
         }
         self.write(REWRITE, &plan)?;
@@ -217,17 +241,19 @@ impl History {
             .create(true)
             .truncate(false)
             .open(self.dir.join(LOCK))?;
-        match file.lock() {
-            // Some network drives can't do this.
-            Err(error) if error.kind() != ErrorKind::Unsupported => Err(error.into()),
-            _ => Ok(file),
-        }
+        file.lock()?;
+        Ok(file)
     }
 
     /// Create what is missing, and finish or remove what a crash has left.
     fn repair(&self) -> Result<(), HistoryError> {
-        for folder in FOLDERS {
-            make_folder(&self.dir.join(folder))?;
+        for folder in ["objects", "refs"].into_iter().chain(FOLDERS) {
+            let folder = self.dir.join(folder);
+            make_folder(&folder)?;
+            if fs::symlink_metadata(&folder)?.is_symlink() {
+                // Nothing may be changed or deleted in the place to which a link points.
+                return Err(HistoryError::OtherUse);
+            }
         }
         #[cfg(unix)]
         fs::set_permissions(
@@ -235,7 +261,13 @@ impl History {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )?;
         sweep(&self.dir.join(TEMP), &[])?;
-        if self.read("config")?.is_none() {
+        let lock = self.dir.join(BRANCH_LOCK);
+        let time = fs::metadata(&lock).and_then(|lock| lock.modified());
+        if time.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > LONGEST_LOCK)) {
+            remove(&lock)?;
+        }
+        let config = self.read("config")?.unwrap_or_default();
+        if !config.contains("[core]") {
             self.write("config", CONFIG)?;
         }
         let head = self.read("HEAD")?.unwrap_or_default();
@@ -245,9 +277,10 @@ impl History {
         let branch = self.read(BRANCH)?;
         if branch.is_some_and(|id| parse_id(id.trim_end()).is_none()) {
             // Without this, a damaged file would cut off the older history.
-            let last = self.last()?;
-            let id = last.first().map(|state| hex(&state.commit));
-            self.write(BRANCH, &format!("{}\n", id.unwrap_or_default()))?;
+            match self.last()?.states.first() {
+                Some(state) => self.write(BRANCH, &format!("{}\n", hex(&state.commit)))?,
+                None => remove(&self.dir.join(BRANCH))?,
+            }
         }
         match self.read(REWRITE)? {
             Some(plan) => self.finish_rewrite(&plan),
@@ -296,17 +329,14 @@ impl History {
             .find_map(|line| parse_id(line.strip_suffix(BRANCH)?.trim_end())))
     }
 
-    /// Let the branch point to another commit, in the way that all Git programs respect.
+    /// Let the branch point to another commit.
     fn move_branch(&self, from: Option<Id>, to: Id) -> Result<(), HistoryError> {
-        let branch = self.dir.join(BRANCH);
-        let lock = branch.with_extension("lock");
-        let mut tries = 0;
+        let lock = self.dir.join(BRANCH_LOCK);
+        let start = Instant::now();
         let mut file = loop {
             match create(&lock) {
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                    tries += 1;
-                    if tries > 20 {
-                        // Git programs need it only for a moment. A crash has left this one.
+                    if start.elapsed() > LONGEST_LOCK {
                         remove(&lock)?;
                     }
                     thread::sleep(Duration::from_millis(50));
@@ -322,7 +352,7 @@ impl History {
         write_data(&mut file, format!("{}\n", hex(&to)).as_bytes())?;
         file.sync_all()?;
         drop(file);
-        rename(&lock, &branch)?;
+        rename(&lock, &self.dir.join(BRANCH))?;
         sync_folder(&self.dir.join("refs/heads"));
         Ok(())
     }
@@ -344,13 +374,14 @@ impl History {
         let temp = self.dir.join(TEMP).join("file");
         write_new(&temp, text.as_bytes())?;
         rename(&temp, &path)?;
-        path.parent().map(sync_folder);
+        if let Some(folder) = path.parent() {
+            sync_folder(folder);
+        }
         Ok(())
     }
 
-    fn last(&self) -> io::Result<Vec<State>> {
-        let text = self.read(LAST)?.unwrap_or_default();
-        Ok(text.lines().filter_map(State::from_line).collect())
+    fn last(&self) -> io::Result<Last> {
+        Ok(Last::from_text(&self.read(LAST)?.unwrap_or_default()))
     }
 
     /// The indexes of all complete packs
@@ -371,8 +402,8 @@ impl History {
     fn known_objects(&self) -> io::Result<HashSet<Id>> {
         let mut known = HashSet::new();
         for index in self.indexes()? {
-            let entries = read_index(&retry(|| fs::read(&index))?).unwrap_or_default();
-            known.extend(entries.iter().map(|entry| entry.id));
+            let places = read_index(&retry(|| fs::read(&index))?).unwrap_or_default();
+            known.extend(places.iter().map(|(id, _)| id));
         }
         Ok(known)
     }
@@ -380,7 +411,8 @@ impl History {
     /// The packs that are joined with the next change, because Git gets slow with many packs.
     /// These are the small ones, and each one that is not bigger than all smaller ones together.
     /// So there are never many, and a big one is not written again with every change.
-    fn small_packs(&self) -> io::Result<Vec<PathBuf>> {
+    /// Damaged ones stay as they are, and some of other programs, too.
+    fn small_packs(&self) -> io::Result<Vec<OldPack>> {
         let mut packs = Vec::new();
         for index in self.indexes()? {
             // Other programs put more files next to their packs, and these belong together.
@@ -401,7 +433,8 @@ impl History {
             }
             is_small
         });
-        Ok(packs.into_iter().map(|(_, index)| index).collect())
+        let packs = packs.into_iter().map(|(_, index)| OldPack::read(index));
+        packs.filter_map(Result::transpose).collect()
     }
 
     /// Delete packs of which all objects are in another pack, too.
@@ -414,6 +447,41 @@ impl History {
             remove(index)?;
         }
         Ok(())
+    }
+}
+
+/// What the next change needs to know about the last one. Without it, or with a wrong one, a
+/// change only takes more room, or a commit is made in which nothing changed.
+#[derive(Default)]
+struct Last {
+    /// The newest state and the one before it, because the branch still points to the older one
+    /// if a crash comes at the wrong moment
+    states: Vec<State>,
+    /// The paths and the ids of [`Writer::bases`]
+    bases: Vec<(String, Id)>,
+}
+
+impl Last {
+    fn to_text(&self) -> String {
+        let states = self.states.iter().map(State::to_line);
+        let bases = self.bases.iter();
+        states
+            .chain(bases.map(|(path, id)| format!("{} {path}\n", hex(id))))
+            .collect()
+    }
+
+    fn from_text(text: &str) -> Self {
+        let mut last = Self::default();
+        for line in text.lines() {
+            if let Some(state) = State::from_line(line) {
+                last.states.push(state);
+            } else if let Some((id, path)) = line.split_once(' ')
+                && let Some(id) = parse_id(id)
+            {
+                last.bases.push((path.to_owned(), id));
+            }
+        }
+        last
     }
 }
 
@@ -451,6 +519,9 @@ enum Kind {
     Blob = 3,
 }
 
+/// The number of an object in a pack that is written as the difference to another one
+const DIFFERENCE: u8 = 7;
+
 fn object_id(kind: Kind, data: &[u8]) -> Id {
     let name = match kind {
         Kind::Commit => "commit",
@@ -477,7 +548,13 @@ fn parse_id(text: &str) -> Option<Id> {
     Some(id)
 }
 
-fn commit(tree: &Id, parent: Option<&Id>, author: &str, message: &str, unix_time: i64) -> Vec<u8> {
+fn commit_text(
+    tree: &Id,
+    parent: Option<&Id>,
+    author: &str,
+    message: &str,
+    unix_time: i64,
+) -> Vec<u8> {
     let parent = parent.map_or(String::new(), |id| format!("parent {}\n", hex(id)));
     let author = one_line(author);
     let time = unix_time.clamp(0, MAX_TIME);
@@ -529,32 +606,55 @@ fn stored_name(name: &str) -> String {
     }
 }
 
-/// Files with their contents and ids
-#[derive(Default)]
-struct Stored {
-    files: BTreeMap<String, Vec<u8>>,
-    ids: BTreeMap<String, Id>,
-}
-
+/// A folder in the history with all that is in it
 #[derive(Default)]
 struct Folder {
     files: BTreeMap<String, Id>,
+    /// These names end with a slash, because Git sorts them in this way.
     folders: BTreeMap<String, Folder>,
+    /// `None` if something in it changed
+    id: Option<Id>,
 }
 
 impl Folder {
-    fn from_paths(ids: &BTreeMap<String, Id>) -> Self {
-        let mut root = Self::default();
-        for (path, id) in ids {
-            let (parents, name) = path.rsplit_once('/').unwrap_or(("", path));
-            let mut folder = &mut root;
-            for parent in parents.split_terminator('/') {
-                folder = folder.folders.entry(stored_name(parent)).or_default();
+    /// Add, replace or remove a file.
+    fn set(&mut self, path: &str, file: Option<Id>) {
+        self.id = None;
+        match (path.split_once('/'), file) {
+            (Some((name, rest)), _) => {
+                let name = stored_name(name) + "/";
+                let folder = self.folders.entry(name.clone()).or_default();
+                folder.set(rest, file);
+                // Git has no empty folders.
+                if folder.files.is_empty() && folder.folders.is_empty() {
+                    self.folders.remove(&name);
+                }
             }
-            folder.files.insert(stored_name(name), *id);
+            (None, Some(id)) => {
+                self.files.insert(stored_name(path), id);
+            }
+            (None, None) => {
+                self.files.remove(&stored_name(path));
+            }
         }
-        root
     }
+}
+
+/// The list of all that is in a folder. The names of folders end with a slash.
+fn tree_text(mut entries: Vec<(&str, Id)>) -> Vec<u8> {
+    // Git wants the order with the slash, but the names without it.
+    entries.sort();
+    let mut tree = Vec::new();
+    for (name, id) in entries {
+        let (mode, name) = match name.strip_suffix('/') {
+            Some(name) => ("40000 ", name),
+            None => ("100644 ", name),
+        };
+        for part in [mode.as_bytes(), name.as_bytes(), b"\0", &id] {
+            tree.extend_from_slice(part);
+        }
+    }
+    tree
 }
 
 /// Puts new objects into packs
@@ -562,8 +662,16 @@ struct Writer<'a> {
     history: &'a History,
     /// These objects are already there.
     known: HashSet<Id>,
+    /// The first new pack takes over everything from these.
+    old_packs: Vec<OldPack>,
+    /// The indexes of the old packs that are not needed any more after that
+    replaced: Vec<PathBuf>,
     open: Option<Pack>,
+    /// The names of the new packs that are complete
     finished: Vec<String>,
+    /// The last version of each folder that is completely in the open pack or in an old one.
+    /// The paths start and end with a slash.
+    bases: BTreeMap<String, (Id, Vec<u8>)>,
 }
 
 impl<'a> Writer<'a> {
@@ -571,105 +679,122 @@ impl<'a> Writer<'a> {
         Self {
             history,
             known,
+            old_packs: Vec::new(),
+            replaced: Vec::new(),
             open: None,
             finished: Vec::new(),
+            bases: BTreeMap::new(),
         }
     }
 
-    /// Store all files and folders. Returns the ids of the root folder and of the files.
-    /// Contents that are still the same as `before` are not even looked at.
+    /// Store all files and folders, and return the id of the root folder. `root` must have the
+    /// files of `before` in it, and has the new ones afterwards.
     fn add_files(
         &mut self,
+        root: &mut Folder,
+        before: &BTreeMap<String, Vec<u8>>,
         files: &BTreeMap<String, Vec<u8>>,
-        before: &Stored,
-    ) -> Result<(Id, BTreeMap<String, Id>), HistoryError> {
-        let mut ids = BTreeMap::new();
+    ) -> Result<Id, HistoryError> {
+        let mut before = before.iter().peekable();
         for (path, content) in files {
-            let known = before.ids.get(path);
-            if known.is_none() {
-                check_rel_path(path)
-                    .map_err(|problem| HistoryError::Name(path.clone(), problem))?;
+            while let Some((gone, _)) = before.next_if(|(name, _)| *name < path) {
+                root.set(gone, None);
             }
-            let id = match known {
-                Some(id) if before.files.get(path) == Some(content) => *id,
-                _ => self.add(Kind::Blob, content)?,
-            };
-            ids.insert(path.clone(), id);
+            match before.next_if(|(name, _)| *name == path) {
+                Some((_, old)) if old == content => continue,
+                Some(_) => {}
+                None => check_rel_path(path)
+                    .map_err(|problem| HistoryError::Name(path.clone(), problem))?,
+            }
+            let id = self.add(Kind::Blob, content)?;
+            root.set(path, Some(id));
         }
-        let root = self.add_folder(&Folder::from_paths(&ids))?;
-        Ok((root, ids))
+        for (gone, _) in before {
+            root.set(gone, None);
+        }
+        self.add_folder("/", root)
     }
 
-    fn add_folder(&mut self, folder: &Folder) -> Result<Id, HistoryError> {
-        // Git sorts a folder as if its name ended with a slash.
-        let mut entries: Vec<(String, &str, Id)> = Vec::new();
-        for (name, inner) in &folder.folders {
-            if folder.files.contains_key(name) {
+    fn add_folder(&mut self, path: &str, folder: &mut Folder) -> Result<Id, HistoryError> {
+        if let Some(id) = folder.id {
+            return Ok(id);
+        }
+        let files = folder.files.iter();
+        let mut entries: Vec<(&str, Id)> = files.map(|(name, id)| (name.as_str(), *id)).collect();
+        for (name, inner) in &mut folder.folders {
+            if let Some((name, _)) = folder.files.get_key_value(name.trim_end_matches('/')) {
                 return Err(HistoryError::Clash(name.clone()));
             }
-            entries.push((format!("{name}/"), "40000", self.add_folder(inner)?));
+            let id = self.add_folder(&format!("{path}{name}"), inner)?;
+            entries.push((name, id));
         }
-        for (name, id) in &folder.files {
-            entries.push((name.clone(), "100644", *id));
-        }
-        entries.sort();
-        let mut data = Vec::new();
-        for (name, mode, id) in entries {
-            data.extend(format!("{mode} {}\0", name.trim_end_matches('/')).bytes());
-            data.extend(id);
-        }
-        self.add(Kind::Tree, &data)
-    }
-
-    fn add(&mut self, kind: Kind, data: &[u8]) -> Result<Id, HistoryError> {
-        let id = object_id(kind, data);
+        let tree = tree_text(entries);
+        let id = object_id(Kind::Tree, &tree);
         if self.known.insert(id) {
-            let mut zip = ZlibEncoder::new(object_start(kind, data.len()), Compression::default());
-            zip.write_all(data)?;
-            self.pack()?.add(id, &zip.finish()?)?;
+            self.add_tree(path, id, tree)?;
         }
+        folder.id = Some(id);
         Ok(id)
     }
 
-    /// Put everything from older packs into the new one, too. Returns the packs that are not
-    /// needed any more.
-    fn join(&mut self, indexes: Vec<PathBuf>) -> Result<Vec<PathBuf>, HistoryError> {
-        let pack = self.pack()?;
-        let mut seen = HashSet::new();
-        let mut joined = Vec::new();
-        for index in indexes {
-            let data = fs::read(index.with_extension("pack"))?;
-            let entries = read_index(&fs::read(&index)?);
-            // Damaged packs stay as they are, and some of other programs, too.
-            if let Some(objects) = entries.and_then(|entries| split_pack(&data, entries)) {
-                for (id, object) in objects {
-                    if seen.insert(id) {
-                        pack.add(id, object)?;
-                    }
-                }
-                joined.push(index);
+    /// Store the list of all that is in a folder.
+    fn add_tree(&mut self, path: &str, id: Id, tree: Vec<u8>) -> io::Result<()> {
+        // First, because the bases are gone when a new pack starts.
+        self.pack()?;
+        if let Some((base, old)) = self.bases.get(path) {
+            let steps = difference(old, &tree);
+            // The differences get longer and longer. With this limit, they take about as much
+            // room as the complete versions between them, and that is the least in total.
+            if (steps.len() as u64).pow(2) < 100 * tree.len() as u64 {
+                let object = pack_object(DIFFERENCE, base, &steps)?;
+                return self.pack()?.add(id, &object);
             }
         }
-        Ok(joined)
+        let object = pack_object(Kind::Tree as u8, &[], &tree)?;
+        self.pack()?.add(id, &object)?;
+        if tree.len() > SMALL_FOLDER_BYTES {
+            self.bases.insert(path.to_owned(), (id, tree));
+        }
+        Ok(())
+    }
+
+    /// Store a file or a commit.
+    fn add(&mut self, kind: Kind, data: &[u8]) -> io::Result<Id> {
+        let id = object_id(kind, data);
+        if self.known.insert(id) {
+            let object = pack_object(kind as u8, &[], data)?;
+            self.pack()?.add(id, &object)?;
+        }
+        Ok(id)
     }
 
     /// The pack for the next object
     fn pack(&mut self) -> io::Result<&mut Pack> {
         if let Some(full) = self.open.take_if(|pack| pack.size > MAX_PACK_BYTES) {
             self.finished.push(full.finish(self.history)?);
+            self.bases.clear();
         }
         match &mut self.open {
             Some(pack) => Ok(pack),
-            none => Ok(none.insert(Pack::create(self.history)?)),
+            none => {
+                let pack = none.insert(Pack::create(self.history)?);
+                for old in self.old_packs.drain(..) {
+                    for (id, place) in old.objects {
+                        pack.add(id, &old.data[place])?;
+                    }
+                    self.replaced.push(old.index);
+                }
+                Ok(pack)
+            }
         }
     }
 
-    /// Complete the last pack. Returns the names of all new ones.
-    fn finish(mut self) -> Result<Vec<String>, HistoryError> {
-        if let Some(pack) = self.open {
+    /// Complete the last pack.
+    fn finish(&mut self) -> io::Result<()> {
+        if let Some(pack) = self.open.take() {
             self.finished.push(pack.finish(self.history)?);
         }
-        Ok(self.finished)
+        Ok(())
     }
 }
 
@@ -680,14 +805,13 @@ impl<'a> Writer<'a> {
 struct Pack {
     file: BufWriter<File>,
     size: u64,
-    entries: Vec<Entry>,
+    index: BTreeMap<Id, Place>,
 }
 
-/// Where an object is in a pack
-struct Entry {
-    id: Id,
+/// Where an object starts in a pack, and its checksum
+struct Place {
+    start: u32,
     crc: u32,
-    place: u32,
 }
 
 impl Pack {
@@ -699,26 +823,28 @@ impl Pack {
         Ok(Self {
             file,
             size: start.len() as u64,
-            entries: Vec::new(),
+            index: BTreeMap::new(),
         })
     }
 
-    /// Add an object in the form that it has inside a pack.
+    /// Add something that comes from [`pack_object`].
     fn add(&mut self, id: Id, object: &[u8]) -> io::Result<()> {
-        self.entries.push(Entry {
-            id,
-            crc: crc(object),
-            place: u32::try_from(self.size).map_err(io::Error::other)?,
-        });
-        self.size += object.len() as u64;
-        self.file.write_all(object)
+        if let Entry::Vacant(entry) = self.index.entry(id) {
+            entry.insert(Place {
+                start: u32::try_from(self.size).map_err(io::Error::other)?,
+                crc: crc(object),
+            });
+            self.size += object.len() as u64;
+            self.file.write_all(object)?;
+        }
+        Ok(())
     }
 
     /// Complete the pack with its index and move both to the other packs. Returns the name.
-    fn finish(mut self, history: &History) -> io::Result<String> {
+    fn finish(self, history: &History) -> io::Result<String> {
         let mut file = self.file.into_inner()?;
         file.seek(SeekFrom::Start(8))?;
-        write_data(&mut file, &(self.entries.len() as u32).to_be_bytes())?;
+        write_data(&mut file, &(self.index.len() as u32).to_be_bytes())?;
         file.rewind()?;
         let mut hash = Sha1::new();
         let mut part = vec![0; 1 << 16];
@@ -734,8 +860,7 @@ impl Pack {
         file.sync_all()?;
         drop(file);
         let temp = history.dir.join(TEMP);
-        let index = write_index(&mut self.entries, &checksum);
-        write_new(&temp.join("index"), &index)?;
+        write_new(&temp.join("index"), &write_index(&self.index, &checksum))?;
         let name = format!("pack-{}", hex(&checksum));
         let packs = history.dir.join(PACKS);
         // In this order, a crash can only leave an index without a pack. Git ignores that.
@@ -746,19 +871,124 @@ impl Pack {
     }
 }
 
-/// An object in a pack starts with its kind and its length, with seven bits of it in each byte.
-fn object_start(kind: Kind, length: usize) -> Vec<u8> {
-    let mut start = Vec::new();
-    let mut byte = (kind as u8) << 4 | (length & 15) as u8;
-    let mut rest = length >> 4;
-    while rest > 0 {
-        // The highest bit says that one more byte follows.
-        start.push(byte | 0x80);
-        byte = (rest & 0x7f) as u8;
+/// A complete pack in memory
+struct OldPack {
+    index: PathBuf,
+    data: Vec<u8>,
+    objects: BTreeMap<Id, Range<usize>>,
+}
+
+impl OldPack {
+    /// `None` if [`split_pack`] can't read it
+    fn read(index: PathBuf) -> io::Result<Option<Self>> {
+        let data = retry(|| fs::read(index.with_extension("pack")))?;
+        let objects = split_pack(&data, &retry(|| fs::read(&index))?);
+        Ok(objects.map(|objects| Self {
+            index,
+            data,
+            objects,
+        }))
+    }
+
+    /// The list of all that is in a folder, if it is completely in this pack
+    fn tree(&self, id: &Id) -> Option<Vec<u8>> {
+        let object = self.data.get(self.objects.get(id)?.clone())?;
+        let start = object.iter().position(|byte| byte & 0x80 == 0)? + 1;
+        let mut tree = Vec::new();
+        let mut unzip = ZlibDecoder::new(object.get(start..)?).take(MAX_FOLDER_BYTES);
+        unzip.read_to_end(&mut tree).ok()?;
+        // This is also wrong for all other kinds of objects.
+        (object_id(Kind::Tree, &tree) == *id).then_some(tree)
+    }
+}
+
+/// Bring an object into the form that it has in a pack: the kind, the length, for a
+/// [`DIFFERENCE`] the id of the other object, and the zipped data.
+fn pack_object(kind: u8, base: &[u8], data: &[u8]) -> io::Result<Vec<u8>> {
+    let first = kind << 4 | (data.len() & 15) as u8;
+    let mut object = match data.len() >> 4 {
+        0 => vec![first],
+        rest => [vec![first | 0x80], number(rest)].concat(),
+    };
+    object.extend(base);
+    let mut zip = ZlibEncoder::new(object, Compression::default());
+    zip.write_all(data)?;
+    zip.finish()
+}
+
+/// A number with seven bits in each byte. The highest bit says that one more byte follows.
+fn number(mut rest: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while rest > 0x7f {
+        bytes.push(rest as u8 | 0x80);
         rest >>= 7;
     }
-    start.push(byte);
-    start
+    bytes.push(rest as u8);
+    bytes
+}
+
+/// How to make the new version of a folder from the old one, as Git reads it: steps that copy a
+/// part of the old version or add new bytes.
+fn difference(old: &[u8], new: &[u8]) -> Vec<u8> {
+    let mut steps = [number(old.len()), number(new.len())].concat();
+    let mut old = tree_entries(old).peekable();
+    let mut place = 0;
+    let mut copy = 0..0;
+    for entry in tree_entries(new) {
+        // Both are in the same order, so what comes earlier in the old one is gone.
+        while let Some(gone) = old.next_if(|old| *old != entry && comes_before(old, entry)) {
+            place += gone.len();
+        }
+        if old.next_if_eq(&entry).is_some() {
+            if copy.end != place {
+                add_copy(&mut steps, copy);
+                copy = place..place;
+            }
+            place += entry.len();
+            copy.end = place;
+        } else {
+            add_copy(&mut steps, copy);
+            copy = 0..0;
+            for part in entry.chunks(0x7f) {
+                steps.push(part.len() as u8);
+                steps.extend(part);
+            }
+        }
+    }
+    add_copy(&mut steps, copy);
+    steps
+}
+
+fn add_copy(steps: &mut Vec<u8>, part: Range<usize>) {
+    for start in part.clone().step_by(1 << 16) {
+        // This says: copy, with four bytes for the place and two for the length.
+        steps.push(0b1011_1111);
+        steps.extend((start as u32).to_le_bytes());
+        // The longest part has 1 << 16 bytes, and Git writes that as 0.
+        let length = (part.end - start).min(1 << 16);
+        steps.extend((length as u16).to_le_bytes());
+    }
+}
+
+/// Each entry of a folder: the mode and the name, up to a zero byte, and the id
+fn tree_entries(mut tree: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let name = tree.iter().position(|&byte| byte == 0)? + 1;
+        let (entry, rest) = tree.split_at_checked(name + size_of::<Id>())?;
+        tree = rest;
+        Some(entry)
+    })
+}
+
+/// Whether Git sorts one entry of a folder before the other
+fn comes_before(one: &[u8], other: &[u8]) -> bool {
+    let name = |entry: &[u8]| {
+        let is_folder = entry.starts_with(b"4");
+        let name = entry.iter().skip_while(|byte| **byte != b' ').skip(1);
+        let name = name.take_while(|byte| **byte != 0).copied();
+        name.chain(is_folder.then_some(b'/')).collect::<Vec<u8>>()
+    };
+    name(one) < name(other)
 }
 
 fn crc(data: &[u8]) -> u32 {
@@ -771,59 +1001,60 @@ const INDEX_START: &[u8] = b"\xfftOc\0\0\0\x02";
 
 /// The index of a pack: how many ids start with each byte or a lower one, then the ids, the
 /// checksums and the places, all in the order of the ids
-fn write_index(entries: &mut [Entry], pack_checksum: &Id) -> Vec<u8> {
-    entries.sort_unstable_by_key(|entry| entry.id);
-    let mut index = INDEX_START.to_vec();
-    for first in 0..=u8::MAX {
-        let count = entries.partition_point(|entry| entry.id[0] <= first);
-        index.extend((count as u32).to_be_bytes());
+fn write_index(places: &BTreeMap<Id, Place>, pack_checksum: &Id) -> Vec<u8> {
+    let mut counts = [0; 256];
+    for id in places.keys() {
+        counts[usize::from(id[0])] += 1;
     }
-    index.extend(entries.iter().flat_map(|entry| entry.id));
-    index.extend(entries.iter().flat_map(|entry| entry.crc.to_be_bytes()));
-    index.extend(entries.iter().flat_map(|entry| entry.place.to_be_bytes()));
+    let mut index = INDEX_START.to_vec();
+    let mut sum = 0_u32;
+    for count in counts {
+        sum += count;
+        index.extend(sum.to_be_bytes());
+    }
+    index.extend(places.keys().flatten());
+    index.extend(places.values().flat_map(|place| place.crc.to_be_bytes()));
+    index.extend(places.values().flat_map(|place| place.start.to_be_bytes()));
     index.extend(pack_checksum);
     let checksum: Id = Sha1::digest(&index).into();
     index.extend(checksum);
     index
 }
 
-/// Read an index. `None` if it is damaged or has another format.
-fn read_index(index: &[u8]) -> Option<Vec<Entry>> {
+/// `None` if the index is damaged or has another format
+fn read_index(index: &[u8]) -> Option<Vec<(Id, Place)>> {
     let (counts, rest) = index
         .strip_prefix(INDEX_START)?
         .split_first_chunk::<1024>()?;
     let count = u32::from_be_bytes(*counts.last_chunk()?) as usize;
     let (ids, rest) = rest.split_at_checked(count.checked_mul(20)?)?;
     let (crcs, rest) = rest.split_at_checked(count.checked_mul(4)?)?;
-    let (places, _) = rest.split_at_checked(count.checked_mul(4)?)?;
-    let ids = ids.as_chunks::<20>().0.iter();
-    let numbers = crcs
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(places.as_chunks::<4>().0);
-    let entries = ids.zip(numbers).map(|(id, (crc, place))| Entry {
-        id: *id,
+    let (starts, _) = rest.split_at_checked(count.checked_mul(4)?)?;
+    let numbers = crcs.as_chunks().0.iter().zip(starts.as_chunks().0);
+    let places = numbers.map(|(crc, start)| Place {
+        start: u32::from_be_bytes(*start),
         crc: u32::from_be_bytes(*crc),
-        place: u32::from_be_bytes(*place),
     });
-    Some(entries.collect())
+    Some(ids.as_chunks().0.iter().copied().zip(places).collect())
 }
 
-/// The objects as they are in a pack. `None` if it is damaged, or if an object is only written
-/// as a difference to another one, which other programs do.
-fn split_pack(pack: &[u8], mut entries: Vec<Entry>) -> Option<Vec<(Id, &[u8])>> {
-    entries.sort_unstable_by_key(|entry| entry.place);
+/// Find all objects in a pack. `None` if the pack or its index is damaged, or if an object is
+/// written as a difference to another one in a way that is only right at the same place.
+fn split_pack(pack: &[u8], index: &[u8]) -> Option<BTreeMap<Id, Range<usize>>> {
+    let mut places = read_index(index)?;
+    places.sort_unstable_by_key(|(_, place)| place.start);
     // There is a checksum at the end.
     let end = pack.len().checked_sub(size_of::<Id>())?;
-    let ends = entries.iter().skip(1).map(|entry| entry.place as usize);
-    entries
+    let ends = places.iter().skip(1).map(|(_, next)| next.start as usize);
+    places
         .iter()
         .zip(ends.chain([end]))
-        .map(|(entry, end)| {
-            let object = pack.get(entry.place as usize..end)?;
-            let is_whole = matches!(object.first()? >> 4 & 7, 1..=4);
-            (is_whole && crc(object) == entry.crc).then_some((entry.id, object))
+        .map(|((id, place), end)| {
+            let range = place.start as usize..end;
+            let object = pack.get(range.clone())?;
+            let kind = object.first()? >> 4 & 7;
+            let is_right = matches!(kind, 1..=4 | DIFFERENCE) && crc(object) == place.crc;
+            is_right.then_some((*id, range))
         })
         .collect()
 }
@@ -842,7 +1073,7 @@ fn private_file() -> fs::OpenOptions {
 fn create(path: &Path) -> io::Result<File> {
     #[cfg(test)]
     tests::step()?;
-    private_file().create_new(true).open(path)
+    retry(|| private_file().create_new(true).open(path))
 }
 
 fn write_data(file: &mut File, data: &[u8]) -> io::Result<()> {
@@ -1405,15 +1636,13 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let history = History::open(temp.path()).unwrap();
         let mut most = 0;
-        for count in 0..80 {
-            // Nothing in it repeats, so it stays long in the pack.
-            let text: String = (0..count)
-                .map(|n| hex(&object_id(Kind::Blob, &[count, n])))
-                .collect();
-            record(temp.path(), &files(&[("a.md", &text)])).unwrap();
+        for _ in 0..80 {
+            let state = Files::from([("photo.jpg".into(), random(15_000))]);
+            record(temp.path(), &state).unwrap();
             most = most.max(history.indexes().unwrap().len());
         }
-        assert!((3..8).contains(&most), "{most}");
+        // 1,200,000 bytes, and no pack with 300,000 is written again
+        assert!((3..9).contains(&most), "{most}");
         if has_git() {
             assert_healthy(temp.path());
             assert_eq!(trees(temp.path()).len(), 80);
@@ -1484,19 +1713,18 @@ mod tests {
             length in any::<prop::sample::Index>(),
         ) {
             let mut pack = b"PACK\0\0\0\x02\0\0\0\0".to_vec();
-            let mut entries = Vec::new();
-            for content in &contents {
-                let place = pack.len() as u32;
-                let object = [object_start(Kind::Blob, content.len()), content.clone()].concat();
+            let mut index = BTreeMap::new();
+            for content in &contents.iter().collect::<HashSet<_>>() {
+                let start = pack.len() as u32;
+                let object = pack_object(Kind::Blob as u8, &[], content).unwrap();
                 pack.extend(&object);
-                entries.push(Entry { id: object_id(Kind::Blob, content), crc: crc(&object), place });
+                index.insert(object_id(Kind::Blob, content), Place { start, crc: crc(&object) });
             }
-            let index = write_index(&mut entries, &Id::default());
+            let count = index.len();
+            let index = write_index(&index, &Id::default());
             pack.extend([0; 20]);
-            let split = |index: &[u8], pack: &[u8]| {
-                Some(split_pack(pack, read_index(index)?)?.len())
-            };
-            prop_assert_eq!(split(&index, &pack), Some(contents.len()));
+            let split = |index: &[u8], pack: &[u8]| Some(split_pack(pack, index)?.len());
+            prop_assert_eq!(split(&index, &pack), Some(count));
             for (index, pack) in [(true, false), (false, true)].map(|(in_index, in_pack)| {
                 let change = |data: &[u8], wanted: bool| {
                     let mut data = data.to_vec();
@@ -1511,6 +1739,194 @@ mod tests {
             }) {
                 split(&index, &pack);
             }
+        }
+    }
+
+    fn random(count: usize) -> Vec<u8> {
+        let mut bytes = vec![0; count];
+        getrandom::fill(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn big_folders_stay_small_in_the_history() {
+        let temp = TempDir::new().unwrap();
+        let history = History::open(temp.path()).unwrap();
+        let name = |number: usize| format!("facts/The title of fact {number:04}.md");
+        let mut state: Files = (0..1500).map(|n| (name(n), vec![n as u8])).collect();
+        let mut snapshots = vec![snapshot(&state, "x")];
+        for round in 0..20 {
+            // At the start, in the middle and at the end, sometimes several at once
+            for place in (0..=round % 4).map(|n| (n * 700 + round * 73) % 1500) {
+                match round % 3 {
+                    0 => state.insert(name(place), random(20)),
+                    1 => state.remove(&name(place)),
+                    _ => state.insert(format!("{}b.md", name(place)), random(20)),
+                };
+            }
+            snapshots.push(snapshot(&state, "x"));
+        }
+        for way in ["changes", "rewrite"] {
+            if way == "changes" {
+                for snapshot in &snapshots {
+                    record(temp.path(), &snapshot.files).unwrap();
+                }
+            } else {
+                history.rewrite(snapshots.clone()).unwrap();
+            }
+            let files = read_folder(&temp.path().join(PACKS)).into_values();
+            let size: usize = files.map(|file| file.len()).sum();
+            // It would be more than 900,000 if each change had a complete list of the files.
+            assert!(size < 300_000, "{way}: {size}");
+            if has_git() {
+                assert_healthy(temp.path());
+                assert_eq!(trees(temp.path()).len(), 21);
+                let names = git(temp.path(), &["ls-tree", "-r", "-z", "--name-only", "main"]);
+                assert!(names.split_terminator('\0').eq(state.keys()));
+            }
+        }
+    }
+
+    #[test]
+    fn big_histories_get_several_packs() {
+        let temp = TempDir::new().unwrap();
+        let history = History::open(temp.path()).unwrap();
+        let mut state = Files::new();
+        let mut snapshots = Vec::new();
+        for round in 0..12 {
+            state.insert(format!("facts/{round}.md"), random(100));
+            state.insert(format!("photos/{round}.jpg"), random(30_000));
+            state.insert("both.bin".into(), random(80_000));
+            record(temp.path(), &state).unwrap();
+            snapshots.push(snapshot(&state, "x"));
+        }
+        for way in ["changes", "rewrite"] {
+            if way == "rewrite" {
+                history.rewrite(snapshots.clone()).unwrap();
+            }
+            assert!(history.indexes().unwrap().len() >= 3);
+            if has_git() {
+                assert_healthy(temp.path());
+                assert_eq!(trees(temp.path()).len(), 12);
+                assert_eq!(clone(temp.path()), state);
+            }
+        }
+    }
+
+    /// Make a link to a folder. On Windows, not everybody may make a real one.
+    fn link(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        output(
+            Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(link.components().collect::<PathBuf>())
+                .arg(target),
+        );
+    }
+
+    #[test]
+    fn deletes_nothing_behind_a_link() {
+        let temp = TempDir::new().unwrap();
+        let photos = temp.path().join("photos");
+        fs::create_dir(&photos).unwrap();
+        fs::write(photos.join("a.jpg"), "1").unwrap();
+        fs::write(photos.join("b.jpg"), "2").unwrap();
+        let dir = temp.path().join("history.git");
+        let one = files(&[("a.md", "1")]);
+        record(&dir, &one).unwrap();
+        for name in ["refs/heads/old", "old"] {
+            link(&photos, &dir.join(name));
+        }
+        let history = History::open(&dir).unwrap();
+        history.rewrite([snapshot(&one, "x")]).unwrap();
+        assert!(!dir.join("old").exists() && !dir.join("refs/heads/old").exists());
+        assert_eq!(read_folder(&photos).len(), 2);
+
+        for name in [TEMP, "objects"] {
+            let real = dir.join("real");
+            fs::rename(dir.join(name), &real).unwrap();
+            link(&photos, &dir.join(name));
+            let error = history.record(&one, "Anna", "x", NOW).unwrap_err();
+            assert!(matches!(error, HistoryError::OtherUse));
+            assert_eq!(read_folder(&photos).len(), 2);
+            fs::remove_dir(dir.join(name))
+                .or_else(|_| fs::remove_file(dir.join(name)))
+                .unwrap();
+            fs::rename(&real, dir.join(name)).unwrap();
+        }
+        assert_eq!(record(&dir, &one), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_person_can_read_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("history.git");
+        record(&dir, &files(&[("a.md", "1")])).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        for name in read_folder(&dir).into_keys() {
+            assert_eq!(mode(&dir.join(&name)), 0o600, "{name}");
+            assert_eq!(mode(dir.join(&name).parent().unwrap()), 0o700, "{name}");
+        }
+    }
+
+    /// Does what Git does with a [`difference`].
+    fn follow(steps: &[u8], old: &[u8]) -> Vec<u8> {
+        let mut steps = steps.iter().copied();
+        let mut number = || {
+            let mut number = 0;
+            for shift in (0..).step_by(7) {
+                let byte = steps.next().unwrap();
+                number |= usize::from(byte & 0x7f) << shift;
+                if byte < 0x80 {
+                    break;
+                }
+            }
+            number
+        };
+        assert_eq!(number(), old.len());
+        let length = number();
+        let mut new = Vec::new();
+        while let Some(step) = steps.next() {
+            if step == 0b1011_1111 {
+                let [a, b, c, d, e, f] = std::array::from_fn(|_| steps.next().unwrap());
+                let start = u32::from_le_bytes([a, b, c, d]) as usize;
+                let length = match u16::from_le_bytes([e, f]) {
+                    0 => 1 << 16,
+                    length => usize::from(length),
+                };
+                new.extend(&old[start..start + length]);
+            } else {
+                assert!((1..0x80).contains(&step));
+                new.extend(steps.by_ref().take(step.into()));
+            }
+        }
+        assert_eq!(new.len(), length);
+        new
+    }
+
+    proptest! {
+        #[test]
+        fn differences_lead_to_the_new_version(
+            old in prop::collection::btree_map("[ab.-]{1,3}/?|[xyz]{100,150}", 0..3_u8, 0..30),
+            changes in prop::collection::btree_map("[ab.-]{1,3}/?", 0..4_u8, 0..9),
+        ) {
+            let mut new = old.clone();
+            for (name, id) in changes {
+                match id {
+                    3 => new.remove(&name),
+                    id => new.insert(name, id),
+                };
+            }
+            let [old, new] = [old, new].map(|entries| {
+                tree_text(entries.iter().map(|(name, id)| (name.as_str(), [*id; 20])).collect())
+            });
+            prop_assert_eq!(follow(&difference(&old, &new), &old), new);
         }
     }
 }

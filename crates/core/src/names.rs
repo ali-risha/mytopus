@@ -806,7 +806,7 @@ mod tests {
         fn any_title_gives_a_good_name(title in "\\PC{0,80}|[\\x00-\\x7f]{0,200}|.{0,300}") {
             let name = slug(&title);
             prop_assert!(!name.is_empty());
-            prop_assert!(name.chars().count() <= 62 && name.len() <= 122, "{name:?}");
+            prop_assert!(name.chars().count() <= 60 && name.len() <= 120, "{name:?}");
             prop_assert_eq!(check_rel_path(&name), Ok(()));
             prop_assert_eq!(check_rel_path(&format!("{name}.md")), Ok(()));
             prop_assert!(!name.starts_with('-') && !name.ends_with('-') && !name.contains("--"));
