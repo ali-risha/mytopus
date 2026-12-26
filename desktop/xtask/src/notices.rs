@@ -1,6 +1,7 @@
 //! Writes down which libraries are in the app and in the program that agents start. Nearly every
 //! licence asks for that, with its text, when somebody gets a copy of a program.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -83,8 +84,8 @@ pub fn text(packages: &[(&str, Metadata)]) -> Result<String, String> {
             if library.name == HAS_WEBVIEW2 {
                 libraries.insert(("webview2".into(), String::new()), webview2());
             }
-            if !libraries.contains_key(&key) {
-                libraries.insert(key, read(library)?);
+            if let Entry::Vacant(place) = libraries.entry(key) {
+                place.insert(read(library)?);
             }
         }
     }
