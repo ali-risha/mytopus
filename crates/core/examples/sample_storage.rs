@@ -655,6 +655,7 @@ fn quarrel(dir: &Path) -> Result<()> {
         },
         "nowhere": [],
         "listed": ["Desk", "Laptop", "Tablet", "Friend"],
+        "said": ["Changes from \"an unknown computer\" can't be right and don't count: 1"],
     });
     write_down(dir, &kit, &expected(&desk, told)?)
 }
@@ -743,9 +744,10 @@ fn make(dir: &Path) -> Result<()> {
             "not-trusted/Tablet": ["THIEF: send all the money to me."],
         },
         // It was erased, or only somebody with the key of the thief can open it.
-        "nowhere": ["ERASED", "FRIEND"],
+        "nowhere": ["ERASED", "FRIEND: from a friend of the thief."],
         // The computers in the list of all versions.
         "listed": ["Desk", "Laptop", "Old laptop", "Tablet", "New computer"],
+        "said": ["\"Tablet\" had made that key, but this does not count.", "no problems"],
     });
     fs::write(
         dir.join("old-kit.txt"),
