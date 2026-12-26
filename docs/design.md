@@ -355,14 +355,20 @@ all of them have to pass, also those with a wrong proof. So whoever belongs can 
 that has not seen a removal. That costs one more key and nothing else, whether the proof is right or wrong. A device
 that belongs and has no clean key makes a new one at the next sync.
 
+Only the five newest announcements that count can pass, because it takes a while to work this out, and a thief could
+sign thousands. The genesis record is the oldest one. Of two others, the one that has seen more announcements that count
+is newer, or else the one with the later time, or else the one with the higher hash. A new key is always the newest for
+the device that makes it, so nobody needs an older one.
+
 The announcement of a key can stop counting, because the one who made it is shut out from an earlier time on. A device
 that is added later never gets that key. So everybody who still has what is in such packs and chats writes it again with
 a clean key. The old file is deleted if nothing else is in it. Otherwise whoever comes later would always be told that
 something is missing.
 
-**10. Limits.** This is too much: more than 5,000 changes about members and vault keys, more than 10 of them that bring
-in the same signer, more than 1,000 changes that no other change names, or more than 512 MB of changes altogether. A
-device takes in nothing of what would go beyond that. It stops, says so, sends nothing and gives nobody a key.
+**10. Limits.** This is too much: more than 2,000 changes about members and vault keys, more than 16 MB of them, more
+than 10 of them that bring in the same signer, more than 1,000 changes that no other change names, or more than 512 MB
+of changes altogether. A MB is 1,048,576 bytes here, and only the payloads and signatures are counted. A device takes in
+nothing of what would go beyond that. It stops, says so, sends nothing and gives nobody a key.
 
 ### Examples
 
@@ -404,6 +410,10 @@ one is not.
   the same step. Then `last` only has what counted before.
 - In each of `prev`, `seen`, `last` and `old`, a new change names at most 1,000 others. There are only more if somebody
   floods the brain.
+- Normal use stays far away from the limits in rule 10. Fifty saves a day need about 100 MB in ten years, and replacing
+  a device takes three changes about members and vault keys. From 80 percent of one of the limits on, the program warns
+  the person. Then there is still room to remove a device that floods the brain. The person also has to change the
+  password of the storage, because a device that is out can go on writing there.
 - A device that is out signs nothing with its own key. It gets no keys and sends no contents. But it still sends the
   changes about members that are not in the storage yet, for example a removal from before it knew that it is out, and
   what they have seen. For that it uses the newest key of the brain that it has.

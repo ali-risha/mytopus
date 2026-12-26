@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use mytopus_core::ids::OpId;
-use mytopus_core::membership::{Event, Membership, Out};
+use mytopus_core::membership::{Event, Membership, NEWEST_KEYS, Out};
 use mytopus_core::op::Action;
 
 use crate::history::{History, Set, has, numbers, one};
@@ -236,16 +236,25 @@ impl<'a> Slow<'a> {
 
     fn compare_keys(&self, truth: &Verdict, real: &Membership) {
         let announced = numbers(truth.counts).filter(|n| self.history.changes[*n].is_key);
-        let announced: Vec<usize> = announced.collect();
+        let mut announced: Vec<usize> = announced.collect();
+        let known = announced.iter().fold(0, |all, number| all | one(*number));
+        announced.sort_by_key(|number| {
+            let change = &self.history.changes[*number];
+            let before = numbers(change.past & known).count();
+            (before, change.entry.op.at, &change.entry.id)
+        });
         let key_of = |number: usize| match &self.history.changes[number].entry.op.action {
             Action::Epoch { key, proof } => (key, proof),
             _ => unreachable!(),
         };
-        // If a key was announced several times, all of the announcements have to pass.
+        // If a key was announced several times, all of the announcements have to pass. Only the
+        // newest ones can, and the genesis record is the oldest.
         let first = &self.history.genesis.key;
-        let mut clean = BTreeMap::from([(first, self.is_clean(0, truth))]);
-        for number in &announced {
-            let is_clean = self.is_clean(self.history.changes[*number].past, truth);
+        let too_old = (announced.len() + 1).saturating_sub(NEWEST_KEYS);
+        let mut clean = BTreeMap::from([(first, too_old == 0 && self.is_clean(0, truth))]);
+        for (place, number) in (1..).zip(&announced) {
+            let past = self.history.changes[*number].past;
+            let is_clean = place >= too_old && self.is_clean(past, truth);
             *clean.entry(key_of(*number).0).or_insert(true) &= is_clean;
         }
         assert_eq!(real.epochs.len(), announced.len() + 1);

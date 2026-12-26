@@ -16,6 +16,10 @@ use crate::state::{Entry, Logs};
 /// If somebody is out, not more reasons than this are listed. A thief could sign thousands.
 pub const MAX_REASONS: usize = 100;
 
+/// Only so many of the newest announcements of vault keys are examined, see rule 9. To find out
+/// whether a key is clean takes a while, and a thief could announce thousands.
+pub const NEWEST_KEYS: usize = 5;
+
 /// When something happened, and who did it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
@@ -67,7 +71,8 @@ pub struct Epoch {
     /// key has none, because the genesis record names it.
     pub proof: Option<String>,
     pub at: i64,
-    /// Nobody who is out can have got it from one of the others, see rule 9.
+    /// It is one of the newest, and nobody who is out can have got it from one of the others, see
+    /// rule 9.
     pub is_clean: bool,
 }
 
@@ -198,6 +203,8 @@ struct Rules<'a> {
     additions: Set,
     /// For each change, those that have it as one of their grounds.
     ground_of: Vec<Vec<usize>>,
+    /// The ones among them that bring somebody in.
+    brings_in: Vec<Vec<usize>>,
     /// The cuts that name somebody.
     named: BTreeMap<&'a DeviceId, Set>,
 }
@@ -217,6 +224,7 @@ impl<'a> Rules<'a> {
                 .flat_map(|s| s.added.iter().copied())
                 .collect(),
             ground_of: vec![Vec::new(); count],
+            brings_in: vec![Vec::new(); count],
             named: BTreeMap::new(),
         };
         let additions = rules.hits.iter().map(|hits| hits.and(&rules.additions));
@@ -228,6 +236,9 @@ impl<'a> Rules<'a> {
             }
             for ground in &change.grounds {
                 rules.ground_of[*ground].push(number);
+                if rules.additions.has(number) {
+                    rules.brings_in[*ground].push(number);
+                }
             }
             if change.is_by_kit && !change.entry.op.action.is_for_kits() {
                 rules.gone.insert(number);
@@ -320,24 +331,24 @@ impl<'a> Rules<'a> {
         if !self.hit_additions[by].meets_apart_from(past, fallen) {
             return false;
         }
-        let hit = self.hit_additions[by].and(past).without(fallen);
-        let mut open: Vec<usize> = hit.iter().collect();
-        fallen.add(&hit);
-        while let Some(number) = open.pop() {
-            for next in &self.ground_of[number] {
-                let is_asked = *next == cut || self.additions.has(*next) && past.has(*next);
-                let mut grounds = self.graph.changes[*next].grounds.iter();
-                if !is_asked || fallen.has(*next) || !grounds.all(|ground| fallen.has(*ground)) {
-                    continue;
-                }
-                if *next == cut {
-                    return true;
-                }
-                fallen.insert(*next);
-                open.push(*next);
+        let mut open = Set::default();
+        fallen.add_both(&self.hit_additions[by], past, |number| {
+            self.brings_in[number].iter().for_each(|n| open.insert(*n));
+        });
+        // A change has a higher number than its grounds. So in this order, one look is enough.
+        let has_fallen = |number: usize, fallen: &Set| {
+            let change = &self.graph.changes[number];
+            !change.is_by_first && change.grounds.iter().all(|ground| fallen.has(*ground))
+        };
+        let mut place = 0;
+        while let Some(number) = open.first_from(place) {
+            place = number + 1;
+            if past.has(number) && !fallen.has(number) && has_fallen(number, fallen) {
+                fallen.insert(number);
+                self.brings_in[number].iter().for_each(|n| open.insert(*n));
             }
         }
-        false
+        has_fallen(cut, fallen)
     }
 
     /// Rule 8. Cuts that are `ignored` name nobody.
@@ -438,31 +449,38 @@ impl<'a> Rules<'a> {
         });
         let announced: Vec<(usize, &KeyId, &String)> = announced.collect();
         let numbers: Set = announced.iter().map(|(number, ..)| *number).collect();
-        let mut check = CleanCheck::new(self, truth);
         let mut epochs = Vec::new();
         for (number, key, proof) in announced {
-            let past = &self.graph.changes[number].past;
+            let past = &*self.graph.changes[number].past;
             let Entry { id, op } = &self.graph.changes[number].entry;
             let epoch = Epoch {
                 key: key.clone(),
                 by: op.dev.clone(),
                 proof: Some(proof.clone()),
                 at: op.at,
-                is_clean: check.is_clean(past),
+                is_clean: false,
             };
             // A key is newer than all others that its maker knew, whatever the clocks say.
-            epochs.push(((past.and(&numbers).iter().count(), op.at, id), epoch));
+            let age = (past.and(&numbers).iter().count(), op.at, id);
+            epochs.push((age, past, epoch));
         }
-        epochs.sort_by_key(|(age, _)| *age);
+        epochs.sort_by_key(|(age, ..)| *age);
         let first = Epoch {
             key: genesis.key.clone(),
             by: genesis.device.id(),
             proof: None,
             at: genesis.at,
-            is_clean: check.is_clean(&Set::default()),
+            is_clean: false,
         };
-        let epochs = std::iter::once(first).chain(epochs.into_iter().map(|(_, epoch)| epoch));
-        let mut epochs: Vec<Epoch> = epochs.collect();
+        let had_seen_nothing = Set::default();
+        let others = epochs.into_iter().map(|(_, past, epoch)| (past, epoch));
+        let mut epochs = vec![(&had_seen_nothing, first)];
+        epochs.extend(others);
+        let mut check = CleanCheck::new(self, truth);
+        for (past, epoch) in epochs.iter_mut().rev().take(NEWEST_KEYS) {
+            epoch.is_clean = check.is_clean(past);
+        }
+        let mut epochs: Vec<Epoch> = epochs.into_iter().map(|(_, epoch)| epoch).collect();
         // If a key was announced several times, all of the announcements have to pass.
         let doubtful = epochs.iter().filter(|epoch| !epoch.is_clean);
         let doubtful: BTreeSet<KeyId> = doubtful.map(|epoch| epoch.key.clone()).collect();
