@@ -13,12 +13,6 @@ fn listed(pc: &Computer) -> Value {
     pc.ask("agents.list", json!({}))["agents"][0].clone()
 }
 
-fn disconnect(pc: &Computer) {
-    let preview = pc.ask("agents.preview", json!({"id": AGENT, "remove": true}));
-    let request = json!({"id": AGENT, "stamp": preview["stamp"]});
-    pc.ask("agents.disconnect", request);
-}
-
 #[test]
 fn an_agent_gets_what_the_brain_knows_and_gives_it_back() {
     let pc = Computer::ready("Desk");
@@ -98,7 +92,7 @@ fn an_agent_gets_what_the_brain_knows_and_gives_it_back() {
     assert_eq!(pc.read_testy("skills/pdf/SKILL.md"), None);
     assert_eq!(listed(&pc)["options"], few);
 
-    disconnect(&pc);
+    pc.disconnect_agent(AGENT);
     let mut expected = before;
     expected.insert(
         "RULES.md".into(),
@@ -412,7 +406,7 @@ fn a_removed_computer_can_still_clean_up() {
     desk.app.work_once();
     laptop.app.work_once();
     assert_eq!(laptop.state()["phase"], "removed");
-    disconnect(&laptop);
+    laptop.disconnect_agent(AGENT);
     assert!(laptop.all_of_testy().is_empty());
 
     // The uninstaller does the same for all agents at once.

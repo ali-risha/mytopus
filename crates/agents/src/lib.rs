@@ -41,13 +41,39 @@ pub struct Skill {
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
-/// A setting of a tool connection. Secrets are only ever named, never held here.
+/// A setting of a tool connection. Secrets are only ever named, never held here. As JSON, it is
+/// the text itself, or `{"secret": "label"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(from = "WrittenSetting", into = "WrittenSetting")]
 pub enum Setting {
     Plain(String),
     /// Label of a secret that each computer keeps in its own keychain.
     Secret(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrittenSetting {
+    Plain(String),
+    Secret { secret: String },
+}
+
+impl From<WrittenSetting> for Setting {
+    fn from(setting: WrittenSetting) -> Self {
+        match setting {
+            WrittenSetting::Plain(text) => Self::Plain(text),
+            WrittenSetting::Secret { secret } => Self::Secret(secret),
+        }
+    }
+}
+
+impl From<Setting> for WrittenSetting {
+    fn from(setting: Setting) -> Self {
+        match setting {
+            Setting::Plain(text) => Self::Plain(text),
+            Setting::Secret(secret) => Self::Secret { secret },
+        }
+    }
 }
 
 /// How to reach a tool (an MCP server).
