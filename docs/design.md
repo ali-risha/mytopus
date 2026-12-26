@@ -259,18 +259,19 @@ with the earlier ones. The exact rules are in [Who belongs to the brain](#who-be
 
 **Recovery.** With the recovery key and access to the storage, a new computer unwraps the vault keys and opens
 `brain.age`, the genesis record. It checks every signature, and that this recovery key belongs to the vault and was not
-replaced. So far, nothing has changed in the storage. Now the person says which devices are lost, and whether one that is
-out was shut out by mistake or by a thief and has to be in again. The new computer removes the lost ones and adds
-itself, and signs both with the recovery key. Only then is there a new vault key, so a lost device never gets it. The new
-computer has nothing to compare with, so the storage could show it an older state: see
+replaced. So far, nothing has changed in the storage. Now the person says which devices are lost, and whether one that
+is out was shut out by mistake or by a thief and has to be in again. The new computer removes the lost ones and adds
+itself, and signs both with the recovery key. Only then is there a new vault key, so a lost device never gets it. The
+new computer has nothing to compare with, so the storage could show it an older state: see
 [Security](security.md#if-somebody-had-your-old-recovery-kit).
 
 To bring a device back, the new computer also removes whoever has shut it out, with a `last` from before that. This can
-make other removals void that came later. So it removes everybody in the same step who would come in again without a word
-of the person. What did not count when the person looked does not begin to count either, apart from what the devices did
-that are in again. In the end exactly these belong: the devices that belonged and are not lost, those that the person has
-brought back, and the new one. If the answers don't allow that, for example because a device that stays has shut out one
-that has to come back, nothing is signed, and the person hears of it.
+make other removals void that came later. So it also removes, in the same step, everybody who would come in again
+without a word of the person, and everybody who would still be out but of whom more would count than before. Of all who
+don't stay, nothing begins to count that did not count when the person looked. In the end exactly these belong: the
+devices that belonged and are not lost, those that the person has brought back, and the new one. If the answers don't
+allow that, for example because a device that stays has shut out one that has to come back, nothing is signed, and the
+person hears of it.
 
 ## Who belongs to the brain
 
@@ -303,12 +304,16 @@ throws a change away for good
 - if `prev` names a change of somebody else, if `seen` names one of its own author, or if `seen`, `last` or `old` name
   one under the id of somebody who did not sign it,
 - if its number is not one more than the highest number in `prev`, or not 1 without a `prev`,
-- if the key in a `device-add` or a `recovery-set` can't be one, or if the proof of the new kit is wrong,
-- if it is signed with a kit and is a known action other than `device-add`, `device-remove` and `recovery-set`.
+- if the key in a `device-add` or a `recovery-set` can't be one, or if the proof of the new kit is wrong.
 
 All of this can be told from the change and its past. So two devices that got the same files have the same changes. An
-action that only a newer Mytopus knows is taken in, but does nothing. A change in a newer format has to wait, and so has
-everything that names it. If its signature is right and its author belongs, Mytopus asks for an update.
+action that only a newer Mytopus knows is taken in, but does nothing. In the same way, everything that a kit has signed
+is taken in, whatever the action is. Most of it does nothing, see rule 7.
+
+Every version of Mytopus has to refuse exactly the same changes of format 1. Whatever names a refused change can't be
+taken in either, so two versions that don't agree would have different changes for good. Whoever wants to refuse
+something else needs a new format number. A change in a newer format has to wait, and so has everything that names it.
+If its signature is right and its author belongs, Mytopus asks for an update.
 
 **4. Cuts.** A `device-remove` and a `recovery-set` are *cuts*. A `device-remove` *names* one device, and says in `last`
 which changes of it were the last ones that count. A `recovery-set` does the same in `old` for any number of kits,
@@ -324,27 +329,35 @@ seen this one or are signed with a kit. If it does not stand any more, it is *ta
 it does not count itself.
 
 **7. What counts.** A change *counts* if its author is from the genesis record or is brought in by a change in its past
-that counts, and if every cut that hits it is taken back. Rules 6 and 7 need each other. So start with nothing that
-counts, and use them in turn until nothing new comes in. This can only add changes, so there is one result, whatever is
-looked at first.
+that counts, and if every cut that hits it is taken back. If it is signed with a kit, it also has to be a `device-add`,
+a `device-remove` or a `recovery-set`. Nothing else that a kit signs ever counts, so an `epoch` by a kit announces
+nothing. Rules 6 and 7 need each other. So start with nothing that counts, and use them in turn until nothing new comes
+in. This can only add changes, so there is one result, whatever is looked at first.
 
 **8. Who belongs.** A signer *belongs* if it is from the genesis record or is brought in by a change that counts, and if
 no cut that holds names it. Otherwise it is *out*. The reasons for that are all cuts that hold and name it. If no change
 that brings it in counts, then the cuts that hold and hit one of these changes are reasons, too, and so are those that
-hit a change through which the authors of these changes were brought in. If none of its reasons counts, it is
-*contested*. The state is made of the changes that count and of no others, also for contents, approvals and erasing.
+hit a change through which the authors of these changes were brought in. So there is always at least one. If none of
+its reasons counts, it is *contested*. The state is made of the changes that count and of no others, also for contents,
+approvals and erasing.
 
 **9. Vault keys.** A vault key is one of the brain if the genesis record names it, or if an `epoch` that counts
 announces it with the right proof. A device that belongs gives all such keys that it has to everybody who belongs, and
-to nobody else. It can only do that when it has the announcement. Then it also has everything that the maker of the key
-had seen. The id of a key is no secret, because it is in the names of the files in `keys/`. So the proof is something
-that only somebody with the key can make.
+to nobody else. It can only do that when it has the announcement, and then it also has everything that this change has
+seen. The id of a key is no secret, because it is in the names of the files in `keys/`. So the proof is something that
+only somebody with the key can make.
 
 New files are only encrypted with a key that is *clean*, which means that nobody who is out can have got it from one of
 the others. To find that out, take the cuts that hold and that the announcement has not seen. The genesis record has
 seen none. Work out rules 6 to 8 once more, but now these cuts hit and name nobody in rules 7 and 8. In rule 6 they work
 as always. If somebody belongs now who is out in truth, the key is not clean. If several announcements of a key count,
-all of them have to pass. A device that belongs and has no clean key makes a new one at the next sync.
+all of them have to pass, also those with a wrong proof. So whoever belongs can make a key unclean with an announcement
+that has not seen a removal. That costs one more key and nothing else, whether the proof is right or wrong. A device
+that belongs and has no clean key makes a new one at the next sync.
+
+The announcement of a key can stop counting, because the one who made it is shut out from an earlier time on. A device
+that is added later never gets that key. So everybody who still has what is in such packs and chats writes it again with
+a clean key.
 
 **10. Limits.** This is too much: more than 5,000 changes about members and vault keys, more than 10 of them that bring
 in the same signer, more than 1,000 changes that no other change names, or more than 512 MB of changes altogether. A
@@ -376,16 +389,27 @@ one is not.
 
 - A new change names in `prev` all ends of its author's log, so it ties branches together. In `seen` it names all other
   changes that nothing else it knows has seen. So it has seen everything that is on this computer.
-- A new kit names in `old` all kits that are known, also those that are out already.
-- Without another choice of the person, `last` is everything that has arrived from the removed device. But it ends before
-  the first cut of that device that is against the one who signs now, against this computer, or against somebody whom the
-  person keeps. A cut is *against* somebody if it names them, or if it leaves nothing on which they or one of their own
-  changes rest, even if no other cut is applied. It is not enough that it hits one of several changes that bring them in:
-  whoever is out can still sign that they add a device that is in anyway, and must not come in again by that.
+- It signs changes about devices and kits only while it can reach the storage, right after it has fetched everything,
+  and sends them at once. It refuses to sign if the one who signs, or this computer, would be out afterwards.
+- A new kit names in `old` all kits that are known, also those that are out already or contested. Only a device signs
+  that, never a kit.
+- Without another choice of the person, `last` is everything that has arrived from the removed device. But it ends
+  before the first cut of that device that is against the one who signs now, against this computer, or against somebody
+  whom the person keeps. A cut is *against* somebody if it names them, or if it leaves nothing on which they or one of
+  their own changes rest, even if no other cut is applied. It is not enough that it hits one of several changes that
+  bring them in: whoever is out can still sign that they add a device that is in anyway, and must not come in again by
+  that.
+- A removal can undo others. Whoever would come in again by that without a word of the person is shut out once more in
+  the same step. Then `last` only has what counted before.
+- In each of `prev`, `seen`, `last` and `old`, a new change names at most 1,000 others. There are only more if somebody
+  floods the brain.
 - A device that is out signs nothing with its own key. It gets no keys and sends no contents. But it still sends the
   changes about members that are not in the storage yet, for example a removal from before it knew that it is out, and
   what they have seen. For that it uses the newest key of the brain that it has.
 - With a kit that belongs, every computer can sign a removal, also one that is out.
+- A removal is sent with the newest key from before it. So whoever is removed normally hears of it, and can read nothing
+  that comes later. There are two exceptions. Whoever loses a quarrel may not hear of the decision. And a computer that
+  was away for very long may not have the key for that file. It only says that it can't read the newest changes.
 - The wrapped keys of somebody who is out are deleted from the storage, but not if it is contested.
 - Names of devices are cleaned when the members are worked out, because whoever signs them can write anything.
 
@@ -400,10 +424,11 @@ more and give changes from before the removal of X as the last ones. The program
 **Whoever is out can only shut out.** It can't let anybody in and can't take anything back, because only cuts that count
 do that. The same goes for everybody who was only brought in by it. Otherwise the last one to sign would win.
 
-**A removal with a kit is final.** If the kit belongs, the removal takes back everything that it hits, seen or not. So
-one such removal ends a quarrel, and the honest computers are in again under their old ids, whatever the thief has
-prepared or sends later. This has a price: if the person says with the kit that an old computer is gone, a removal by
-that computer that nobody had heard of is void, too.
+**A removal with a kit is final, as long as no cut that holds names this kit.** It takes back everything that it hits,
+seen or not. So one such removal ends a quarrel, and the honest computers are in again under their old ids, whatever the
+thief has prepared or sends later. This has a price: if the person says with the kit that an old computer is gone, a
+removal by that computer that nobody had heard of is void, too. When a new kit replaces this one, it says in `old` which
+of these removals still count, like any other cut.
 
 **Kits in a quarrel.** X and the paper with the kit K0 are stolen together. A removes X and makes the kit K1, and X
 removes A. Or the other way round: X is stolen and makes K1, and A has K0. To the rules, both look the same. So neither
@@ -420,8 +445,9 @@ unless somebody replaces the kit before having heard of one of them. Then that c
 **Two new kits at the same time** both belong, because neither has seen the other. The next new kit replaces both.
 
 **Not every unseen cut makes a new vault key necessary**, only one that shuts out somebody who could have the key. If
-two devices remove the same computer at the same time, both of their new keys stay clean. And a thief can't make the
-others renew their keys again and again with removals that change nothing.
+two devices remove the same computer at the same time, both of their new keys stay clean. But a thief whom nobody has
+removed yet can add friends and shut them out, and so make the others renew their keys again and again, up to the limits
+of rule 10. That is a nuisance and gives nobody a key.
 
 **What ends a quarrel for sure** is a kit that no cut names, or a device that no cut names and that has seen everything,
 as long as no cut hits a change through which it was brought in. It is different if somebody was shut out, and is only
@@ -462,7 +488,7 @@ struct Event {            // if several changes bring somebody in: the oldest th
     at: i64,
     counts: bool,
 }
-struct Out {              // one reason why somebody is out, see rule 8. First those that count, then the oldest
+struct Out {              // one reason for being out, see rule 8. At most 100: first those that count, then the oldest
     who: DeviceId,        // who was shut out: itself, or somebody through whom it was brought in
     by: Event,            // the cut: who signed it, and when
     by_is_out: bool,      // whether that one is out as well
@@ -472,6 +498,7 @@ struct Epoch { key: KeyId, by: DeviceId, proof: Option<String>, at: i64, is_clea
 Membership::compute(genesis: &Genesis, logs: &Logs) -> Membership   // of changes that were taken in
 Membership::counts(&self, change: &OpId) -> bool
 Membership::belongs(&self, signer: &DeviceId) -> bool
+Membership::is_out(&self, signer: &DeviceId) -> bool         // known, and does not belong
 Membership::is_contested(&self, signer: &DeviceId) -> bool
 Membership::active(&self) -> impl Iterator<Item = (&DeviceId, &Member)>      // the devices that belong
 Membership::valid_kits(&self) -> impl Iterator<Item = (&DeviceId, &Kit)>
@@ -488,13 +515,20 @@ struct Deeds { members: Vec<Deed>, others: usize }          // `others`: content
 struct Deed { event: Event, what: What }
 enum What { Added(DeviceId), NewKit(DeviceId), Removed(DeviceId) }
 Store::preview(&self, by: &DeviceId, action: &Action) -> Membership   // as if this were signed now
+Store::preview_all(&self, by: &DeviceId, actions: &[Action]) -> Membership
+Store::removals(&self, signer: &DeviceId, first: Action, back: &BTreeSet<DeviceId>) -> Vec<Action>   // sign all at once
 Store::read_as(&mut self, signer: &DeviceId, ends: BTreeMap<DeviceId, Heads>)
 Store::heights(&self) -> BTreeMap<DeviceId, u64>            // how many changes of each signer are here
 Store::signed_after(&self, signer: &DeviceId, after: u64) -> &[Signed]   // in the order in which they came in here
+Store::counted(&self) -> impl Iterator<Item = &Entry>       // the changes that count
+Store::used(&self) -> usize                                 // percent of the limit in rule 10 that is nearest
 Writer::add(&mut self, action: Action) -> Result<OpId, StoreError>   // `Removed` if this device is out
 Writer::add_as(&mut self, kit: &SecretKey, action: Action) -> Result<OpId, StoreError>   // `WrongKey` if it is out
 Store::ingest(&mut self, incoming: Incoming) -> Result<Ingested, StoreError>   // `TooMuch` beyond rule 10
-struct Ingested { added: usize, left: Incoming, missing: BTreeSet<DeviceId>, refused: usize, newer: bool }
+struct Ingested { added: usize, left: Incoming, missing: BTreeSet<DeviceId>, refused: usize, newer: bool, copied: bool }
+
+// state
+State::disputed: BTreeMap<ItemId, BTreeSet<Digest>>   // somebody contested has changed these, agents don't get them
 
 // setup
 kit_fits(store: &Store, kit: &SecretKey) -> bool     // whether this kit belongs
@@ -504,9 +538,11 @@ struct Answers { computer: String, gone: BTreeSet<DeviceId>, back: BTreeSet<Devi
 Recovery::computers(&self) -> &BTreeSet<DeviceId>    // belong or are contested. Ask for each one whether it is lost
 Recovery::removed(&self) -> &BTreeSet<DeviceId>      // the others that are out and could be in again with `back`
 Recovery::preview(&self, answers: &Answers) -> Option<Membership>
-Recovery::finish(&mut self, keychain: &dyn Keychain, remote: &dyn Remote, answers: &Answers) -> Result<&Store, SetupError>
+Recovery::finish(&mut self, keychain: &dyn Keychain, remote: &dyn Remote, answers: &Answers)
+    -> Result<&Store, SetupError>
 
-// sync. `forked` in the `Report` has the devices that belong and whose log has more than one end.
+// sync. `forked` in the `Report` has the devices that belong and whose log has more than one end. This device is in it
+// once, after something has arrived that was signed with its key and that it did not know (`Ingested::copied`).
 ```
 
 To remove a computer with a kit, or from an earlier time on, sign an `Action::DeviceRemove` with `Writer::add_as` or
@@ -551,7 +587,8 @@ and only then deletes the old ones. So nothing gets lost if it stops in between,
 that moment.
 
 If the files of a device were copied, or came back from a backup, and both go on, all of their changes count. Mytopus
-says that this device exists twice, because both can do everything in its name.
+says that this device exists twice, because both can do everything in its name. Nobody can notice a copy that only
+reads.
 
 ## Chats
 
