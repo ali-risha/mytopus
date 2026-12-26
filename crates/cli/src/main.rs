@@ -107,9 +107,9 @@ fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(code) => code,
         Err(problem) => {
-            eprintln!("{}", problem.message);
+            eprintln!("{}", status::for_terminal(&problem.message));
             if let Some(hint) = problem.hint {
-                eprintln!("{hint}");
+                eprintln!("{}", status::for_terminal(&hint));
             }
             ExitCode::FAILURE
         }
