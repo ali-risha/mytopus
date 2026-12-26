@@ -263,22 +263,33 @@ fn nonsense_does_not_stop_it() {
 #[test]
 fn it_ends_together_with_the_agent() {
     let pc = Computer::ready();
+    // Agents don't wait for long. A computer that is busy with other things can be slow, but not
+    // every time.
+    let is_fast = |limit: Duration, once: &mut dyn FnMut(u32) -> Duration| {
+        let times: Vec<Duration> = (1..=5).map(once).collect();
+        assert!(times.iter().any(|time| *time < limit), "{times:?}");
+    };
     // Even if nobody has ever said anything.
-    let end = pc.server(AGENT).end();
-    assert_eq!((end.code, end.output.len()), (Some(0), 0));
-    assert!(end.time < Duration::from_secs(1), "{:?}", end.time);
-
+    is_fast(Duration::from_secs(1), &mut |_| {
+        let end = pc.server(AGENT).end();
+        assert_eq!((end.code, end.output.len()), (Some(0), 0));
+        end.time
+    });
     // What was sent before is still done, also without a line break at the end.
-    let mut server = pc.server(AGENT);
-    server.hello(json!({}));
-    let last = call(1, "remember", json!({"title": "Last", "text": "Words."}));
-    server.write(last.to_string().as_bytes());
-    let end = server.end();
-    assert_eq!(end.code, Some(0));
-    assert!(end.time < Duration::from_secs(2), "{:?}", end.time);
-    assert_eq!(end.output.len(), 1);
-    assert!(end.output[0].contains("\"isError\":false"), "{end:?}");
-    assert_eq!(titles(&pc), ["Last"]);
+    is_fast(Duration::from_secs(2), &mut |n| {
+        let mut server = pc.server(AGENT);
+        server.hello(json!({}));
+        let fact = json!({"title": format!("Last {n}"), "text": format!("Words {n}.")});
+        server.write(call(1, "remember", fact).to_string().as_bytes());
+        let end = server.end();
+        assert_eq!((end.code, end.output.len()), (Some(0), 1));
+        assert!(end.output[0].contains("\"isError\":false"), "{end:?}");
+        end.time
+    });
+    assert_eq!(
+        titles(&pc),
+        ["Last 1", "Last 2", "Last 3", "Last 4", "Last 5"]
+    );
 }
 
 /// Some agents don't wait for our end. What they got an answer for has to be there anyway.

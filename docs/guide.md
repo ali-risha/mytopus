@@ -462,6 +462,12 @@ You need two things: your copy and your recovery kit.
 Mytopus says on it: **This computer was removed**. If that was a mistake, click **Add this computer again**. If not,
 click **Take Mytopus out of my agents**. Otherwise your agents there still have your rules and facts in their files.
 
+When you add it again, everything that you deleted on your other computers in the meantime is deleted there, too. If
+Mytopus is not sure about a file in your folder `Mytopus`, it leaves the file alone and tells you what you can do.
+
+The old files of Mytopus stay in a folder `old-…` in `.mytopus`. They can still have something that you erased for good.
+So delete this folder when you don't need it any more.
+
 ## Take everything with you
 
 Your memory belongs to you, and you can leave at any time. In the **Settings**, go to **Save everything as files**,

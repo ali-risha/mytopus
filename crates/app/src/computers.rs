@@ -1,20 +1,29 @@
 //! The person's computers: adding one, and removing one that was lost.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mytopus_core::ids::DeviceId;
-use mytopus_core::pairing::{Guest, Invitation};
+use mytopus_core::pairing::{Guest, Invitation, Refusal, VALID_MS};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{SetupError, remove_computer};
 use mytopus_core::store::{Store, StoreError, now_ms};
 use serde::{Deserialize, Serialize};
 
-use crate::config::Config;
+use crate::brain::check_heard;
+use crate::config::{Alarm, Config, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::qr;
 use crate::{Inner, hold};
+
+/// How often the work in the background looks for a no on the new computer, and how long it waits
+/// after a problem.
+const WATCH_EVERY: Duration = Duration::from_secs(10);
+const WATCH_LATER: Duration = Duration::from_secs(60);
+/// How long the person waits until the other computer knows about a no.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Computers {
@@ -38,9 +47,27 @@ pub(crate) struct ShownCode {
     until: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// How it goes with a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum How {
+    /// No computer has used it yet.
+    Waiting,
+    /// The person has to compare the numbers.
+    Asking,
+    /// The other computer belongs to the brain now.
+    Done,
+    /// Somebody said no, and nothing was shared.
+    Refused,
+    /// Somebody said no when the other computer had been let in already. It is shut out again.
+    Withdrawn,
+    Expired,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct AddState {
-    state: &'static str,
+    state: How,
+    /// It comes from the other side, so nobody sees it before the numbers were compared.
     name: Option<String>,
     /// The number that the other computer has to show as well.
     check: Option<String>,
@@ -56,42 +83,74 @@ pub(crate) struct Compared {
     pub check: Option<String>,
 }
 
-/// Another computer may join with a code.
+/// Another computer may join with a code. Whoever holds this may wait for the storage.
 pub(crate) struct Adding {
     invitation: Invitation,
-    remote: Box<dyn Remote>,
-    guest: Option<Guest>,
-    /// How it ended, if it did.
-    end: Option<&'static str>,
+    talk: Arc<Talk>,
+    /// When the work in the background looks at it again.
+    next_look: Instant,
+    /// There is nothing left to do.
+    is_finished: bool,
 }
 
-impl Adding {
+/// The part of it that a no needs at once, even while a yes is still busy with the storage.
+pub(crate) struct Talk {
+    remote: Box<dyn Remote>,
+    until: i64,
+    /// Only ever held for a moment. Never use the brain or the storage in the meantime.
+    progress: Mutex<Progress>,
+}
+
+#[derive(Clone)]
+struct Progress {
+    how: How,
+    guest: Option<(Guest, Refusal)>,
+}
+
+impl Talk {
+    fn progress(&self) -> Progress {
+        hold(&self.progress).clone()
+    }
+
     fn state(&self) -> AddState {
-        let state = match self.end {
-            Some(end) => end,
-            None if self.invitation.is_over() => "expired",
-            None if self.guest.is_some() => "asking",
-            None => "waiting",
-        };
-        let guest = self.guest.as_ref();
+        let Progress { how, guest } = self.progress();
+        let guest = guest.map(|(guest, _)| guest);
+        let was_in = matches!(how, How::Done | How::Withdrawn);
         AddState {
-            state,
-            name: guest.map(|guest| guest.name().to_owned()),
-            check: guest.filter(|_| state == "asking").map(Guest::number),
+            state: how,
+            name: guest
+                .as_ref()
+                .filter(|_| was_in)
+                .map(|guest| guest.name().to_owned()),
+            check: guest.filter(|_| how == How::Asking).map(|g| g.number()),
         }
     }
 
-    /// Look whether the other computer has said something new.
-    fn look(&mut self) -> Answer<()> {
-        if self.end.is_some() || self.invitation.is_over() {
-            return Ok(());
+    /// It ends like this if it has not ended yet.
+    fn end(&self, end: How) {
+        let mut progress = hold(&self.progress);
+        if matches!(progress.how, How::Waiting | How::Asking | How::Done) {
+            progress.how = end;
         }
-        if self.guest.is_none() {
-            self.guest = self.invitation.guest(&*self.remote)?.cloned();
-        } else if self.invitation.is_stopped(&*self.remote)? {
-            self.end = Some("refused");
+    }
+}
+
+/// Let the other computer know about a no. The no counts in any case, but this can take a while or
+/// fail. So wait only for a moment, and then go on trying in the background until this time.
+pub(crate) fn pass_on(until: i64, tell: impl Fn() -> bool + Send + 'static) {
+    let (arrived, wait) = mpsc::channel();
+    let work = move || {
+        let mut pause = Duration::from_secs(2);
+        while !tell() && now_ms() < until {
+            thread::sleep(pause);
+            pause = (pause * 2).min(WATCH_LATER);
         }
-        Ok(())
+        // Mostly nobody waits any more.
+        let _ = arrived.send(());
+    };
+    // Without this thread, the other computer waits until the code is over.
+    if thread::Builder::new().spawn(work).is_ok() {
+        let _ = wait.recv_timeout(PATIENCE);
     }
 }
 
@@ -132,8 +191,10 @@ impl Inner {
     }
 
     pub(crate) fn computers_add_start(&self) -> Answer<ShownCode> {
-        let (config, key) =
-            self.brain(|brain| Ok((brain.config.clone(), brain.store.key().clone())))?;
+        let (config, key) = self.brain(|brain| {
+            check_heard(brain.store)?;
+            Ok((brain.config.clone(), brain.store.key().clone()))
+        })?;
         let remote = self.remote(&config)?;
         // The new computer needs a complete copy, so bring it up to date in the meantime.
         self.signal.copy_now();
@@ -144,77 +205,239 @@ impl Inner {
             code: code.to_string(),
             until: invitation.until(),
         };
-        let adding = Adding {
-            invitation,
+        let talk = Arc::new(Talk {
             remote,
-            guest: None,
-            end: None,
-        };
-        let mut slot = hold(&self.adding);
-        *hold(&self.adding_seen) = Some(adding.state());
-        let old = slot.replace(adding);
-        drop(slot);
-        if let Some(old) = old
-            && old.end != Some("done")
-        {
-            old.invitation.clean_up(&*old.remote);
+            until: invitation.until(),
+            progress: Mutex::new(Progress {
+                how: How::Waiting,
+                guest: None,
+            }),
+        });
+        let mut all = hold(&self.adding);
+        // Nobody sees the number of the last one any more.
+        if let Some(Err(error)) = all.last_mut().map(|last| self.give_up(last)) {
+            invitation.clean_up(&*talk.remote);
+            return Err(error);
         }
+        all.push(Adding {
+            invitation,
+            talk: Arc::clone(&talk),
+            next_look: Instant::now(),
+            is_finished: false,
+        });
+        *hold(&self.added) = Some(talk);
         Ok(answer)
     }
 
     pub(crate) fn computers_add_status(&self) -> Answer<AddState> {
-        let Ok(mut slot) = self.adding.try_lock() else {
-            // Somebody else is asking the storage or letting the computer in right now.
-            return hold(&self.adding_seen).clone().ok_or_else(no_code);
-        };
-        let adding = slot.as_mut().ok_or_else(no_code)?;
-        adding.look()?;
-        let state = adding.state();
-        *hold(&self.adding_seen) = Some(state.clone());
-        Ok(state)
+        let talk = hold(&self.added).clone().ok_or_else(no_code)?;
+        // If somebody else has it, they are asking the storage or letting the computer in right
+        // now.
+        if let Ok(mut all) = self.adding.try_lock()
+            && let Some(adding) = all.last_mut().filter(|a| Arc::ptr_eq(&a.talk, &talk))
+        {
+            let result = self.look_at(adding);
+            if talk.progress().how != How::Done {
+                result?;
+            }
+        }
+        Ok(talk.state())
     }
 
-    pub(crate) fn computers_add_answer(&self, answer: Compared) -> Answer<()> {
-        let mut slot = hold(&self.adding);
-        let adding = slot.as_mut().ok_or_else(no_code)?;
-        // Maybe the person has just said no on the other computer.
-        adding.look()?;
-        if adding.state().state != "asking" {
-            return Err(no_code());
-        }
-        let guest = adding.guest.as_ref().ok_or_else(no_code)?;
-        if !answer.yes {
-            adding.end = Some("refused");
-            return Ok(adding.invitation.refuse(&*adding.remote)?);
-        }
-        check_number(answer.check.as_deref(), Some(guest.number()))?;
-        // The person knows about it, so this computer does not have to tell them.
-        Config::change(&self.places.home, |config| {
-            if let Some(known) = &mut config.known_keys {
-                known.computers.insert(guest.id());
+    /// What the person says after they have compared the numbers. The answer says how it is then,
+    /// because the person can say no on the other computer at the same time.
+    pub(crate) fn computers_add_answer(&self, answer: Compared) -> Answer<AddState> {
+        let talk = hold(&self.added).clone().ok_or_else(no_code)?;
+        if answer.yes {
+            self.let_in(&talk, answer.check.as_deref())?;
+        } else {
+            let Progress { how, guest } = talk.progress();
+            let (_, refusal) = guest.ok_or_else(no_code)?;
+            if matches!(how, How::Asking | How::Done) {
+                self.turn_away(&talk, refusal, How::Refused)?;
             }
-        })?;
+        }
+        Ok(talk.state())
+    }
+
+    /// The person said yes. If this does not work, the question is still open.
+    fn let_in(&self, talk: &Arc<Talk>, check: Option<&str>) -> Answer<()> {
+        let mut all = hold(&self.adding);
+        let adding = all.last_mut().filter(|a| Arc::ptr_eq(&a.talk, talk));
+        let Some(adding) = adding else {
+            return Ok(()); // It has ended.
+        };
+        // Maybe the person has just said no on the other computer.
+        self.look_at(adding)?;
+        let (guest, refusal) = match talk.progress() {
+            Progress {
+                how: How::Asking,
+                guest: Some(guest),
+            } => guest,
+            Progress {
+                how: How::Waiting, ..
+            } => return check_number(check, None),
+            _ => return Ok(()),
+        };
+        check_number(check, Some(guest.number()))?;
         // The work in the background may be using the storage right now.
         let mut tries = 0;
-        loop {
-            let result = self.own_brain(|brain| {
-                let Adding {
-                    invitation, remote, ..
-                } = &*adding;
-                Ok(invitation.accept(brain.store, brain.ring, &**remote))
-            })?;
-            match result {
-                Ok(()) => break,
-                Err(SetupError::Store(StoreError::Busy)) if tries < 60 => {
-                    tries += 1;
-                    thread::sleep(Duration::from_millis(500));
+        let result = loop {
+            let invitation = &adding.invitation;
+            let result = self
+                .own_brain(|brain| Ok(invitation.accept(brain.store, brain.ring, &*talk.remote)))?;
+            let is_busy = matches!(result, Err(SetupError::Store(StoreError::Busy)));
+            if !is_busy || refusal.is_said() || tries == 60 {
+                break result;
+            }
+            tries += 1;
+            thread::sleep(Duration::from_millis(500));
+        };
+        match result {
+            Ok(()) => {
+                // The person knows about it, so this computer does not have to tell them.
+                let _ = Config::change(&self.places.home, |config| {
+                    if let Some(known) = &mut config.known_keys {
+                        known.computers.insert(guest.id());
+                    }
+                });
+                let mut progress = hold(&talk.progress);
+                if !refusal.is_said() {
+                    progress.how = How::Done;
+                    self.signal.changed();
+                    return Ok(());
                 }
-                Err(e) => return Err(e.into()),
+            }
+            // Somebody said no in the meantime, or removed it on another computer.
+            Err(SetupError::NotLetIn) => {}
+            Err(_) if refusal.is_said() => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.turn_away(talk, refusal, How::Refused)
+    }
+
+    /// See whether the other computer has said something new, and do what follows from that.
+    fn look_at(&self, adding: &mut Adding) -> Answer<()> {
+        let Adding {
+            invitation, talk, ..
+        } = adding;
+        let remote = &*talk.remote;
+        let is_over = invitation.is_over();
+        let Progress { how, guest } = talk.progress();
+        let Some((_, refusal)) = guest else {
+            if is_over {
+                return self.give_up(adding);
+            }
+            let guest = invitation.guest(remote)?.cloned();
+            let guest = guest.zip(invitation.refusal().cloned());
+            if guest.is_some() {
+                let how = How::Asking;
+                *hold(&talk.progress) = Progress { how, guest };
+            }
+            return Ok(());
+        };
+        if !matches!(how, How::Asking | How::Done) {
+            // Until then, the other computer can still be looking for the answer.
+            if now_ms() > talk.until + VALID_MS {
+                invitation.clean_up(remote);
+                adding.is_finished = true;
+            }
+        } else if refusal.is_said() {
+            // It could not be written down before.
+            self.turn_away(talk, refusal, How::Refused)?;
+        } else if is_over && how == How::Asking {
+            // A yes can have failed halfway.
+            self.turn_away(talk, refusal, How::Expired)?;
+        } else if !is_over && invitation.is_stopped(remote)? {
+            self.shut_out(talk, &refusal, How::Refused)?;
+            // The other computer knows about it.
+            invitation.clean_up(remote);
+            adding.is_finished = true;
+        } else if how == How::Done && (is_over || !invitation.is_open(remote)?) {
+            // The other computer removes the messages once it has the brain.
+            adding.is_finished = true;
+        }
+        Ok(())
+    }
+
+    /// Nobody uses this code any more.
+    fn give_up(&self, adding: &mut Adding) -> Answer<()> {
+        let Progress { how, guest } = adding.talk.progress();
+        match (how, guest) {
+            (How::Asking, Some((_, refusal))) => {
+                self.turn_away(&adding.talk, refusal, How::Refused)?;
+            }
+            (_, None) if !adding.is_finished => {
+                adding.invitation.clean_up(&*adding.talk.remote);
+                adding.talk.end(How::Expired);
+                adding.is_finished = true;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Shut the other computer out, and let it know. Without a yes from before, it `end`s like
+    /// this.
+    fn turn_away(&self, talk: &Arc<Talk>, refusal: Refusal, end: How) -> Answer<()> {
+        self.shut_out(talk, &refusal, end)?;
+        let talk = Arc::clone(talk);
+        pass_on(talk.until + VALID_MS, move || {
+            refusal.tell(&*talk.remote).is_ok()
+        });
+        Ok(())
+    }
+
+    fn shut_out(&self, talk: &Talk, refusal: &Refusal, end: How) -> Answer<()> {
+        // First of all, so that a yes that is still on its way does not get any further.
+        refusal.say();
+        let was_in = self.brain(|brain| Ok(refusal.shut_out(brain.store)?))?;
+        if was_in {
+            // Everybody else has to hear of it soon.
+            self.signal.copy_now();
+            hold(&talk.progress).how = How::Withdrawn;
+        } else {
+            talk.end(end);
+        }
+        Ok(())
+    }
+
+    /// A no on the new computer also counts when nobody looks at this one any more. The work in
+    /// the background calls this again and again.
+    pub(crate) fn watch_guests(&self, at_once: bool) {
+        let Ok(mut all) = self.adding.try_lock() else {
+            return;
+        };
+        let now = Instant::now();
+        for adding in all.iter_mut().filter(|a| at_once || a.next_look <= now) {
+            let before = adding.talk.progress();
+            // As long as nobody looks at the number, no computer may ask.
+            if before.guest.is_none() && !adding.invitation.is_over() {
+                continue;
+            }
+            adding.next_look = now
+                + match self.look_at(adding) {
+                    Ok(()) => WATCH_EVERY,
+                    Err(_) => WATCH_LATER,
+                };
+            let after = adding.talk.progress();
+            if before.how != How::Withdrawn
+                && after.how == How::Withdrawn
+                && let Some((guest, _)) = after.guest
+            {
+                let alarm = Alarm::Withdrawn(guest.name().to_owned());
+                let _ = Status::change(&self.places.home, |status| status.alarms.insert(alarm));
             }
         }
-        adding.end = Some("done");
-        self.signal.changed();
-        Ok(())
+        all.retain(|adding| !adding.is_finished);
+    }
+
+    /// The computer that the person is adding at the moment, if it is or could be a part of the
+    /// brain already.
+    pub(crate) fn present_guest(&self) -> Option<DeviceId> {
+        let Progress { how, guest } = hold(&self.added).as_ref()?.progress();
+        let is_present = matches!(how, How::Asking | How::Done);
+        guest.filter(|_| is_present).map(|(guest, _)| guest.id())
     }
 
     pub(crate) fn computers_remove(&self, id: &str) -> Answer<()> {
@@ -237,6 +460,7 @@ impl Inner {
                 // a stolen computer has to be shut out now.
                 let _ = self.bring_copy_up_to_date(brain);
             }
+            check_heard(brain.store)?;
             Ok(remove_computer(brain.store, &id)?)
         })?;
         self.signal.copy_now();

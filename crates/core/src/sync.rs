@@ -372,7 +372,26 @@ pub(crate) fn pull(
 ) -> Result<Report, SyncError> {
     let mut run = Run::start(store, ring, remote, false)?;
     run.pull()?;
+    run.report.unreadable = run.notes.bad.len();
     Ok(run.report)
+}
+
+/// Whether there is any wrapped vault key in the storage, no matter for whom.
+pub(crate) fn has_keys(remote: &dyn Remote) -> Result<bool, SyncError> {
+    Ok(!remote.list(KEYS)?.is_empty())
+}
+
+/// Whether somebody uses a copy of this computer's files, and the others listen to that one. Until
+/// this computer is set up again, nothing that is done here reaches them.
+pub fn is_twin(store: &Store) -> Result<bool, SyncError> {
+    #[derive(Deserialize)]
+    struct Twin {
+        #[serde(default)]
+        is_twin: bool,
+    }
+    let notes = files::read(&notes_file(store), 1 << 30)?;
+    let notes = notes.and_then(|data| serde_json::from_slice::<Twin>(&data).ok());
+    Ok(notes.is_some_and(|notes| notes.is_twin))
 }
 
 struct Run<'a> {

@@ -20,7 +20,7 @@ use thiserror::Error;
 use crate::blobs::MAX_BLOB;
 use crate::body::{Body, FileRef};
 use crate::files;
-use crate::ids::{ItemId, OpId, hex};
+use crate::ids::{DeviceId, ItemId, OpId, VaultId, hex};
 use crate::items::{BrainError, Draft, MAX_FILES, View, Who};
 use crate::names::{check_rel_path, file_key, same_file_name, slug};
 use crate::op::Kind;
@@ -93,9 +93,23 @@ pub struct Report {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Checkout {
     folder: PathBuf,
+    /// Who has written this.
+    #[serde(default)]
+    owner: Option<Owner>,
     /// When this was saved, in milliseconds since 1970.
     saved: i64,
     files: BTreeMap<String, Note>,
+    /// Files without a note that were there before this computer became a part of the brain, or
+    /// before the notes were lost. The brain can have moved on since they were written.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    found: BTreeSet<String>,
+}
+
+/// A computer in a brain. When it is set up again, it gets a new id, also in the same brain.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Owner {
+    vault: VaultId,
+    device: DeviceId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -469,12 +483,22 @@ impl<'a> Run<'a> {
             // The whole folder is gone. That is never meant as deleting everything.
             checkout.files.clear();
         }
-        if checkout.folder != dir {
+        let owner = Owner {
+            vault: store.vault().clone(),
+            device: store.me().clone(),
+        };
+        let is_same_brain = checkout
+            .owner
+            .as_ref()
+            .is_some_and(|o| o.vault == owner.vault);
+        if checkout.folder != dir || !is_same_brain {
             checkout = Checkout {
                 folder: dir.to_owned(),
                 ..Checkout::default()
             };
         }
+        let is_new_here = checkout.owner.as_ref() != Some(&owner);
+        checkout.owner = Some(owner);
         let mut run = Self {
             store,
             dir,
@@ -486,7 +510,34 @@ impl<'a> Run<'a> {
             report: Report::default(),
         };
         run.scan("", 0)?;
+        if is_new_here {
+            run.look_around();
+        }
         Ok(run)
+    }
+
+    /// This computer has just become a part of the brain, maybe once more, or its notes were lost.
+    /// So the files that are here can be older than the brain.
+    fn look_around(&mut self) {
+        let items = &self.store.state().items;
+        let is_known = |note: &Note| {
+            items.get(&note.item).is_some_and(|item| {
+                let mut versions = note.heads.iter().chain(&note.waiting);
+                item.forgotten || versions.all(|op| item.version(op).is_some())
+            })
+        };
+        // This computer could not send these any more. So the files are all that is left of them.
+        let notes = self.checkout.files.values();
+        let lost: BTreeSet<ItemId> = notes
+            .filter(|note| !is_known(note))
+            .map(|note| note.item.clone())
+            .collect();
+        // Files that were deleted before that say nothing about the brain.
+        let disk = &self.disk;
+        self.checkout
+            .files
+            .retain(|path, note| disk.contains_key(path) && !lost.contains(&note.item));
+        self.checkout.found = disk.keys().cloned().collect();
     }
 
     fn full(&self, path: &str) -> PathBuf {
@@ -675,7 +726,7 @@ impl<'a> Run<'a> {
                 return Ok(());
             };
             if let Some(id) = &parsed.id {
-                match self.known_entry(id, kind, &parsed, edits)? {
+                match self.known_entry(main, id, kind, &parsed, edits)? {
                     Origin::SameEntry => {
                         draft.item = Some(id.clone());
                         // The old file is not a deletion then.
@@ -687,6 +738,10 @@ impl<'a> Run<'a> {
                     }
                     Origin::Unchanged => {
                         self.note(paths, id, None);
+                        return Ok(());
+                    }
+                    Origin::Unclear => {
+                        self.blocked.insert(main.to_owned());
                         return Ok(());
                     }
                     Origin::New => {}
@@ -753,6 +808,7 @@ impl<'a> Run<'a> {
     /// What a new file has to do with the entry whose id is in it.
     fn known_entry(
         &mut self,
+        path: &str,
         id: &ItemId,
         kind: Kind,
         parsed: &Parsed,
@@ -761,13 +817,45 @@ impl<'a> Run<'a> {
         let Some(item) = self.store.state().items.get(id) else {
             return Ok(Origin::New);
         };
+        let is_old = self.checkout.found.contains(path);
+        if item.forgotten && is_old {
+            // Somebody has erased it for good before this computer heard of it. So its file goes.
+            return Ok(Origin::Unchanged);
+        }
         if item.kind != kind || item.forgotten {
             return Ok(Origin::New);
         }
+        let is_known = || {
+            let versions = item.versions.iter().rev().map(|v| v.op.clone());
+            let mut bodies = versions.filter_map(|op| self.store.step(id, &op)?.after);
+            bodies.any(|body| parsed.says(kind, &body))
+        };
         if self.store.view(&Who::Folder, id).is_none() {
+            if !item.waiting().is_empty() {
+                return Ok(Origin::New);
+            }
+            let is_there = |op: &OpId| item.version(op).is_some_and(|v| v.body.is_some());
+            if item.tips().iter().any(is_there) {
+                // Its text has not arrived from the storage yet.
+                self.report.unfinished = true;
+                return Ok(Origin::Unclear);
+            }
+            if is_old && is_known() {
+                // It was deleted before this computer heard of it. The brain still has the text.
+                return Ok(Origin::Unchanged);
+            }
+            if is_old {
+                self.block(
+                    path,
+                    "The entry of this file was deleted, but the file has a text that your brain \
+                     does not know. To keep it as a new entry, take out the line that starts with \
+                     “id:”. Otherwise delete the file.",
+                );
+                return Ok(Origin::Unclear);
+            }
             // Deleted before, for example by an editor that deletes a file and writes it again,
             // or by the person, who took it out of the recycle bin.
-            if !may_vanish(kind) || !item.waiting().is_empty() {
+            if !may_vanish(kind) {
                 return Ok(Origin::New);
             }
             return match self.store.restore(&Who::Folder, std::slice::from_ref(id)) {
@@ -790,10 +878,7 @@ impl<'a> Run<'a> {
         }
         // Mytopus does not know the file any more. If it has an earlier or the current text, it
         // only has to be brought up to date.
-        let versions = item.versions.iter().rev().map(|v| v.op.clone());
-        let mut bodies = versions.filter_map(|op| self.store.step(id, &op)?.after);
-        let is_known = bodies.any(|body| parsed.says(kind, &body));
-        Ok(if is_known {
+        Ok(if is_known() {
             Origin::Unchanged
         } else {
             Origin::New
@@ -1168,6 +1253,8 @@ impl<'a> Run<'a> {
     }
 
     fn finish(mut self) -> Result<Report, FolderError> {
+        let Checkout { files, found, .. } = &mut self.checkout;
+        found.retain(|path| !files.contains_key(path) && self.disk.contains_key(path));
         self.checkout.saved = now_ms();
         let path = checkout_file(self.store);
         let text = serde_json::to_vec(&self.checkout).expect("the notes are valid JSON");
@@ -1180,8 +1267,10 @@ impl<'a> Run<'a> {
 enum Origin {
     /// The file of this entry, moved, renamed or written again.
     SameEntry,
-    /// The file of this entry with a text the brain knows.
+    /// The file of this entry with a text the brain knows, or of an entry that is gone for good.
     Unchanged,
+    /// It is left alone for now.
+    Unclear,
     /// A copy that somebody made, or an entry that does not exist any more.
     New,
 }

@@ -17,6 +17,7 @@ use mytopus_core::setup::{self, Opened, SetupError};
 use mytopus_core::spaces::PERSONAL;
 use mytopus_core::sync::{Report, SyncError, sync};
 use tempfile::TempDir;
+
 /// A storage in memory that can fail.
 #[derive(Default)]
 pub struct Memory {
@@ -170,6 +171,7 @@ impl Computer {
         let Step::Done(opened) = step(&mut joining) else {
             panic!("the new computer did not get in");
         };
+        joining.clean_up(remote);
         assert!(remote.names("pair/").is_empty());
         Self {
             opened: *opened,

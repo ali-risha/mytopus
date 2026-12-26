@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mytopus_agents::Os;
@@ -12,16 +13,17 @@ use mytopus_core::files;
 use mytopus_core::ids::DeviceId;
 use mytopus_core::keychain::{self, KeychainKind};
 use mytopus_core::keys::PairCode;
-use mytopus_core::pairing::{Joining, Step};
+use mytopus_core::pairing::{Joining, Step, Stop, VALID_MS};
 use mytopus_core::remote::Remote;
-use mytopus_core::setup::{self, Recovery, SetupError};
+use mytopus_core::setup::{self, Opened, Recovery, SetupError};
 use mytopus_core::store::{Lock, StoreError, lock, now_ms};
+use mytopus_core::sync::is_twin;
 use mytopus_storage::Place;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::brain::{Closed, is_member};
-use crate::computers::{Compared, Computer, check_number, computers_of};
+use crate::computers::{Compared, Computer, check_number, computers_of, pass_on};
 use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{Kit, NewKit, NewKitAnswer, read_key};
@@ -30,8 +32,12 @@ use crate::{Inner, hold};
 
 /// How long to wait for another program that sets up a brain.
 const SETUP_WAIT: Duration = Duration::from_secs(5);
-/// The files that make a brain on this computer.
-const PARTS: [&str; 3] = ["vault", "device.json", "checkout.json"];
+/// What makes a brain on this computer.
+const PARTS: [&str; 2] = ["vault", "device.json"];
+/// The notes about the readable folder. They stay when a new brain moves in. If it is the same
+/// brain, they say which files belong to something that was deleted in the meantime. Those of
+/// another brain are ignored.
+const NOTES: &str = "checkout.json";
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Look {
@@ -75,6 +81,8 @@ pub(crate) struct Recoverable {
     computers: Vec<Computer>,
     /// Names of computers whose changes have not arrived completely.
     missing: Vec<String>,
+    /// There are files that can't be read yet. Nobody knows what is in them.
+    incomplete: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -138,32 +146,140 @@ pub(crate) struct JoinRequest {
     put_aside: bool,
 }
 
+/// How it goes with joining a brain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum JoinHow {
+    /// The other computer has to do something.
+    Waiting,
+    /// The person has to compare the numbers.
+    Asking,
+    /// The brain is here.
+    Ready,
+    Refused,
+    Expired,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct JoinState {
-    state: &'static str,
+    state: JoinHow,
     /// The number that the other computer has to show as well.
     check: Option<String>,
 }
 
-/// This computer waits for another one to let it in.
+/// This computer waits for another one to let it in. Whoever holds this may wait for the storage.
 pub(crate) struct Join {
     joining: Joining,
-    place: Place,
-    secret: Option<Zeroizing<String>>,
-    remote: Box<dyn Remote>,
     put_aside: bool,
-    /// How it ended, if it did.
-    end: Option<&'static str>,
+    /// What it gets besides the brain.
+    begin: Begin,
+    /// The brain that has arrived, until it has its place.
+    arrived: Option<Room>,
+    talk: Arc<JoinTalk>,
 }
 
-impl Join {
-    fn state(&self, state: &'static str) -> JoinState {
-        let check = match self.end {
-            None => self.joining.number(),
-            Some(_) => None,
-        };
-        JoinState { state, check }
+/// The part of it that a no needs at once, even while a step is still busy with the storage.
+pub(crate) struct JoinTalk {
+    remote: Box<dyn Remote>,
+    stop: Stop,
+    until: i64,
+    /// Only ever held for a moment.
+    now: Mutex<JoinNow>,
+}
+
+struct JoinNow {
+    state: JoinState,
+    /// It is too late for a no, unless this fails.
+    is_moving_in: bool,
+}
+
+impl JoinNow {
+    fn is_open(&self) -> bool {
+        matches!(self.state.state, JoinHow::Waiting | JoinHow::Asking)
     }
+
+    fn set(&mut self, state: JoinHow, check: Option<String>) {
+        self.state = JoinState { state, check };
+    }
+}
+
+impl JoinTalk {
+    fn state(&self) -> JoinState {
+        hold(&self.now).state.clone()
+    }
+
+    fn is_open(&self) -> bool {
+        hold(&self.now).is_open()
+    }
+
+    /// If the person has said no in the meantime, that stays.
+    fn set(&self, state: JoinHow, check: Option<String>) {
+        let mut now = hold(&self.now);
+        if now.is_open() {
+            now.set(state, check);
+        }
+    }
+
+    /// The brain is about to get its place. Says whether the person still wants that.
+    fn begin_to_move(&self) -> bool {
+        let mut now = hold(&self.now);
+        now.is_moving_in = now.is_open();
+        now.is_moving_in
+    }
+}
+
+/// What this computer gets together with a new brain.
+struct Begin {
+    place: Option<Place>,
+    secret: Option<Zeroizing<String>>,
+    kit_saved: bool,
+    /// Everybody else gives a notice.
+    known_keys: Option<KnownKeys>,
+}
+
+/// What was done until now of a move that has not come to its end.
+#[derive(Default)]
+struct Undo {
+    /// From where to where.
+    moved: Vec<(PathBuf, PathBuf)>,
+    /// The name of a new password in the keychain.
+    secret: Option<String>,
+    config: Option<Config>,
+    status: Option<Status>,
+}
+
+impl Undo {
+    fn rename(&mut self, from: PathBuf, to: PathBuf, home: &Path) -> Answer<()> {
+        if from.exists() {
+            rename_soon(&from, &to).map_err(|e| in_use(home, &e))?;
+            self.moved.push((from, to));
+        }
+        Ok(())
+    }
+
+    /// Everything is as it was before.
+    fn run(self, home: &Path) {
+        if let Some(old) = self.config {
+            let _ = Config::change(home, |config| *config = old);
+        }
+        if let Some(old) = self.status {
+            let _ = Status::change(home, |status| *status = old);
+        }
+        if let (Some(name), Ok(keychain)) = (self.secret, keychain::open(home)) {
+            let _ = keychain.delete(&name);
+        }
+        for (from, to) in self.moved.iter().rev() {
+            let _ = rename_soon(to, from);
+        }
+    }
+}
+
+/// Another program does not let go of a file of the old brain.
+fn in_use(home: &Path, error: &io::Error) -> ApiError {
+    ApiError::file(home, error).hint(
+        "Close the AI agents that are running, because they may still use the old brain. Then try \
+         again.",
+    )
 }
 
 /// The name of this computer in its system settings.
@@ -210,11 +326,13 @@ impl Inner {
     }
 
     /// Whether a brain may be set up here. If this computer was removed from its old one, or if
-    /// the old one can't be opened and the person wants to go on without it, then it may. In any
-    /// other case an existing brain is never touched.
+    /// the others listen to a copy of it, or if the old one can't be opened and the person wants
+    /// to go on without it, then it may. In any other case an existing brain is never touched.
     fn may_set_up(&self, put_aside: bool) -> Answer<()> {
         match hold(&self.brain).open() {
-            Ok((opened, _)) if is_member(&opened.store) => Err(StoreError::Exists.into()),
+            Ok((opened, _)) if is_member(&opened.store) && !is_twin(&opened.store)? => {
+                Err(StoreError::Exists.into())
+            }
             Ok(_) | Err(Closed::New) => Ok(()),
             Err(Closed::Locked(_) | Closed::Damaged(_)) if put_aside => Ok(()),
             Err(closed) => Err(closed.into()),
@@ -254,93 +372,108 @@ impl Inner {
         }
     }
 
-    /// The new brain takes the place of the old one, which is put aside. If that does not work,
-    /// both are where they were.
-    fn move_in(&self, room: &Room) -> Answer<()> {
-        let room = &room.path;
+    /// The new brain gets its place and its settings, and the old one is put aside. If any part of
+    /// this does not work, everything is as it was, and the new brain is still in its room.
+    ///
+    /// `may_go` is asked right before the last step. Returns whether the brain has moved in.
+    fn move_in(&self, room: &Room, begin: &Begin, may_go: impl FnOnce() -> bool) -> Answer<bool> {
         let home = &self.places.home;
         let mut access = hold(&self.brain);
         access.close();
         let aside = home.join(format!("old-{}", now_ms()));
-        let mut moved = Vec::new();
-        let result = (|| {
-            if PARTS.iter().any(|name| home.join(name).exists()) {
-                files::private_dir(&aside)?;
-            }
-            // The key and the changes of different brains are never there together, and only the
-            // changes make the brain exist.
-            let old = PARTS.map(|name| (home.join(name), aside.join(name)));
-            let new = ["device.json", "vault"].map(|name| (room.join(name), home.join(name)));
-            for (from, to) in old.into_iter().chain(new) {
-                if from.exists() {
-                    rename_soon(&from, &to)?;
-                    moved.push((from, to));
-                }
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            for (from, to) in moved.iter().rev() {
-                let _ = fs::rename(to, from);
-            }
+        let mut undo = Undo::default();
+        let result = self.try_to_move_in(&room.path, begin, &aside, may_go, &mut undo);
+        if !matches!(result, Ok(true)) {
+            undo.run(home);
+            let _ = fs::remove_file(aside.join(NOTES));
             let _ = fs::remove_dir(&aside);
+            return result;
         }
-        result.map_err(|e: io::Error| {
-            ApiError::file(home, &e).hint(
-                "Close the AI agents that are running, because they may still use the old brain. \
-                 Then try again.",
-            )
-        })
+        // Nobody knows any more what this password is for.
+        let old = undo.config.and_then(|config| config.place_secret);
+        if let (Some(name), Ok(keychain)) = (old, keychain::open(home)) {
+            let _ = keychain.delete(&name);
+        }
+        self.signal.changed();
+        result
     }
 
-    /// Start with the settings of a new brain. How the app looks stays as it is. `news` are
-    /// computers that the person has not heard of.
-    fn begin(
+    fn try_to_move_in(
         &self,
-        copy: Option<(Place, Option<Zeroizing<String>>)>,
-        kit_saved: bool,
-        news: &BTreeSet<DeviceId>,
-    ) -> Answer<()> {
+        room: &Path,
+        begin: &Begin,
+        aside: &Path,
+        may_go: impl FnOnce() -> bool,
+        undo: &mut Undo,
+    ) -> Answer<bool> {
         let home = &self.places.home;
-        // Everybody else who is there now is known.
-        let mut access = hold(&self.brain);
-        access.close();
-        let now = access.open().ok();
-        let mut known_keys =
-            now.map(|(brain, _)| KnownKeys::all_of(&brain.store.state().membership));
-        drop(access);
-        if let Some(known) = &mut known_keys {
-            known.computers.retain(|id| !news.contains(id));
+        if PARTS.iter().any(|name| home.join(name).exists()) {
+            let notes = home.join(NOTES);
+            let copy = || match notes.exists() {
+                true => fs::copy(&notes, aside.join(NOTES)).map(|_| ()),
+                false => Ok(()),
+            };
+            let made = files::private_dir(aside).and_then(|()| copy());
+            made.map_err(|e| in_use(home, &e))?;
         }
-        let (place, name) = match copy {
-            Some((place, secret)) => (Some(place), self.keep_secret(secret)?),
-            None => (None, None),
-        };
-        Config::change(home, |config| {
-            *config = Config {
-                place,
-                place_secret: name,
-                kit_saved,
-                known_keys,
+        // The key and the changes of different brains are never there together, and only the
+        // changes make the brain exist. So they come last.
+        for name in PARTS {
+            undo.rename(home.join(name), aside.join(name), home)?;
+        }
+        undo.rename(room.join("device.json"), home.join("device.json"), home)?;
+        undo.secret = self.keep_secret(begin.secret.clone())?;
+        let place_secret = undo.secret.clone();
+        // How the app looks stays as it is.
+        let old = Config::change(home, |config| {
+            let new = Config {
+                place: begin.place.clone(),
+                place_secret,
+                kit_saved: begin.kit_saved,
+                known_keys: begin.known_keys.clone(),
                 theme: config.theme,
                 language: config.language.clone(),
                 ..Config::default()
             };
+            std::mem::replace(config, new)
         })?;
-        Status::change(home, |status| *status = Status::default())?;
-        self.signal.changed();
-        Ok(())
+        undo.config = Some(old);
+        undo.status = Some(Status::change(home, std::mem::take)?);
+        if !may_go() {
+            return Ok(false);
+        }
+        undo.rename(room.join("vault"), home.join("vault"), home)?;
+        Ok(true)
+    }
+
+    /// There is only one way to set up this computer at a time. Whatever was begun before is given
+    /// up.
+    fn give_up_others(&self) {
+        *hold(&self.recovering) = None;
+        let talk = hold(&self.join_talk).clone();
+        if let Some(talk) = talk {
+            // If it is too late for that, the brain is here.
+            let _ = self.stop_joining(&talk);
+        }
+        if let Ok(mut joining) = self.joining.try_lock() {
+            *joining = None;
+        }
     }
 
     pub(crate) fn setup_create(&self, request: CreateRequest) -> Answer<NewKitAnswer> {
         needs_name(&request.computer_name)?;
-        *hold(&self.recovering) = None;
+        self.give_up_others();
         let room = self.room(SETUP_WAIT, request.put_aside)?;
         let keychain = keychain::open(&self.places.home)?;
         let (opened, key) = setup::create(&room.path, &*keychain, &request.computer_name)?;
+        let begin = Begin {
+            place: None,
+            secret: None,
+            kit_saved: false,
+            known_keys: Some(known_in(&opened)),
+        };
         drop(opened);
-        self.move_in(&room)?;
-        self.begin(None, false, &BTreeSet::new())?;
+        self.move_in(&room, &begin, || true)?;
         let kit = Kit::of(&key, &setup::clean_computer_name(&request.computer_name));
         *hold(&self.kit) = Some(NewKit::first(key));
         Ok(NewKitAnswer { kit })
@@ -352,19 +485,20 @@ impl Inner {
         let key = read_key(&request.key)?;
         let home = &self.places.home;
         let place = place::settle(request.place, &self.places)?;
+        self.give_up_others();
         let mut slot = hold(&self.recovering);
-        *slot = None;
         let room = self.room(SETUP_WAIT, request.put_aside)?;
         let remote = open_existing(&place, request.secret.clone(), home)?;
         let keychain = keychain::open(home)?;
         let recovery = Recovery::open(&room.path, &*keychain, &*remote, &key)?;
 
-        let store = recovery.store();
+        let store = recovery.store().ok_or(SetupError::Changed)?;
         let members = &store.state().membership.members;
         let missing = recovery.missing().iter().filter_map(|id| members.get(id));
         let mut answer = Recoverable {
             computers: computers_of(store),
             missing: missing.map(|member| member.name.clone()).collect(),
+            incomplete: recovery.is_incomplete(),
         };
         answer.computers.retain(|computer| !computer.removed);
         *slot = Some(Recovering {
@@ -380,7 +514,7 @@ impl Inner {
     }
 
     /// The person has said which computers are lost. If this does not work, for example because
-    /// the network fails, it can be asked for once more.
+    /// the network fails, it can be asked for once more, also with other answers.
     pub(crate) fn setup_recover(&self, request: RecoverRequest) -> Answer<()> {
         needs_name(&request.computer_name)?;
         let mut slot = hold(&self.recovering);
@@ -394,16 +528,32 @@ impl Inner {
         let gone = gone.ok_or_else(ApiError::not_found)?;
         // Maybe the brain that is here works again.
         self.may_set_up(open.put_aside)?;
-        open.recovery
-            .finish(&*open.remote, &request.computer_name, &gone)?;
-        let store = open.recovery.store();
-        let news = store.state().membership.members.keys();
-        let news = news.filter(|id| *id != store.me() && !open.asked.contains(id));
-        let news: BTreeSet<DeviceId> = news.cloned().collect();
-        self.move_in(&open.room)?;
-        let copy = (open.place.clone(), open.secret.take());
+        let keychain = keychain::open(&self.places.home)?;
+        let name = &request.computer_name;
+        let result = open.recovery.finish(&*keychain, &*open.remote, name, &gone);
+        let store = match result {
+            Ok(store) => store,
+            Err(error) => {
+                if matches!(error, SetupError::Changed) {
+                    // The person has to look at everything once more.
+                    *slot = None;
+                }
+                return Err(error.into());
+            }
+        };
+        let mut known = KnownKeys::all_of(&store.state().membership);
+        // The person has not heard of the others.
+        let is_known = |id: &DeviceId| id == store.me() || open.asked.contains(id);
+        known.computers.retain(is_known);
+        let begin = Begin {
+            place: Some(open.place.clone()),
+            secret: open.secret.clone(),
+            kit_saved: true,
+            known_keys: Some(known),
+        };
+        self.move_in(&open.room, &begin, || true)?;
         *slot = None;
-        self.begin(Some(copy), true, &news)
+        Ok(())
     }
 
     pub(crate) fn setup_join_start(&self, request: JoinRequest) -> Answer<()> {
@@ -417,78 +567,148 @@ impl Inner {
         })?;
         let home = &self.places.home;
         let place = place::settle(request.place, &self.places)?;
-        *hold(&self.recovering) = None;
+        self.give_up_others();
         self.may_set_up(request.put_aside)?;
         let remote = open_existing(&place, request.secret.clone(), home)?;
-        let join = Join {
-            joining: Joining::new(code, &request.computer_name),
-            place,
-            secret: request.secret,
+        let joining = Joining::new(code, &request.computer_name);
+        let talk = Arc::new(JoinTalk {
             remote,
-            put_aside: request.put_aside,
-            end: None,
-        };
+            stop: joining.stop(),
+            until: now_ms() + VALID_MS,
+            now: Mutex::new(JoinNow {
+                state: JoinState {
+                    state: JoinHow::Waiting,
+                    check: None,
+                },
+                is_moving_in: false,
+            }),
+        });
         let mut slot = hold(&self.joining);
-        *hold(&self.joining_seen) = Some(join.state("waiting"));
-        *slot = Some(join);
+        *slot = Some(Join {
+            joining,
+            put_aside: request.put_aside,
+            begin: Begin {
+                place: Some(place),
+                secret: request.secret,
+                kit_saved: true,
+                known_keys: None,
+            },
+            arrived: None,
+            talk: Arc::clone(&talk),
+        });
+        *hold(&self.join_talk) = Some(talk);
         Ok(())
     }
 
     /// Each question of the screens also does the next step. That can take a while, so others
     /// that ask in the meantime get an answer at once.
     pub(crate) fn setup_join_status(&self) -> Answer<JoinState> {
-        let Ok(mut slot) = self.joining.try_lock() else {
-            return hold(&self.joining_seen).clone().ok_or_else(not_joining);
-        };
-        let join = slot.as_mut().ok_or_else(not_joining)?;
-        let state = self.join_step(join)?;
-        *hold(&self.joining_seen) = Some(state.clone());
-        Ok(state)
+        let talk = hold(&self.join_talk).clone().ok_or_else(not_joining)?;
+        if let Ok(mut slot) = self.joining.try_lock()
+            && let Some(join) = slot.as_mut().filter(|j| Arc::ptr_eq(&j.talk, &talk))
+        {
+            self.join_step(join)?;
+        }
+        Ok(talk.state())
     }
 
     /// What the person says after they have compared the numbers of both computers.
     pub(crate) fn setup_join_answer(&self, answer: Compared) -> Answer<()> {
-        let mut slot = hold(&self.joining);
-        let join = slot.as_mut().filter(|join| join.end.is_none());
-        let join = join.ok_or_else(not_joining)?;
+        let talk = hold(&self.join_talk).clone().ok_or_else(not_joining)?;
         if !answer.yes {
-            join.end = Some("refused");
-            // Here it is over in any case. If this does not arrive, the person can still say no on
-            // the other computer.
-            let _ = join.joining.stop(&*join.remote);
-            return Ok(());
+            return self.stop_joining(&talk);
         }
+        let mut slot = hold(&self.joining);
+        let join = slot.as_mut().filter(|j| Arc::ptr_eq(&j.talk, &talk));
+        let join = join.filter(|_| talk.is_open()).ok_or_else(not_joining)?;
         check_number(answer.check.as_deref(), join.joining.number())?;
         join.joining.say_yes(&answer.check.unwrap_or_default());
         Ok(())
     }
 
-    fn join_step(&self, join: &mut Join) -> Answer<JoinState> {
-        if let Some(state) = join.end {
-            return Ok(join.state(state));
-        }
-        // Maybe a brain was set up in another way in the meantime.
-        let room = match self.room(Duration::ZERO, join.put_aside) {
-            Err(e) if e.code == Code::Busy => return Ok(join.state("waiting")),
-            other => other?,
-        };
-        let keychain = keychain::open(&self.places.home)?;
-        let state = match join.joining.step(&room.path, &*keychain, &*join.remote)? {
-            Step::Waiting => return Ok(join.state("waiting")),
-            Step::Compare => return Ok(join.state("asking")),
-            Step::Done(opened) => {
-                drop(opened);
-                self.move_in(&room)?;
-                let copy = (join.place.clone(), join.secret.take());
-                self.begin(Some(copy), true, &BTreeSet::new())?;
-                "ready"
+    /// The person said no. After that, the brain does not get its place here, unless it has it
+    /// already.
+    fn stop_joining(&self, talk: &Arc<JoinTalk>) -> Answer<()> {
+        let mut step = None;
+        loop {
+            let mut now = hold(&talk.now);
+            if now.is_moving_in && step.is_none() {
+                drop(now);
+                // This comes to its end soon, and then it is clear. No other step begins before
+                // that.
+                step = Some(hold(&self.joining));
+                continue;
             }
-            Step::Refused => "refused",
-            Step::Expired => "expired",
-        };
-        join.end = Some(state);
-        Ok(join.state(state))
+            if now.state.state == JoinHow::Ready {
+                return Err(
+                    ApiError::new(Code::Exists, "This computer was added already.").hint(
+                        "If you don't want that, remove it in the list of computers on your other \
+                         computer.",
+                    ),
+                );
+            }
+            if !now.is_open() {
+                return Ok(());
+            }
+            now.set(JoinHow::Refused, None);
+            break;
+        }
+        drop(step);
+        // Here it is over in any case. If this never arrives, the person can still say no on the
+        // other computer.
+        let talk = Arc::clone(talk);
+        pass_on(talk.until, move || talk.stop.tell(&*talk.remote).is_ok());
+        Ok(())
     }
+
+    fn join_step(&self, join: &mut Join) -> Answer<()> {
+        let talk = Arc::clone(&join.talk);
+        if talk.is_open() && join.arrived.is_none() {
+            // Maybe a brain was set up in another way in the meantime.
+            let room = match self.room(Duration::ZERO, join.put_aside) {
+                Err(e) if e.code == Code::Busy => return Ok(()),
+                other => other?,
+            };
+            let keychain = keychain::open(&self.places.home)?;
+            let step = join.joining.step(&room.path, &*keychain, &*talk.remote)?;
+            match step {
+                Step::Waiting => talk.set(JoinHow::Waiting, join.joining.number()),
+                Step::Compare => talk.set(JoinHow::Asking, join.joining.number()),
+                Step::Refused => talk.set(JoinHow::Refused, None),
+                Step::Expired => talk.set(JoinHow::Expired, None),
+                Step::Done(opened) => {
+                    join.begin.known_keys = Some(known_in(&opened));
+                    join.arrived = Some(room);
+                }
+            }
+        }
+        if !talk.is_open() {
+            // Nothing stays here of a brain that the person does not want.
+            join.arrived = None;
+        }
+        let Some(room) = &join.arrived else {
+            return Ok(());
+        };
+        let result = self.move_in(room, &join.begin, || talk.begin_to_move());
+        let mut now = hold(&talk.now);
+        now.is_moving_in = false;
+        if result? {
+            now.set(JoinHow::Ready, None);
+        }
+        drop(now);
+        // Either it has its place, or nobody wants it.
+        join.arrived = None;
+        if talk.state().state == JoinHow::Ready {
+            join.begin.secret = None;
+            join.joining.clean_up(&*talk.remote);
+        }
+        Ok(())
+    }
+}
+
+/// Everybody who can open this brain now, because the person knows about them.
+fn known_in(opened: &Opened) -> KnownKeys {
+    KnownKeys::all_of(&opened.store.state().membership)
 }
 
 fn not_joining() -> ApiError {

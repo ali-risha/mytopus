@@ -172,6 +172,16 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
                     .into(),
                 "If you share this storage with somebody, change its password.",
             ),
+            Alarm::Withdrawn(name) => (
+                "warn",
+                format!(
+                    "“{name}” was let in, but adding it was stopped before it was complete. It is \
+                     shut out again."
+                ),
+                "If you still want to add it, start again with a new code. If the numbers on the \
+                 two computers were not the same, somebody else could have seen your memory. Then \
+                 change the password of your storage.",
+            ),
         };
         list.push(Notice {
             can_close: true,
@@ -345,7 +355,14 @@ impl Inner {
                 let name = |id: &str| self.known.name(&config, id);
                 let membership = &store.state().membership;
                 state.notices = match &config.known_keys {
-                    Some(known) => newcomers(known, membership),
+                    Some(known) => {
+                        // The person is looking at this one right now.
+                        let guest = self.present_guest();
+                        let guest = guest.map(|id| format!("{COMPUTER}{id}"));
+                        let mut list = newcomers(known, membership);
+                        list.retain(|notice| Some(&notice.id) != guest.as_ref());
+                        list
+                    }
                     // The settings were damaged, and nobody knows any more what was in them.
                     None => {
                         let all = Some(KnownKeys::all_of(membership));

@@ -128,10 +128,12 @@ pub(crate) struct Inner {
     /// The brain in the storage was opened with the recovery kit.
     recovering: Mutex<Option<setup::Recovering>>,
     joining: Mutex<Option<setup::Join>>,
-    /// What was last known about it, for those who ask while the next step is on its way.
-    joining_seen: Mutex<Option<setup::JoinState>>,
-    adding: Mutex<Option<computers::Adding>>,
-    adding_seen: Mutex<Option<computers::AddState>>,
+    /// What everybody can use of it while the next step is on its way.
+    join_talk: Mutex<Option<Arc<setup::JoinTalk>>>,
+    /// Codes for other computers, the newest one last.
+    adding: Mutex<Vec<computers::Adding>>,
+    /// What everybody can use of the newest one while a yes is on its way.
+    added: Mutex<Option<Arc<computers::Talk>>>,
     /// Chats that could not be read the last time: the agent and its name for the chat.
     unreadable: Mutex<BTreeSet<(String, String)>>,
     seen: Mutex<state::Seen>,
@@ -175,9 +177,9 @@ impl App {
             kit: Mutex::default(),
             recovering: Mutex::default(),
             joining: Mutex::default(),
-            joining_seen: Mutex::default(),
+            join_talk: Mutex::default(),
             adding: Mutex::default(),
-            adding_seen: Mutex::default(),
+            added: Mutex::default(),
             unreadable: Mutex::default(),
             seen: Mutex::default(),
             signal: worker::Signal::default(),
@@ -228,6 +230,9 @@ impl App {
         // Don't leave a brain here that the person has not decided about.
         if let Ok(mut recovering) = self.inner.recovering.try_lock() {
             *recovering = None;
+        }
+        if let Ok(mut joining) = self.inner.joining.try_lock() {
+            *joining = None;
         }
     }
 }
@@ -348,7 +353,7 @@ impl Inner {
             "computers.list" => ask(params, |Empty {}| self.computers_list()),
             "computers.add_start" => ask(params, |Empty {}| self.computers_add_start()),
             "computers.add_status" => ask(params, |Empty {}| self.computers_add_status()),
-            "computers.add_answer" => done(params, |p| self.computers_add_answer(p)),
+            "computers.add_answer" => ask(params, |p| self.computers_add_answer(p)),
             "computers.remove" => done(params, |p: OneId| self.computers_remove(&p.id)),
             "recovery.new" => ask(params, |Empty {}| self.recovery_new()),
             "recovery.confirm" => done(params, |p| self.recovery_confirm(p)),
