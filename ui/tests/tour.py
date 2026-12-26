@@ -61,7 +61,7 @@ def phase(name):
 def trouble(app):
     app.program.kit_saved = False
     app.program.copy_problem = {"code": "refused", "message": "OneDrive did not let us in.", "hint": "Sign in to OneDrive again."}
-    app.program.notices = [{"id": "n1", "level": "warn", "message": "A file in the brain folder can't be read: notes.md", "hint": "Open the file and look for the mistake."}]
+    app.program.notices = [{"id": "n1", "level": "warn", "message": "A file in the brain folder can't be read: notes.md", "hint": "Open the file and look for the mistake.", "can_close": False}]
 
 
 def something_deleted(app):

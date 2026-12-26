@@ -140,7 +140,7 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   connections/<agent>.json, backups/<agent>/..., used/<agent>
   bin/                   the program that agents start
   storage/               what a storage needs itself, for example the known SSH servers
-  removed-<time>/        what was here before this device was added again
+  old-<time>/            what was here before this device was set up again
   *.lock, worker, wake   so that several mytopus processes work together
   desktop.json, webview/ of the desktop app
 ```

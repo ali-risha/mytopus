@@ -147,8 +147,8 @@ def test_before_the_first_copy(open_app, place, copied, problem, text):
 def test_notices_of_the_program(open_app):
     def prepare(app):
         app.program.notices = [
-            {"id": "a", "level": "warn", "message": "The file “Roses” can't be read.", "hint": "Look at it in your brain folder."},
-            {"id": "b", "level": "info", "message": "Your skills are up to date again.", "hint": None},
+            {"id": "a", "level": "warn", "message": "The file “Roses” can't be read.", "hint": "Look at it in your brain folder.", "can_close": False},
+            {"id": "b", "level": "info", "message": "Your skills are up to date again.", "hint": None, "can_close": False},
         ]
 
     app = open_app(prepare=prepare)

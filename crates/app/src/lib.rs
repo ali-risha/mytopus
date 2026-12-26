@@ -273,6 +273,7 @@ impl Inner {
     fn call(&self, method: &str, params: Value) -> Answer<Value> {
         match method {
             "state" => ask(params, |Empty {}| self.state()),
+            "notices.close" => done(params, |p| self.notices_close(p)),
 
             "setup.look" => ask(params, |Empty {}| self.setup_look()),
             "setup.create" => ask(params, |p| self.setup_create(p)),

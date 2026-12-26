@@ -9,11 +9,13 @@ use mytopus_core::ids::DeviceId;
 use serde::{Deserialize, Serialize};
 
 use crate::brain::{Closed, check_member};
-use crate::config::{Config, Status, Theme};
+use crate::config::{Alarm, Config, Status, Theme};
 use crate::error::{Answer, ApiError};
 use crate::place::label;
 use crate::{Inner, hold};
 
+/// The id of the notice about damaged settings.
+const SETTINGS: &str = "settings";
 /// More problems with files than this are only counted.
 const MAX_FILES: usize = 5;
 
@@ -51,6 +53,14 @@ struct Notice {
     level: &'static str,
     message: String,
     hint: Option<String>,
+    /// It stays until the person says that they have seen it.
+    can_close: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseRequest {
+    id: String,
 }
 
 /// What the screens saw last. When something is different, the number rises.
@@ -83,6 +93,7 @@ fn notice(id: &str, level: &'static str, message: String, hint: Option<&str>) ->
         level,
         message,
         hint: hint.map(Into::into),
+        can_close: false,
     }
 }
 
@@ -101,16 +112,26 @@ fn stamp(path: &Path) -> String {
 /// Everything the person should know, the worst first.
 fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String) -> Vec<Notice> {
     let mut list = Vec::new();
-    for name in &status.twice {
-        list.push(notice(
-            &format!("twice:{name}"),
-            "problem",
-            format!("The computer “{name}” seems to exist twice."),
-            Some(
+    for alarm in &status.alarms {
+        let (level, message, hint) = match alarm {
+            Alarm::Twice(name) => (
+                "problem",
+                format!("The computer “{name}” seems to exist twice."),
                 "This happens when the data folder of Mytopus was copied or restored from a \
                  backup. Remove this computer in the list of computers, then add it again.",
             ),
-        ));
+            Alarm::Refused => (
+                "warn",
+                "Somebody put changes into the storage that are not from your computers. Mytopus \
+                 ignored them."
+                    .into(),
+                "If you share this storage with somebody, change its password.",
+            ),
+        };
+        list.push(Notice {
+            can_close: true,
+            ..notice(&alarm.id(), level, message, Some(hint))
+        });
     }
     if status.no_key {
         list.push(notice(
@@ -126,14 +147,20 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
         ));
     }
     if config.was_reset {
-        list.push(notice(
-            "settings",
-            "problem",
-            "The settings of Mytopus on this computer were damaged, so they start from the \
-             beginning again. Your brain is not affected."
-                .into(),
-            Some("Choose the place for the encrypted copy again, and connect your agents again."),
-        ));
+        list.push(Notice {
+            can_close: true,
+            ..notice(
+                SETTINGS,
+                "problem",
+                "The settings of Mytopus on this computer were damaged, so they start from the \
+                 beginning again. Your brain is not affected."
+                    .into(),
+                Some(
+                    "Choose the place for the encrypted copy again, and connect your agents \
+                     again. If you want to approve things on each computer, switch that on again.",
+                ),
+            )
+        });
     }
     for part in &status.broken {
         let doing = part.doing();
@@ -169,16 +196,7 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
         let message = format!("{more} more files in the brain folder need your attention.");
         list.push(notice("files", "warn", message, None));
     }
-    if status.refused > 0 {
-        list.push(notice(
-            "refused",
-            "warn",
-            "Somebody put changes into the storage that are not from your computers. Mytopus \
-             ignored them."
-                .into(),
-            Some("If you share this storage with somebody, change its password."),
-        ));
-    }
+
     for (id, problem) in &status.agents {
         let mut one = from_problem(&format!("agent:{id}"), "warn", problem);
         one.message = format!("{}: {}", agent_name(id), one.message);
@@ -284,6 +302,7 @@ impl Inner {
             }
             Err(Closed::Locked(e)) => Some(("locked", e)),
             Err(Closed::Newer(e)) => Some(("newer", e)),
+            Err(Closed::Damaged(e)) => Some(("damaged", e)),
             Err(Closed::Broken(e)) => return Err(e),
         };
         drop(access);
@@ -300,6 +319,17 @@ impl Inner {
         }
         state.revision = seen.revision;
         Ok(state)
+    }
+
+    /// The person has seen a notice. It comes back if it happens again.
+    pub(crate) fn notices_close(&self, request: CloseRequest) -> Answer<()> {
+        let home = &self.places.home;
+        if request.id == SETTINGS {
+            Config::change(home, |config| config.was_reset = false)?;
+        }
+        Status::change(home, |status| {
+            status.alarms.retain(|alarm| alarm.id() != request.id);
+        })
     }
 
     pub(crate) fn settings_get(&self) -> Answer<Settings> {

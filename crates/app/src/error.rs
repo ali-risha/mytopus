@@ -119,7 +119,14 @@ impl From<StoreError> for ApiError {
                 Self::new(Code::NotReady, message).hint("Set up Mytopus in the app first.")
             }
             StoreError::Exists => Self::new(Code::Exists, message),
-            StoreError::Damaged(_) => Self::new(Code::Internal, message).hint(
+            StoreError::Damaged(path) => Self::new(
+                Code::Internal,
+                format!(
+                    "The brain on this computer is damaged. This file can't be read: {}.",
+                    path.display()
+                ),
+            )
+            .hint(
                 "Your other computers and the encrypted copy are not affected. You can set up \
                  this computer again from there.",
             ),
