@@ -790,6 +790,8 @@ fn a_computer_that_can_not_hear_of_its_removal_says_so() {
         place,
         ..
     } = &three;
+    let last_copy = || laptop.state()["copy"]["last"].as_i64().unwrap();
+    let before = last_copy();
     new_kit(desk);
     let kit = new_kit(desk);
     remove(desk, "Laptop");
@@ -802,6 +804,10 @@ fn a_computer_that_can_not_hear_of_its_removal_says_so() {
     );
     assert_eq!(laptop.titles(), ["Journey", "Tea"]);
     assert!(!says_so(laptop), "a cloud drive could still be copying");
+    assert_eq!(last_copy(), before);
+    let again = json!({"key": kit, "place": place});
+    let refused = laptop.fail("setup.recover_open", again.clone());
+    assert_eq!(refused.code, Code::Exists);
 
     // The laptop does not know this kit. That does not mean that it is an old one.
     let refused = laptop.fail("recovery.test", json!({"key": kit}));
@@ -829,9 +835,14 @@ fn a_computer_that_can_not_hear_of_its_removal_says_so() {
     an_hour_later(laptop, "locked");
     laptop.app.work_once();
     assert!(says_so(laptop));
+    assert_eq!(last_copy(), before);
+    laptop.ask("setup.recover_open", again);
     laptop.ask("notices.close", json!({"id": "no-key"}));
     laptop.app.work_once();
-    assert!(!says_so(laptop), "the person knows it");
+    assert!(
+        !says_so(laptop) && last_copy() > before,
+        "the person knows it"
+    );
     // Something else arrives that it can't read either.
     desk.save("fact", "Even later", "Neither this.");
     desk.app.work_once();
