@@ -55,11 +55,13 @@ impl ChatReader for ClaudeCode {
             return Ok(Vec::new());
         };
         // Folders inside a project belong to subagents and large tool outputs.
-        let chats = files::folders(files::entries(&projects))
+        let entries: Vec<_> = files::folders(files::entries(&projects))
             .flat_map(|project| files::entries(&project.path))
             .filter(|entry| !entry.is_folder)
-            .filter_map(|entry| files::chat(session_of(&entry.name)?, &entry.path));
-        Ok(files::newest(chats.collect()))
+            .collect();
+        Ok(files::newest(files::find(&entries, |entry| {
+            files::chat(session_of(&entry.name)?, &entry.path)
+        })))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {

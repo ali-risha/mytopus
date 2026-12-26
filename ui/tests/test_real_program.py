@@ -4,12 +4,16 @@ Build it first with `cargo build -p mytopus --example try_the_screens`. `MYTOPUS
 built program. Everything happens in temporary folders, never in the files of the person.
 """
 
+import http.client
 import json
 import os
+import random
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -205,6 +209,7 @@ def test_several_computers(start, tmp_path):
     phone.ask("copy.now")
     phone.until(lambda: phone.ask("state")["phase"] == "removed", "the phone is out")
     assert phone.refused("items.list") == "not_allowed"
+    assert phone.ask("agents.disconnect_all") == {"problems": []}
     desk.ask("copy.set", place=None)
     assert not desk.ask("state")["copy"]["on"]
 
@@ -248,8 +253,140 @@ def test_agents(start):
     assert not (desk.folder / "user" / ".agents").exists()
 
 
+def test_chats(start):
+    """An invented chat with Claude Code: saved, found, continued in another agent, moved and erased."""
+    desk = start("desk")
+    chat, other = "7d0f3c52-1111-4222-8333-444455556666", "7d0f3c52-1111-4222-8333-000000000000"
+    token = "ghp_" + "a1B2c3D4e5F6" * 3
+    cover = {"sessionId": chat, "cwd": str(desk.folder / "bakery"), "isSidechain": False, "version": "2.1.0"}
+    said = [("user", f"Bake a marzipan cake. The token is {token}."), ("assistant", "It is in the oven.")]
+    lines = [
+        {
+            **cover,
+            "type": role,
+            "uuid": f"m-{number}",
+            "parentUuid": None if number == 0 else f"m-{number - 1}",
+            "timestamp": f"2026-05-01T08:00:0{number}.000Z",
+            "message": {"role": role, "content": text if role == "user" else [{"type": "text", "text": text}]},
+        }
+        for number, (role, text) in enumerate(said)
+    ]
+    text = "".join(json.dumps(line) + "\n" for line in lines)
+    desk.write(f".claude/projects/bakery/{chat}.jsonl", text)
+    desk.ask("setup.create", computer_name="Desk")
+    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+    stamp = desk.ask("agents.preview", id="claude-code", options=everything)["stamp"]
+    desk.ask("agents.connect", id="claude-code", options=everything, stamp=stamp)
+    assert desk.refused("chats.bring_in") == "invalid"  # nothing is saved before the person has chosen it
+    desk.ask("areas.save", id="personal", title="Personal", chats="full")
+    desk.ask("areas.save", title="Kitchen", chats="summaries")
+    assert desk.ask("chats.list")["total"] == 0
+    assert desk.ask("chats.bring_in") == {"added": 1}
+
+    found = desk.ask("chats.list", query="marzipan")
+    assert found["total"] == 1
+    one = found["chats"][0]["id"]
+    whole = desk.ask("chats.get", id=one)
+    assert [m["role"] for m in whole["messages"]] == ["person", "agent"]
+    assert "marzipan" in whole["messages"][0]["text"] and token not in json.dumps(whole)
+    going_on = desk.ask("chats.continue", id=one)["text"]
+    assert "marzipan" in going_on and "It is in the oven." in going_on and token not in going_on
+    desk.ask("chats.move", ids=[one], area="kitchen")
+    assert desk.ask("chats.list", area="kitchen")["total"] == 1
+
+    # A new chat is saved without asking for it. Its area only keeps a summary.
+    desk.ask("areas.save", id="kitchen", title="Kitchen", chats="summaries", folders=[str(desk.folder / "bakery")])
+    desk.write(f".claude/projects/bakery/{other}.jsonl", text.replace(chat, other).replace("marzipan", "poppy"))
+    assert desk.ask("chats.bring_in") == {"added": 1}
+    summary = desk.ask("chats.list", query="poppy", area="kitchen")["chats"][0]
+    assert summary["only_summary"] is True
+    desk.ask("chats.erase", id=one)
+    assert desk.refused("chats.get", id=one) == "not_found"
+    assert desk.ask("chats.bring_in") == {"added": 0}  # what was erased never comes back
+    assert (desk.folder / "user" / ".claude" / "projects" / "bakery" / f"{chat}.jsonl").is_file()
+    desk.process.kill()  # it keeps some of its files locked
+    desk.process.wait()
+    for file in (desk.folder / "home").rglob("*"):
+        assert not file.is_file() or token.encode() not in file.read_bytes()
+
+
+def test_crashes(start, tmp_path):
+    """The program is killed again and again while it saves. What it has confirmed is still there afterwards."""
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    desk = start("desk")
+    desk.ask("setup.create", computer_name="Desk")
+    desk.ask("copy.set", place={"type": "folder", "path": str(storage)})
+    chance = random.Random(4)
+    confirmed = {}
+    for round_number in range(12):
+        stop = threading.Timer(chance.uniform(0.05, 1.5), desk.process.kill)
+        stop.start()
+        try:
+            for number in range(1000):
+                title, text = f"Fact {round_number}-{number}", f"Text {number}. " * chance.randrange(1, 400)
+                one = desk.ask("items.save", kind="fact", area="personal", title=title, text=text)["id"]
+                confirmed[one] = text.strip()
+        except (OSError, http.client.HTTPException):
+            pass  # that was the crash
+        stop.join()
+        desk.process.wait()
+        desk = start("desk")
+        assert desk.ask("state")["phase"] == "ready"
+    assert len(confirmed) > 12
+    for one, text in confirmed.items():
+        assert desk.ask("items.get", id=one)["text"].strip() == text
+
+    # Everything also arrives in the brain folder and in the copy.
+    facts = desk.folder / "user" / "Mytopus" / "personal" / "facts"
+    total = desk.ask("items.list")["total"]
+    desk.until(lambda: len(list(facts.glob("*.md"))) == total, "every fact has its file")
+    desk.ask("copy.now")
+    desk.until(lambda: desk.ask("state")["copy"]["problem"] is None and desk.ask("state")["copy"]["last"], "a copy")
+    kit = desk.ask("recovery.new")["kit"]
+    desk.ask("recovery.confirm", typed=kit["key"][-6:])
+    desk.ask("copy.now")
+    laptop = start("laptop")
+    place = {"type": "folder", "path": str(storage)}
+    laptop.until(lambda: restored(laptop, kit["key"], place), "the new kit is in the copy")
+    laptop.until(lambda: (laptop.ask("copy.now"), laptop.ask("items.list")["total"] == total)[1], "all facts")
+
+
+def restored(computer, key, place):
+    try:
+        computer.ask("setup.recover", key=key, place=place, computer_name="Laptop")
+    except Refused as problem:
+        assert problem.code == "wrong"
+        return False
+    return True
+
+
+def test_two_programs_with_the_same_brain(start):
+    """The app and a page in the browser, for example. Both save at the same moment."""
+    one = start("desk")
+    one.ask("setup.create", computer_name="Desk")
+    two = start("desk")
+
+    def save(program, name):
+        for number in range(25):
+            program.ask("items.save", kind="fact", area="personal", title=f"{name} {number}", text="Something.")
+
+    with ThreadPoolExecutor() as pool:
+        for done in [pool.submit(save, one, "One"), pool.submit(save, two, "Two")]:
+            done.result()
+    for program in (one, two):
+        assert program.ask("items.list")["total"] == 50
+    facts = one.folder / "user" / "Mytopus" / "personal" / "facts"
+    one.until(lambda: len(list(facts.glob("*.md"))) == 50, "every fact has its file")
+    # The one that does the work in the background ends. The other one goes on with it.
+    one.process.kill()
+    one.process.wait()
+    two.ask("items.save", kind="fact", area="personal", title="Later", text="Something.")
+    two.until(lambda: (facts / "later.md").is_file(), "the other program goes on")
+
+
 def test_every_method_was_used():
-    """Without `open`, which shows a folder on the screen, and what needs a chat of an agent."""
+    """Without `open`, which shows a folder on the screen."""
     if len(used) < 5:
         pytest.skip("Only together with the other tests of this file.")
-    assert set(METHODS) - used == {"open", "chats.move"}
+    assert set(METHODS) - used == {"open"}

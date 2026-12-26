@@ -34,6 +34,8 @@ class App extends Part {
     const now = JSON.stringify([live.state, live.error?.code]);
     if (now === this.known) return;
     this.known = now;
+    // What a dialog asks makes no sense any more when the brain behind it can't be opened.
+    if (live.state && live.state.phase !== 'ready') closeAllDialogs();
     if (live.state?.phase === 'new') this.settingUp ??= 'start';
     // Before the set-up, the program can't know the language of the person. The browser does.
     if (live.state && live.state.phase !== 'new' && !this.hasSettings && !this.settingUp) await this.takeSettings();
@@ -90,9 +92,14 @@ class Starting extends Part {
   }
 }
 
+let isBroken = false;
+
 /** Something in the app itself is broken. Then a plain page is better than half a screen. */
 function broken(error) {
   console.error(error);
+  // The rest of the app does not know about it and goes on in the background. The plain page stays as it is.
+  if (isBroken) return;
+  isBroken = true;
   const root = document.getElementById('app');
   root.replaceChildren();
   mount(

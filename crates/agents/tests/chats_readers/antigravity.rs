@@ -143,6 +143,21 @@ fn chats_of_subagents_are_left_out() {
 }
 
 #[test]
+fn a_chat_is_left_for_later_while_its_database_is_busy() {
+    let home = Home::new();
+    for session in [A, B] {
+        let path = format!("{}/transcript.jsonl", logs(CLI, session));
+        home.write(&path, sample(AGENT, "transcript.jsonl"));
+    }
+    let database = format!("{CLI}/conversations/{B}.db");
+    origin(&home.path(&database), "file:///a", None);
+    let change = home.start_change(&database);
+    assert_eq!(home.sessions(AGENT), [A]);
+    std::fs::remove_file(change).unwrap();
+    assert_eq!(home.sessions(AGENT), [A, B]);
+}
+
+#[test]
 fn the_same_chat_in_two_apps_is_listed_once() {
     let home = Home::new();
     let write = |app: &str, text: &str| {
@@ -151,7 +166,12 @@ fn the_same_chat_in_two_apps_is_listed_once() {
         );
         home.write(&format!("{}/transcript.jsonl", logs(app, A)), line)
     };
-    make_older(&write(".gemini/antigravity-cli", "old"));
+    make_older(&write(CLI, "old"));
     write(".gemini/antigravity-ide", "new");
     assert_eq!(said(&home.read_one(AGENT)), ["user: new"]);
+
+    // It is enough if one of the apps knows that it is the chat of a subagent.
+    let path = format!("{CLI}/conversations/{A}.db");
+    origin(&home.path(&path), "file:///a", Some(B));
+    assert!(home.list(AGENT).is_empty());
 }

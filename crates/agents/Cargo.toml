@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 mytopus-core.workspace = true
 jsonc-parser.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 ruzstd.workspace = true
 saphyr-parser.workspace = true
 serde.workspace = true
