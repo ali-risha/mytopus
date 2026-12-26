@@ -527,7 +527,7 @@ impl Office {
     }
 
     /// Add a computer with a code.
-    fn invite(&mut self, computer: usize) -> Check {
+    pub fn invite(&mut self, computer: usize) -> Check {
         self.sync(computer)?;
         if !self.is_in(computer) {
             return Ok(());

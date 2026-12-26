@@ -63,6 +63,8 @@ mod syncing;
 mod tidying;
 #[path = "who_belongs/truth.rs"]
 mod truth;
+#[path = "who_belongs/undoing.rs"]
+mod undoing;
 
 use histories::{Dice, EVERYTHING, Plan, World};
 use story::Story;
