@@ -150,6 +150,7 @@ impl Part {
 
 /// Runs until [`Signal::stop`].
 pub(crate) fn run(app: Arc<Inner>) {
+    app.clear_room();
     let mut worker = Worker::new(app);
     loop {
         let wishes = worker.app.signal.wait(TICK);

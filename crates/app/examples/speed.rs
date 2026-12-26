@@ -128,11 +128,10 @@ fn main() -> io::Result<()> {
     desk.work_once();
     let laptop = computer(&dir.join("laptop"))?;
     once("getting everything with the recovery kit", || {
-        ask(
-            &laptop,
-            "setup.recover",
-            json!({"key": key, "place": storage, "computer_name": "Laptop"}),
-        )
+        let open = json!({"key": key, "place": storage});
+        ask(&laptop, "setup.recover_open", open);
+        let finish = json!({"computer_name": "Laptop", "remove": []});
+        ask(&laptop, "setup.recover", finish)
     });
     once("folder and history", || laptop.work_once());
 
