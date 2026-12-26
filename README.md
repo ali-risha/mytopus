@@ -3,8 +3,9 @@
 **One shared memory for all your AI agents. It belongs to you.**
 
 > [!WARNING]
-> **Mytopus is new.** This is version 0.1.0, and nobody from outside has checked its security yet. Please don't rely on
-> it for anything that you could not replace.
+> **This is a first version** (0.1.0). Nobody from outside has checked its security yet. Connecting agents and reading
+> their files was only tested with made-up samples, and not with the agents themselves. Please don't rely on Mytopus for
+> anything that you could not replace.
 
 AI agents such as Claude Code, Codex or Cursor each keep a memory of their own, and none of them knows what you told the
 others. Mytopus gives them one memory that they share. It lives on your computer, you decide what stays in it, and it is

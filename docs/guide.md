@@ -253,6 +253,10 @@ they learn about you. Mytopus can copy all of this into your memory, so that you
 3. If you have several areas, choose one below **Into which area?**.
 4. Click **Bring in**.
 
+**What you bring in counts at once**, also rules, skills and connections. The list shows only the beginning of each
+entry, and where its file is. So take the tick away from everything that you don't know, for example a skill that you
+once got from somewhere, or open its file first.
+
 The files of the agent stay as they are. Some entries can't come in, for example because there is a password in them.
 Mytopus lists them with the reason. What is already in your memory does not come in twice.
 
@@ -331,8 +335,8 @@ something, why it waits, and what would change.
 - **Edit first**: change the text, then click **Use my wording**.
 - **No, don't use it**: nothing changes.
 
-Read everything before you say OK, most of all if a program is started. If you don't understand something, say no. You
-lose nothing by that.
+Read everything before you say OK, most of all which program is started and which address a connection has. If you don't
+understand something, say no. You lose nothing by that.
 
 **Sometimes a fact waits, too.** Agents read web pages, e-mails and documents that strangers have written, and somebody
 could hide an order to your agents in there. So Mytopus looks at every text. If something looks like an order to an AI,
