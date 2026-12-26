@@ -17,6 +17,7 @@ use mytopus_core::setup::{self, SetupError};
 use mytopus_core::spaces::PERSONAL;
 use mytopus_core::sync::{Place, Report, SyncError, look};
 use proptest::prelude::*;
+
 #[test]
 fn two_computers_and_recovery() {
     let remote = Memory::default();
@@ -208,7 +209,7 @@ fn a_computer_that_was_removed_with_the_recovery_kit_is_told() {
     let store = &mut new.opened.store;
     for computer in &lost {
         let device = computer.opened.store.me().clone();
-        let last = store.heights().get(&device).copied().unwrap_or(0);
+        let last = store.heads_for_removal(&device, &kit.public().kit_id());
         let remove = Action::DeviceRemove { device, last };
         store.write(|w| w.add_as(&kit, remove)).unwrap();
     }
@@ -413,8 +414,10 @@ fn a_provider_that_holds_back_files_is_noticed() {
     assert_eq!(c.texts(), BTreeSet::from(["changed by b".into()]));
 }
 
+/// Somebody copies the files of a computer to another one, and both go on. Nothing gets lost, but
+/// both can do everything in the name of the same computer. So the person has to hear of it.
 #[test]
-fn a_copied_computer_is_told_to_set_itself_up_again() {
+fn a_computer_that_exists_twice_is_noticed() {
     let remote = Memory::default();
     let (mut a, _) = Computer::first("A");
     a.save("one");
@@ -423,16 +426,14 @@ fn a_copied_computer_is_told_to_set_itself_up_again() {
     a.save("from the real one");
     a.sync(&remote);
     twin.save("from the copy");
-    // It says so until somebody does something about it.
+    let both = BTreeSet::from([a.opened.store.me().clone()]);
     for _ in 0..2 {
-        let report = twin.sync(&remote);
-        assert_eq!(report.forked, BTreeSet::from([a.opened.store.me().clone()]));
+        assert_eq!(twin.sync(&remote).forked, both);
+        assert_eq!(a.sync(&remote).forked, both);
     }
-    // The copy did not disturb the others.
-    let report = a.sync(&remote);
-    assert!(report.forked.is_empty(), "{report:?}");
     let b = a.invite(&remote, "B");
-    assert_eq!(b.texts(), a.texts());
+    assert_eq!(b.texts().len(), 3);
+    assert_eq!((a.texts(), twin.texts()), (b.texts(), b.texts()));
 }
 
 #[test]

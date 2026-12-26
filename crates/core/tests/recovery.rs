@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::{Computer, Memory};
 use mytopus_core::ids::DeviceId;
@@ -530,7 +530,9 @@ fn a_recovery_can_begin_anew_after_the_program_was_ended() {
 }
 
 /// Somebody has found the old kit and runs the storage. They still have a copy from the time before
-/// the kit was replaced, get in there, and mix the two copies.
+/// the kit was replaced, get in there, remove the computer, and mix the two copies. Nobody can tell
+/// from that who is right, and there is no other computer that could decide it. So everybody is
+/// locked out. But the thief gets in nowhere either, and reads nothing new.
 #[test]
 fn a_replaced_kit_gets_in_nowhere_but_the_old_copy() {
     let remote = Memory::default();
@@ -557,21 +559,25 @@ fn a_replaced_kit_gets_in_nowhere_but_the_old_copy() {
         remote.files.lock().unwrap().entry(name).or_insert(data);
     }
 
-    desk.sync(&remote);
-    desk.save("three");
-    desk.sync(&remote);
-    let _ = thief.try_sync(&remote);
-    desk.sync(&remote);
-    assert_eq!(desk.names(), ["Desk"]);
-    let all = ["one", "two", "three"].map(str::to_owned);
-    assert_eq!(desk.texts(), BTreeSet::from(all.clone()));
-    for text in ["two", "three"] {
-        assert!(!thief.texts().contains(text), "the thief has read {text}");
+    for _ in 0..2 {
+        assert!(desk.sync(&remote).removed);
+        assert!(thief.sync(&remote).removed);
     }
-    let result = Newcomer::new().try_open(&remote, &old).map(|_| ());
-    assert!(matches!(result, Err(SetupError::WrongKit)), "{result:?}");
-    let recovery = Newcomer::new().open(&remote, &kit);
-    assert_eq!(ids_of(&recovery, &["Desk"]).len(), 1);
-    let members = &recovery.store().unwrap().state().membership;
-    assert_eq!(members.active().count(), 1);
+    let me = desk.opened.store.me().clone();
+    for computer in [&desk, &thief] {
+        assert_eq!(computer.names(), [""; 0]);
+        let membership = &computer.opened.store.state().membership;
+        assert!(membership.is_contested(&me));
+    }
+    thief.opened.store.read_as(&me, BTreeMap::new());
+    assert_eq!(thief.texts(), BTreeSet::from(["one".into()]));
+    for kit in [&old, &kit] {
+        let result = Newcomer::new().try_open(&remote, kit).map(|_| ());
+        assert!(matches!(result, Err(SetupError::WrongKit)), "{result:?}");
+    }
+    // Everything is still there on the computer. The person can start a new brain with it.
+    desk.opened.store.read_as(&me, BTreeMap::new());
+    assert_eq!(desk.names(), ["Desk"]);
+    let both = BTreeSet::from(["one".into(), "two".into()]);
+    assert_eq!(desk.texts(), both);
 }

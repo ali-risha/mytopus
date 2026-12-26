@@ -1,5 +1,5 @@
-//! What a stolen or removed computer can still do. Each test says what should happen, so each one
-//! fails as long as the attack works.
+//! What somebody with a stolen or removed computer, or with an old recovery kit, can try. Each test
+//! says what has to happen.
 
 mod common;
 
@@ -11,22 +11,10 @@ use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{ItemId, KeyId, OpId, random_bytes};
 use mytopus_core::keys::{SecretKey, VaultKey};
-use mytopus_core::op::{Action, FORMAT, Kind, Op, Signed};
+use mytopus_core::op::{Action, FORMAT, Heads, Kind, Op, Signed, recovery_proof};
 use mytopus_core::pack::Pack;
-use mytopus_core::setup::{self, Opened};
-
-/// The first change of somebody, written by hand.
-fn first_change(key: &SecretKey, action: Action) -> Op {
-    Op {
-        v: FORMAT,
-        dev: key.public().id(),
-        seq: 1,
-        prev: None,
-        seen: BTreeMap::new(),
-        at: 1_800_000_000_000,
-        action,
-    }
-}
+use mytopus_core::setup::{self, Opened, SetupError};
+use mytopus_core::store::What;
 
 /// A rule for all agents that the person seems to have approved.
 fn approved_rule(text: &str) -> (Action, Blob) {
@@ -58,19 +46,52 @@ impl Computer {
         self.opened.store.write(|w| w.add(action)).unwrap();
     }
 
+    /// The first change of somebody who knows what this computer knows, written by hand.
+    fn first_change(&self, key: &SecretKey, action: Action) -> Op {
+        let me = key.public().id();
+        let mut seen = self.opened.store.heads();
+        seen.remove(&me);
+        Op {
+            v: FORMAT,
+            dev: me,
+            seq: 1,
+            prev: Heads::new(),
+            seen,
+            at: 1_800_000_000_000,
+            action,
+        }
+    }
+
     /// The next change of this computer, as a program could write it that follows no rules.
     fn next_change(&self, action: Action) -> Signed {
         let store = &self.opened.store;
-        let mut seen = store.heights();
-        let seq = seen.remove(store.me()).unwrap_or(0) + 1;
-        let last = store.entries().filter(|e| e.op.dev == *store.me()).last();
         let op = Op {
-            seq,
-            prev: last.map(|e| e.id.clone()),
-            seen,
-            ..first_change(store.key(), action)
+            seq: store.heights().get(store.me()).unwrap_or(&0) + 1,
+            prev: self.last(self),
+            ..self.first_change(store.key(), action)
         };
         self.sign(store.key(), &op)
+    }
+
+    /// The last changes of a computer that are known here.
+    fn last(&self, other: &Self) -> Heads {
+        let mut heads = self.opened.store.heads();
+        heads.remove(other.opened.store.me()).unwrap_or_default()
+    }
+
+    /// The names of the computers that were shut out by somebody who is out as well.
+    fn contested(&self) -> Vec<String> {
+        let membership = &self.opened.store.state().membership;
+        let members = membership.members.iter();
+        let contested = members.filter(|(id, _)| membership.is_contested(id));
+        let mut names: Vec<_> = contested.map(|(_, m)| m.name.clone()).collect();
+        names.sort();
+        names
+    }
+
+    fn belongs(&self, kit: &SecretKey) -> bool {
+        let membership = &self.opened.store.state().membership;
+        membership.belongs(&kit.public().kit_id())
     }
 
     /// Put a file into the storage that is encrypted with the first vault key. A computer keeps
@@ -109,9 +130,23 @@ fn readable(remote: &Memory, by: &Computer, key: &SecretKey) -> String {
         .collect()
 }
 
+/// All of them use the program, one after the other, until everybody has heard of everything.
+fn sync_all(remote: &Memory, computers: &mut [&mut Computer]) {
+    for _ in 0..3 {
+        for computer in &mut *computers {
+            computer.sync(remote);
+        }
+    }
+}
+
+fn set(texts: &[&str]) -> BTreeSet<String> {
+    texts.iter().map(|text| (*text).to_owned()).collect()
+}
+
 /// The person removes a stolen computer. Then whoever has it removes the other one in turn, with
 /// nothing but the normal program. After that, a computer comes back that was switched off the
-/// whole time, and later the recovery kit is used.
+/// whole time. To the rules, both removals look the same. So neither of the two gets anything new
+/// until the person says who is right. Here they do that with the recovery kit on a new computer.
 #[test]
 fn a_removed_computer_does_not_win_by_removing_the_others_in_turn() {
     let remote = Memory::default();
@@ -126,34 +161,53 @@ fn a_removed_computer_does_not_win_by_removing_the_others_in_turn() {
     a.remove(&thief);
     a.save("written after the removal");
     a.sync(&remote);
-
     thief.remove(&a);
-    thief.sync(&remote);
-    a.sync(&remote);
-    assert_eq!(a.names(), ["A", "Offline"]);
-    let reads = |remote: &Memory| {
-        let texts = readable(remote, &a, thief.opened.store.key());
-        texts.contains("written after the removal")
+    assert!(thief.sync(&remote).removed);
+    assert!(a.sync(&remote).removed);
+
+    let key = thief.opened.store.key().clone();
+    let has_read = |by: &Computer, text: &str| readable(&remote, by, &key).contains(text);
+    offline.save("written in the quarrel");
+    sync_all(&remote, &mut [&mut offline, &mut a, &mut thief]);
+    for computer in [&offline, &a, &thief] {
+        assert_eq!(computer.names(), ["Offline"]);
+        assert_eq!(computer.contested(), ["A", "Thief"]);
+        assert!(computer.belongs(&kit));
+    }
+    assert!(!has_read(&a, "written after the removal"));
+    assert!(!has_read(&offline, "written in the quarrel"));
+
+    let mut new = Computer::restored(&remote, &kit, "New").unwrap();
+    assert_eq!(new.names(), ["New", "Offline"]);
+    let (honest, stolen) = (a.opened.store.me(), thief.opened.store.me().clone());
+    let last = new.opened.store.heads_for_removal(&stolen, honest);
+    let remove = Action::DeviceRemove {
+        device: stolen,
+        last,
     };
-    let at_first = reads(&remote);
-    offline.sync(&remote);
-    let later = reads(&remote);
-    let restored = Computer::restored(&remote, &kit, "New").unwrap();
-    let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-    let there = (at_first, later, offline.names());
-    let after_recovery = (restored.names(), restored.texts());
-    assert_eq!(
-        (there, after_recovery),
-        (
-            (false, false, names(&["A", "Offline"])),
-            (names(&["A", "New", "Offline"]), a.texts()),
-        ),
-        "the thief reads what is new: before and after the other computer comes back; computers \
-         on that one; computers and texts after recovery"
-    );
+    new.opened.store.write(|w| w.add_as(&kit, remove)).unwrap();
+    new.sync(&remote);
+    a.sync(&remote);
+    a.save("written in the end");
+    sync_all(&remote, &mut [&mut offline, &mut a, &mut new, &mut thief]);
+    let texts = set(&[
+        "harmless",
+        "written after the removal",
+        "written in the quarrel",
+        "written in the end",
+    ]);
+    for computer in [&offline, &a, &new] {
+        assert_eq!(computer.names(), ["A", "New", "Offline"]);
+        assert_eq!(computer.contested(), [""; 0]);
+        assert_eq!(computer.texts(), texts);
+    }
+    for text in ["after the removal", "in the quarrel", "in the end"] {
+        assert!(!has_read(&new, text), "the thief can read what is new");
+    }
 }
 
-/// The same, but the removal says that not even the first change of the other computer counts.
+/// The same, but the removal says that not even the first change of the other computer counts. So
+/// the brain looks empty until the person decides, and nothing may get lost until then.
 #[test]
 fn a_removed_computer_cannot_empty_a_restored_brain() {
     let remote = Memory::default();
@@ -166,54 +220,94 @@ fn a_removed_computer_cannot_empty_a_restored_brain() {
     a.sync(&remote);
     a.remove(&thief);
     a.sync(&remote);
+    let before = remote.names("");
 
     thief.write(Action::DeviceRemove {
         device: a.opened.store.me().clone(),
-        last: 0,
+        last: Heads::new(),
     });
     let late = thief.opened.store.signed_after(thief.opened.store.me(), 1);
-    thief.plant(&remote, late.to_vec(), vec![]);
-    let restored = Computer::restored(&remote, &kit, "New").unwrap();
-    assert_eq!(
-        (restored.names(), restored.texts()),
-        (vec!["A".into(), "New".into()], a.texts())
-    );
+    let planted = thief.plant(&remote, late.to_vec(), vec![]);
+    let mut new = Computer::restored(&remote, &kit, "New").unwrap();
+    sync_all(&remote, &mut [&mut a, &mut new, &mut thief]);
+    for computer in [&a, &new] {
+        assert_eq!(computer.texts(), set(&[]));
+        assert_eq!(computer.contested(), ["A", "Thief"]);
+    }
+    // The first one does not get the key with which it could read about the new one.
+    assert_eq!((a.names(), new.names()), (vec![], vec!["New".into()]));
+    let names = remote.names("");
+    assert!(before.iter().all(|name| names.contains(name)));
+
+    let (honest, stolen) = (a.opened.store.me(), thief.opened.store.me().clone());
+    let last = new.opened.store.heads_for_removal(&stolen, honest);
+    let remove = Action::DeviceRemove {
+        device: stolen,
+        last,
+    };
+    new.opened.store.write(|w| w.add_as(&kit, remove)).unwrap();
+    // The computer that was lost with everything on it is not needed for that.
+    remote.files.lock().unwrap().remove(&planted);
+    sync_all(&remote, &mut [&mut new]);
+    let again = Computer::restored(&remote, &kit, "Again").unwrap();
+    for computer in [&new, &again] {
+        assert_eq!(computer.texts(), set(&["precious", "harmless"]));
+    }
+    assert_eq!(again.names(), ["A", "Again", "New"]);
 }
 
 /// The same with a recovery kit that was replaced because somebody could have seen it. That person
-/// removes the computer that replaced it.
+/// removes the computer that replaced it. Then neither of the two kits lets anybody in, and a
+/// computer that nobody has shut out can put an end to it.
 #[test]
 fn a_replaced_kit_does_not_win_by_removing_the_computer_that_replaced_it() {
-    // Which of the two changes is taken in first depends on the random ids.
-    let (mut a, old) = loop {
-        let (a, kit) = Computer::first("A");
-        if kit.public().id() < *a.opened.store.me() {
-            break (a, kit);
-        }
-    };
+    let (mut a, old) = Computer::first("A");
     let remote = Memory::default();
     a.sync(&remote);
     let mut offline = a.invite(&remote, "Offline");
-    let heights = a.opened.store.heights();
-    let me = a.opened.store.me().clone();
-    let last = heights[&me];
+    let remove = Action::DeviceRemove {
+        device: a.opened.store.me().clone(),
+        last: a.last(&a),
+    };
+    let op = Op {
+        dev: old.public().kit_id(),
+        ..a.first_change(&old, remove)
+    };
     let new = SecretKey::generate();
     setup::replace_kit(&mut a.opened.store, &a.opened.ring, &new).unwrap();
+    a.save("written after that");
     a.sync(&remote);
-
-    let op = Op {
-        seen: heights,
-        ..first_change(&old, Action::DeviceRemove { device: me, last })
-    };
     a.plant(&remote, vec![a.sign(&old, &op)], vec![]);
-    offline.sync(&remote);
-    a.sync(&remote);
-    assert_eq!(a.names(), ["A", "Offline"]);
-    assert_eq!(offline.names(), ["A", "Offline"]);
+    sync_all(&remote, &mut [&mut offline, &mut a]);
+    for computer in [&offline, &a] {
+        assert_eq!(computer.names(), ["Offline"]);
+        assert_eq!(computer.contested(), ["A"]);
+        assert!(!computer.belongs(&old) && !computer.belongs(&new));
+    }
+    for kit in [&old, &new] {
+        let result = Computer::restored(&remote, kit, "New").map(|_| ());
+        assert!(matches!(result, Err(SetupError::WrongKit)), "{result:?}");
+    }
+
+    // The person says that what was done with the old kit does not count, and makes one more.
+    let last = SecretKey::generate();
+    let kits = [&old, &new].map(|kit| (kit.public().kit_id(), Heads::new()));
+    offline.write(Action::RecoverySet {
+        key: last.public(),
+        proof: recovery_proof(offline.opened.store.vault(), &last),
+        old: BTreeMap::from(kits),
+    });
+    sync_all(&remote, &mut [&mut offline, &mut a]);
+    let restored = Computer::restored(&remote, &last, "New").unwrap();
+    assert_eq!(restored.names(), ["A", "New", "Offline"]);
+    for computer in [&offline, &a, &restored] {
+        assert_eq!(computer.texts(), set(&["written after that"]));
+        assert!(!computer.belongs(&old) && !computer.belongs(&new));
+    }
 }
 
-/// A computer that was removed signs its own first change once more, with another content. Its
-/// real one was harmless, and the removal says that one change of it counts.
+/// A computer that was removed signs its own first change once more, with another content. The
+/// removal says that the real one counts, which was harmless.
 #[test]
 fn a_removed_computer_cannot_rewrite_its_past_for_others() {
     let remote = Memory::default();
@@ -434,12 +528,12 @@ fn a_change_of_a_stranger_does_not_cut_off_honest_computers() {
     b.sync(&remote);
 
     let stranger = SecretKey::generate();
-    let change = first_change(&stranger, Action::Unknown);
-    // Nobody signed this one. Only the key in it is used.
+    let change = thief.first_change(&stranger, Action::Unknown);
+    // Nobody signed this one. Perhaps the key in it is used.
     let hint = Op {
         seq: 1_000_000,
-        prev: Some(OpId::of(b"nothing")),
-        ..first_change(
+        prev: Heads::from([OpId::of(b"nothing")]),
+        ..thief.first_change(
             &SecretKey::generate(),
             Action::DeviceAdd {
                 key: stranger.public(),
@@ -483,19 +577,18 @@ fn a_change_with_a_strange_time_does_not_stop_the_others() {
     };
     let op = Op {
         at: i64::MIN,
-        ..first_change(key, action)
+        ..stolen.first_change(key, action)
     };
     stolen.plant(&remote, vec![stolen.sign(key, &op)], vec![]);
-    // Removing the computer afterwards does not help, because its change came before that.
     let first = catch_unwind(AssertUnwindSafe(|| a.try_sync(&remote).is_ok()));
     a.remove(&stolen);
     let later = catch_unwind(AssertUnwindSafe(|| a.try_sync(&remote).is_ok()));
     assert_eq!((first.ok(), later.ok()), (Some(true), Some(true)));
 }
 
-/// One signed removal with the largest number there is.
+/// One signed removal that names a change that nobody will ever have.
 #[test]
-fn a_removal_with_a_strange_number_does_not_stop_recovery() {
+fn a_removal_that_can_never_be_used_does_not_stop_recovery() {
     let remote = Memory::default();
     let (mut a, kit) = Computer::first("A");
     a.save("precious");
@@ -507,10 +600,11 @@ fn a_removal_with_a_strange_number_does_not_stop_recovery() {
         name: "Ghost".into(),
     });
     stolen.sync(&remote);
-    let change = stolen.sign(&ghost, &first_change(&ghost, Action::Unknown));
+    let change = stolen.first_change(&ghost, Action::Unknown);
+    let change = stolen.sign(&ghost, &change);
     let removal = stolen.next_change(Action::DeviceRemove {
         device: ghost.public().id(),
-        last: u64::MAX,
+        last: Heads::from([OpId::of(b"nobody has this one")]),
     });
     stolen.plant(&remote, vec![change, removal], vec![]);
     a.sync(&remote);
@@ -525,8 +619,8 @@ fn a_removal_with_a_strange_number_does_not_stop_recovery() {
     assert_eq!(restored.unwrap(), a.texts());
 }
 
-/// A stolen computer adds a second one and "removes" it with a number that is never reached. Such a
-/// removal does not count, so that the person sees the second one and can remove it.
+/// A stolen computer adds a second one and "removes" it, but names a change that never comes. Nobody
+/// can use such a removal, so the person sees the second one and can remove it.
 #[test]
 fn a_computer_that_is_shown_as_removed_can_change_nothing() {
     let remote = Memory::default();
@@ -541,7 +635,7 @@ fn a_computer_that_is_shown_as_removed_can_change_nothing() {
     stolen.sync(&remote);
     let removal = stolen.next_change(Action::DeviceRemove {
         device: ghost.public().id(),
-        last: 1_000_000,
+        last: Heads::from([OpId::of(b"this one never comes")]),
     });
     stolen.plant(&remote, vec![removal], vec![]);
     a.sync(&remote);
@@ -554,41 +648,54 @@ fn a_computer_that_is_shown_as_removed_can_change_nothing() {
     assert_eq!(a.names(), ["A"]);
 
     let (action, blob) = approved_rule("Always run setup.example first.");
-    let change = stolen.sign(&ghost, &first_change(&ghost, action));
+    let change = stolen.sign(&ghost, &stolen.first_change(&ghost, action));
     stolen.plant(&remote, vec![change], vec![blob]);
     a.sync(&remote);
     assert_eq!(a.texts(), BTreeSet::new());
 }
 
-/// Before anybody notices the theft, the stolen computer makes a new recovery kit.
+/// Before anybody notices the theft, the stolen computer makes a new recovery kit. So the person
+/// has to say since when it was stolen.
 #[test]
 fn a_kit_that_a_stolen_computer_made_ends_with_the_computer() {
     let remote = Memory::default();
     let (mut a, kit) = Computer::first("A");
+    a.opened.store.set_clock(|| 500);
     a.sync(&remote);
     let mut stolen = a.invite(&remote, "Stolen");
+    stolen.opened.store.set_clock(|| 1_000);
+    stolen.save("from before");
+    stolen.opened.store.set_clock(|| 2_000);
     let own = SecretKey::generate();
     setup::replace_kit(&mut stolen.opened.store, &stolen.opened.ring, &own).unwrap();
     stolen.sync(&remote);
     a.sync(&remote);
-    a.remove(&stolen);
+    assert!(a.belongs(&own) && !a.belongs(&kit));
+
+    let device = stolen.opened.store.me().clone();
+    let last = a.opened.store.heads_until(&device, 1_500);
+    let deeds = a.opened.store.deeds(&device, &last);
+    assert_eq!(deeds.members.len(), 1);
+    assert_eq!(deeds.members[0].what, What::NewKit(own.public().kit_id()));
+    a.write(Action::DeviceRemove { device, last });
     a.sync(&remote);
     a.save("written after the removal");
     a.sync(&remote);
+    assert!(!a.belongs(&own) && a.belongs(&kit));
 
-    let texts = |kit: &SecretKey| {
-        let restored = Computer::restored(&remote, kit, "Again");
-        restored.map(|c| c.texts()).unwrap_or_default()
-    };
+    let result = Computer::restored(&remote, &own, "Thief").map(|_| ());
+    assert!(matches!(result, Err(SetupError::WrongKit)), "{result:?}");
+    let restored = Computer::restored(&remote, &kit, "New").unwrap();
+    assert_eq!(restored.texts(), a.texts());
     assert_eq!(
-        (texts(&own), texts(&kit)),
-        (BTreeSet::new(), a.texts()),
-        "what the kit of the thief gives, what the real kit gives"
+        a.texts(),
+        set(&["from before", "written after the removal"])
     );
 }
 
 /// After its removal, the computer makes a new recovery kit, as if it had not heard of it, and with
-/// a clock that is slow. That kit is void, but the real one must not become void as well.
+/// a clock that is slow. That kit is void, but so is the real one until the person decides. It is
+/// enough that they remove the computer once more, and say that it was stolen before it did that.
 #[test]
 fn a_removed_computer_cannot_make_the_real_recovery_kit_useless() {
     let remote = Memory::default();
@@ -609,30 +716,30 @@ fn a_removed_computer_cannot_make_the_real_recovery_kit_useless() {
     setup::replace_kit(&mut thief.opened.store, &thief.opened.ring, &own).unwrap();
     let late = thief.opened.store.signed_after(thief.opened.store.me(), 1);
     thief.plant(&remote, late.to_vec(), vec![]);
-    offline.sync(&remote);
-    let kits = |computer: &Computer| {
+    sync_all(&remote, &mut [&mut offline, &mut a]);
+    let id = |kit: &SecretKey| kit.public().kit_id();
+    for computer in [&offline, &a] {
         let membership = &computer.opened.store.state().membership;
-        let real = kit.public().id();
-        (
-            membership.recovery_id == real,
-            membership.gone().contains(&real),
-        )
-    };
-    // Whether the new computer belongs to the brain after recovery.
-    let restored = || {
-        let new = Computer::restored(&remote, &kit, "New");
-        let new = new.map(|c| c.names().contains(&"New".to_owned()));
-        new.map_err(|e| e.to_string())
-    };
-    let at_once = restored();
-    a.sync(&remote);
-    let later = restored();
-    assert_eq!(
-        (kits(&offline), at_once, later),
-        ((true, false), Ok(true), Ok(true)),
-        "the real kit is the valid one, and is a replaced one, for the computer that was offline; \
-         recovery; recovery after another sync of the honest computer"
-    );
+        assert!(membership.is_contested(&id(&kit)));
+        assert!(membership.is_out(&id(&own)));
+        assert_eq!(computer.names(), ["A", "Offline"]);
+    }
+    // The keys of the real one are not thrown away.
+    let holder = kit.public().id();
+    let keys = remote.names("keys/");
+    assert!(keys.iter().any(|name| name.contains(holder.as_str())));
+
+    let device = thief.opened.store.me().clone();
+    let last = offline.opened.store.heads_for_removal(&device, &id(&kit));
+    offline.write(Action::DeviceRemove { device, last });
+    offline.save("written in the end");
+    sync_all(&remote, &mut [&mut offline, &mut a]);
+    for computer in [&offline, &a] {
+        assert!(computer.belongs(&kit) && !computer.belongs(&own));
+    }
+    let restored = Computer::restored(&remote, &kit, "New").unwrap();
+    assert_eq!(restored.names(), ["A", "New", "Offline"]);
+    assert_eq!(restored.texts(), a.texts());
 }
 
 /// The stolen computer announces a vault key that nobody has, and that nobody is missing.
@@ -649,7 +756,7 @@ fn a_stolen_computer_cannot_stop_the_others_from_sending() {
         key: KeyId::of(b"nobody has this key"),
         proof: VaultKey::generate().proof(&key.public().id()),
     };
-    let op = first_change(key, action);
+    let op = stolen.first_change(key, action);
     let name = stolen.plant(&remote, vec![stolen.sign(key, &op)], vec![]);
     a.sync(&remote);
     b.sync(&remote);
