@@ -154,6 +154,20 @@ def test_erase(chats):
     assert chats.page.url.endswith("#/chats")
 
 
+@pytest.mark.parametrize("late", ["chats.list", "chats.get", "state"])
+def test_the_focus_when_a_chat_is_gone(chats, late):
+    """Whichever answer comes first: the focus goes to the title, not to a row that disappears a moment later."""
+    open_chat(chats, ORDERS)
+    chats.settle()
+    chats.program.slow[late] = 0.7
+    chats.click("Erase")
+    chats.click("Erase for good")
+    chats.has_focus("Chats")
+    expect(rows(chats)).to_have_count(3)
+    chats.settle()
+    chats.has_focus("Chats")
+
+
 def test_bring_in_older_chats(chats):
     chats.click("Bring in older chats")
     chats.news("3 older chats were brought in.")

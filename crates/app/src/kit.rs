@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use mytopus_core::keys::SecretKey;
-use mytopus_core::setup::{kit_fits, replace_kit};
+use mytopus_core::setup::{kit_fits, kit_opens, replace_kit};
 use mytopus_core::store::now_ms;
 use qrcode::{Color, EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,12 @@ pub(crate) struct TestRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct TestAnswer {
+    /// It is the kit of this brain that is valid now.
     works: bool,
+    /// Whether it also opens the encrypted copy: `off` if there is no copy.
+    copy: &'static str,
+    /// Why it does not.
+    problem: Option<ApiError>,
 }
 
 pub(crate) fn day(ms: i64) -> String {
@@ -242,10 +247,52 @@ impl Inner {
 
     pub(crate) fn recovery_test(&self, request: TestRequest) -> Answer<TestAnswer> {
         let key = read_key(&request.key)?;
-        self.brain(|brain| {
-            Ok(TestAnswer {
-                works: kit_fits(brain.store, &key),
-            })
+        let (works, config, vault, newest) = self.brain(|brain| {
+            let store = &*brain.store;
+            let newest = brain.ring.current(&store.state().membership);
+            Ok((
+                kit_fits(store, &key),
+                brain.config.clone(),
+                store.vault().clone(),
+                newest.map(|key| key.id().clone()),
+            ))
+        })?;
+        if !works || config.place.is_none() {
+            return Ok(TestAnswer {
+                works,
+                copy: "off",
+                problem: None,
+            });
+        }
+        let opened = (|| {
+            let newest = newest.ok_or_else(|| {
+                ApiError::new(
+                    Code::NotReady,
+                    "This computer can't read the newest changes, so it can't test the copy.",
+                )
+                .hint("Test the kit on another one of your computers.")
+            })?;
+            Ok(kit_opens(&*self.remote(&config)?, &key, &vault, &newest)?)
+        })();
+        let problem = match opened {
+            Ok(true) => None,
+            Ok(false) => {
+                // Most likely the kit is so new that the copy has not heard of it yet.
+                self.signal.copy_now();
+                Some(
+                    ApiError::new(
+                        Code::Changed,
+                        "The encrypted copy does not know this recovery kit yet.",
+                    )
+                    .hint("Mytopus is updating the copy now. Test the kit again in a minute."),
+                )
+            }
+            Err(e) => Some(e),
+        };
+        Ok(TestAnswer {
+            works,
+            copy: if problem.is_none() { "works" } else { "failed" },
+            problem,
         })
     }
 }

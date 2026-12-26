@@ -55,9 +55,11 @@ The brain is encrypted anyway, but others in that network can read the password 
 | `notices.close` | `{"id"}` | `{}`, the person has seen this notice |
 | `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
 | `setup.create` | `{"computer_name", "put_aside"?: bool}` | `{"kit": Kit}` |
-| `setup.recover` | `{"key", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
+| `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "missing": ["Laptop"]}` |
+| `setup.recover` | `{"computer_name", "remove": ["id"]}` | `{}` |
 | `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
-| `setup.join_status` | `{}` | `{"state": "waiting" or "ready" or "refused" or "expired"}` |
+| `setup.join_status` | `{}` | `{"state": "waiting" or "asking" or "ready" or "refused" or "expired", "check": "123 456" or null}` |
+| `setup.join_answer` | `{"yes": bool, "check"?: "123 456"}` | `{}`, or the error `changed` |
 
 `state` answers:
 
@@ -73,6 +75,17 @@ The brain is encrypted anyway, but others in that network can read the password 
  "notices": [{"id", "level": "info" | "warn" | "problem", "message", "hint": "..." | null, "can_close": bool}]}
 ```
 
+**With the recovery kit**, the set-up has two steps. `setup.recover_open` opens the copy with the key. It fetches
+everything, so it can take a while, but it changes nothing. `computers` are the ones that belong to the brain now, in the
+same form as in `computers.list`. `missing` names computers whose changes have not arrived completely, for example because
+a cloud drive is still copying. The person can look again, which is the same request once more, or go on.
+
+Then the person says for each computer whether they still have it. `setup.recover` finishes the set-up and shuts out the
+ones in `remove`. This list always has to be there, `[]` if they still have all of them. What is missing of a computer
+that is shut out does not count later either. Errors: `not_ready` nothing is open any more, because the program was
+started again or another set-up began, so the person needs the key again. `not_found` an id that was not in the list.
+After `offline` or `busy`, the same request can simply be sent again.
+
 `phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `locked` its key can't be read
 from the keychain right now, `damaged` the files of the brain on this computer can't be read any more, `newer` a newer
 Mytopus is needed. `kit_saved` is false until `recovery.confirm` was successful once. A notice with `can_close` stays
@@ -81,6 +94,9 @@ until `notices.close`. All others go away by themselves.
 The start of the `id` of some notices says where the person can do something about it. The screens show a way to the list
 of computers for these three: `computer:<id>` another computer was added somewhere else, `kit:<id>` a new recovery kit was
 made somewhere else (both ask the person whether that was them), and `twice:<name>` a computer seems to exist twice.
+
+`lost` says that texts or files are damaged or missing on this computer and in the copy. It comes only when they were
+nowhere for half an hour, because a cloud drive can bring them later than the change that they belong to.
 
 In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
@@ -212,12 +228,27 @@ example in two areas, because nobody can say which of them the password is for.
 |---|---|---|
 | `computers.list` | `{}` | `{"computers": [{"id", "name", "this": bool, "added", "last_seen": time or null, "removed": bool}]}` |
 | `computers.add_start` | `{}` | `{"code": "ABCDE-FGHJK-...", "qr": "<svg ...>", "until"}` |
-| `computers.add_status` | `{}` | `{"state": "waiting" or "asking" or "done" or "expired", "name": "New laptop" or null}` |
-| `computers.add_answer` | `{"yes": bool}` | `{}` |
+| `computers.add_status` | `{}` | `{"state": "waiting" or "asking" or "done" or "refused" or "expired", "name": "New laptop" or null, "check": "123 456" or null}` |
+| `computers.add_answer` | `{"yes": bool, "check"?: "123 456"}` | `{}`, or the error `changed` |
 | `computers.remove` | `{"id"}` | `{}` |
 | `recovery.new` | `{}` | `{"kit": Kit}`. The old kit works until the new one is confirmed. |
 | `recovery.confirm` | `{"typed"}` | `{}`, or the error `wrong` |
-| `recovery.test` | `{"key"}` | `{"works": bool}` |
+| `recovery.test` | `{"key"}` | `{"works": bool, "copy": "off" or "works" or "failed", "problem": {"code", "message", "hint"} or null}` |
+
+The test of a kit has four results. `works` is false if it is not the kit of this brain. Otherwise `copy` says whether it
+could bring the memory back: `works` it has just opened the copy, `off` there is no copy, so the kit alone brings nothing
+back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why.
+
+A new computer gets in with a code and a number. The old computer shows the code (`computers.add_start`), and the person
+types it on the new one (`setup.join_start`). As soon as both know of each other, their state is `asking` and both show the
+same six digits, `check`. Somebody else who has seen the code can pretend to be one of the two, but then the numbers are
+different. So the person compares them and says yes on both computers. A yes only counts with the number that was on the
+screen, otherwise the answer is the error `changed`.
+
+On the new computer, `waiting` with a `check` means that the person has said yes here, and the yes on the other computer
+is still missing. A no on one of them ends it for both: the state is `refused`. The new computer also gets `refused` if
+somebody else was faster with the code. The old one then asks for that other computer, so the person has to say no there.
+Each question for the status also does the next step, so the screens ask every few seconds.
 
 ## Where the copy is kept
 

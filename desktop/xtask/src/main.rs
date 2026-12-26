@@ -3,19 +3,23 @@
 //!
 //! `cargo tauri build` does this by itself. It is only needed before the first `cargo run`,
 //! `cargo test` or `cargo clippy`.
+//!
+//! `cargo xtask check` looks whether the finished app says who built it. Tauri calls it before it
+//! makes an installer, so there never is an installer with such an app.
 
 mod notices;
+mod traces;
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-const USAGE: &str = "cargo xtask prepare [--target <target>]";
+const USAGE: &str = "cargo xtask prepare|check [--target <target>]";
 /// What Tauri calls an app that runs on both kinds of Mac.
 const BOTH_MACS: &str = "universal-apple-darwin";
 const MACS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
-/// Nobody has to know in which folder of whose computer the program was built.
+/// This is not in the main Cargo.toml, because then an older Cargo could not build the program.
 const NO_PATHS: &str = "profile.release.trim-paths='all'";
 
 fn main() -> ExitCode {
@@ -24,6 +28,8 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["prepare"] => prepare(None),
         ["prepare", "--target", target] => prepare(Some(target)),
+        ["check"] => check(None),
+        ["check", "--target", target] => check(Some(target)),
         _ => Err(format!("Usage: {USAGE}")),
     };
     match result {
@@ -37,25 +43,57 @@ fn main() -> ExitCode {
 
 fn prepare(target: Option<&str>) -> Result<(), String> {
     same_version()?;
-    let target = match (target, env::var("TAURI_ENV_TARGET_TRIPLE")) {
-        (Some(named), _) => named.to_owned(),
-        (None, Ok(from_tauri)) => from_tauri,
-        (None, Err(_)) => this_computer()?,
+    let target = asked(target)?;
+    let targets = match target.as_str() {
+        BOTH_MACS => MACS.to_vec(),
+        one => vec![one],
     };
-    if target != BOTH_MACS {
-        write_notices(&[&target])?;
-        return build(&target).map(|_| ());
-    }
-    write_notices(&MACS)?;
-    let built = MACS
+    write_notices(&targets)?;
+    let folders = folders()?;
+    write_settings(&folders, &targets)?;
+    let built = targets
         .iter()
-        .map(|mac| build(mac))
+        .map(|target| build(target))
         .collect::<Result<Vec<_>, _>>()?;
-    let both = place(BOTH_MACS);
+    traces::none_in(&built, &folders)?;
+    if target != BOTH_MACS {
+        return Ok(());
+    }
     run(Command::new("lipo")
         .args(["-create", "-output"])
-        .arg(both)
+        .arg(place(BOTH_MACS))
         .args(built))
+}
+
+/// Looks at everything that was made here and gets into the installer.
+fn check(target: Option<&str>) -> Result<(), String> {
+    if env::var("TAURI_ENV_DEBUG").is_ok_and(|debug| debug == "true") {
+        println!(
+            "This is only for trying it out. It says who built it, so don't give it to anybody."
+        );
+        return Ok(());
+    }
+    let target = asked(target)?;
+    let app = format!("mytopus-desktop{}", ending(&target));
+    let folder = build_folder()?;
+    // It is in one of these folders, depending on how Tauri was called.
+    let places = [folder.clone(), folder.join(&target)];
+    let apps = places.map(|place| place.join("release").join(&app));
+    let mut files: Vec<PathBuf> = apps.into_iter().filter(|app| app.is_file()).collect();
+    if files.is_empty() {
+        return Err("There is no app yet. Build it with: cargo tauri build".into());
+    }
+    files.extend([place(&target), binaries().join("libraries.txt")]);
+    traces::none_in(&files, &folders()?)
+}
+
+/// The kind of computer that was named, or else the one for which Tauri builds.
+fn asked(target: Option<&str>) -> Result<String, String> {
+    match (target, env::var("TAURI_ENV_TARGET_TRIPLE")) {
+        (Some(named), _) => Ok(named.to_owned()),
+        (None, Ok(from_tauri)) => Ok(from_tauri),
+        (None, Err(_)) => this_computer(),
+    }
 }
 
 /// The app replaces an older program by a newer one, so both have to say the same version.
@@ -99,6 +137,33 @@ fn write_notices(targets: &[&str]) -> Result<(), String> {
     put(&file, text.as_bytes(), |file| fs::write(file, &text))
 }
 
+/// Cargo reads these settings because of .cargo/config.toml, also when Tauri builds the app.
+fn write_settings(folders: &[PathBuf], targets: &[&str]) -> Result<(), String> {
+    let mut text = traces::settings(folders, targets)?;
+    if targets.iter().any(|target| MACS.contains(target)) {
+        // Tauri cares for this only when it builds the app. Without it, the libraries in C would
+        // need the newest macOS.
+        let oldest = oldest_mac()?;
+        text += &format!("MACOSX_DEPLOYMENT_TARGET = {{ value = {oldest}, force = true }}\n");
+    }
+    let file = app_folder().join(".cargo").join("this-computer.toml");
+    put(&file, text.as_bytes(), |file| fs::write(file, &text))
+}
+
+/// The oldest macOS that the app is made for, in quotes.
+fn oldest_mac() -> Result<String, String> {
+    let file = app_folder().join("tauri.conf.json");
+    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let settings: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let version = &settings["bundle"]["macOS"]["minimumSystemVersion"];
+    if version.is_string() {
+        Ok(version.to_string())
+    } else {
+        Err(format!("{} names no macOS version.", file.display()))
+    }
+}
+
 /// Builds the program for one kind of computer. Returns where it is.
 fn build(target: &str) -> Result<PathBuf, String> {
     // This runs in the folder of the app, so the settings in .cargo/config.toml count here too.
@@ -137,9 +202,14 @@ fn put(
     if fs::read(file).is_ok_and(|old| old == content) {
         return Ok(());
     }
-    fs::create_dir_all(binaries())
+    fs::create_dir_all(file.parent().unwrap_or(file))
         .and_then(|()| write(file))
         .map_err(|e| format!("{} can't be written: {e}", file.display()))
+}
+
+/// The folders of this computer that nobody has to see in a finished program.
+fn folders() -> Result<Vec<PathBuf>, String> {
+    Ok(traces::folders(&code_folder(), &build_folder()?))
 }
 
 fn binaries() -> PathBuf {
@@ -163,17 +233,26 @@ fn app_folder() -> PathBuf {
     xtask.parent().unwrap_or(xtask).to_owned()
 }
 
-fn main_manifest() -> PathBuf {
+fn code_folder() -> PathBuf {
     let app = app_folder();
-    app.parent().unwrap_or(&app).join("Cargo.toml")
+    app.parent().unwrap_or(&app).to_owned()
+}
+
+fn main_manifest() -> PathBuf {
+    code_folder().join("Cargo.toml")
+}
+
+/// Where Cargo puts everything that it builds here, also this program.
+fn build_folder() -> Result<PathBuf, String> {
+    let own = env::current_exe().map_err(|e| e.to_string())?;
+    let folder = own.ancestors().nth(2);
+    let folder = folder.ok_or("The build folder was not found.")?;
+    Ok(folder.to_owned())
 }
 
 /// A folder next to the ones of the app, because the two are built with different settings.
 fn target_dir() -> Result<PathBuf, String> {
-    let own = env::current_exe().map_err(|e| e.to_string())?;
-    let folder = own.ancestors().nth(2);
-    let folder = folder.ok_or("The build folder was not found.")?;
-    Ok(folder.join("program"))
+    Ok(build_folder()?.join("program"))
 }
 
 fn this_computer() -> Result<String, String> {
@@ -214,4 +293,14 @@ fn failed(command: &Command, why: &str) -> String {
         "{} did not work: {why}",
         command.get_program().to_string_lossy()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_needs_no_newer_mac_than_the_app() {
+        assert_eq!(oldest_mac(), Ok("\"12.0\"".to_owned()));
+    }
 }

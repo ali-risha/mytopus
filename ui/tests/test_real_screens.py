@@ -36,6 +36,11 @@ class Screens(App):
         self.context.close()
         self.computer.stop()
 
+    def switch_off(self):
+        """The window is closed, and the program ends in the middle of whatever it does."""
+        self.page.close()
+        self.computer.stop()
+
     def check(self):
         assert self.errors == []
         assert self.outside == []
@@ -77,6 +82,10 @@ def screens(browser, tmp_path):
 
 def begin(app, way, name, copy):
     app.title("Hello, this is Mytopus")
+    choose(app, way, name, copy)
+
+
+def choose(app, way, name, copy):
     app.button(way, exact=False).click()
     app.field("Name of this computer").fill(name)
     app.click("Next")
@@ -85,11 +94,59 @@ def begin(app, way, name, copy):
     app.click("Next")
 
 
+def prove(app):
+    """Show that the new kit is saved. Returns its key."""
+    app.title("Your recovery kit")
+    key = "".join(groups(app, "Recovery key"))
+    assert key.startswith("AGE-SECRET-KEY-PQ-1")
+    app.click("I have saved it")
+    app.field("Type the last 6 letters").fill(key[-6:].lower())
+    app.click("Check")
+    app.title("Which agents should share the memory?")
+    app.is_nowhere(key)
+    return key
+
+
+def without_agents(app):
+    """The rest of the set-up on a computer that has none."""
+    app.title("Which agents should share the memory?")
+    app.sees("No agents were found on this computer.")
+    app.click("Next")
+    app.click("Open Mytopus")
+    app.title("Everything is fine")
+
+
+def copied(computer):
+    """Everything that is saved now is in the copy."""
+    computer.until(lambda: not computer.ask("state")["copy"]["busy"], "an earlier copy is done")
+    before = computer.ask("state")["copy"]["last"] or 0
+    computer.ask("copy.now")
+    computer.until(lambda: (computer.ask("state")["copy"]["last"] or 0) > before, "a new copy")
+
+
 def groups(app, name):
     """A key or a code, which is shown in small parts."""
     parts = app.page.get_by_role("list", name=name)
     expect(parts).to_be_visible()
     return parts.get_by_role("listitem").all_inner_texts()
+
+
+def number(app):
+    """The number that has to be the same on both computers."""
+    app.title("Do both computers show the same number?")
+    return app.page.locator(".same-number > :first-child").inner_text()
+
+
+def show_code(app, button):
+    app.click(button)
+    app.title("Code for the other computer")
+    return "-".join(groups(app, "Code for the other computer"))
+
+
+def use_code(app, code):
+    app.field("Code from the other computer").fill(code.lower())
+    app.click("Next")
+    app.title("In a moment, both computers show a number")
 
 
 def write_entry(app, title, text):
@@ -119,14 +176,7 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     files = {".claude/CLAUDE.md": "Always answer in Dutch.\n", ".claude/skills/tidy/SKILL.md": SKILL}
     desk = screens("desk", **files)
     begin(desk, "Start new", "Desk", copy)
-    desk.title("Your recovery kit")
-    key = "".join(groups(desk, "Recovery key"))
-    assert key.startswith("AGE-SECRET-KEY-PQ-1")
-    desk.click("I have saved it")
-    desk.field("Type the last 6 letters").fill(key[-6:].lower())
-    desk.click("Check")
-    desk.title("Which agents should share the memory?")
-    desk.is_nowhere(key)
+    key = prove(desk)
     expect(desk.field("Claude Code")).to_be_checked()
     desk.click("Connect one agent")
     desk.title("What your agents already know")
@@ -152,27 +202,28 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     desk.news("Now in use")
     desk.computer.until(lambda: desk.computer.ask("state")["waiting"] == 0, "nothing waits any more")
 
-    # A second computer gets in with a code, after a yes on the first one.
+    # A second computer gets in with a code, after a yes on both. At first the person says no.
     laptop = screens("laptop")
     begin(laptop, "Add this computer", "Laptop", copy)
     laptop.title("Type in the code")
     desk.go("#/computers")
     desk.link("Add a computer").click()
-    desk.click("Show the code")
-    desk.title("Code for the other computer")
-    code = "-".join(groups(desk, "Code for the other computer"))
-    laptop.field("Code from the other computer").fill(code.lower())
-    laptop.click("Next")
-    laptop.title("Look at your other computer")
-    desk.title("Is this your computer?")
-    desk.sees("Laptop")
-    desk.click("Yes, it is mine")
+    use_code(laptop, show_code(desk, "Show the code"))
+    first = number(laptop)
+    assert number(desk) == first
+    laptop.click("No, stop")
+    laptop.title("This computer was not added")
+    desk.title("Nothing was shared")
+    laptop.click("Type in the new code")
+    use_code(laptop, show_code(desk, "Show a new code"))
+    second = number(laptop)
+    assert number(desk) == second != first
+    laptop.click("Yes, the same number")
+    laptop.title("Now say yes on your other computer as well")
+    desk.sees("Laptop wants to share your brain.")
+    desk.click("Yes, let it in")
     desk.news("Laptop is added.")
-    laptop.title("Which agents should share the memory?")
-    laptop.sees("No agents were found on this computer.")
-    laptop.click("Next")
-    laptop.click("Open Mytopus")
-    laptop.title("Everything is fine")
+    without_agents(laptop)
     laptop.go("#/memory")
     laptop.link("The oven").click()
     laptop.sees("It needs 20 minutes to get hot.")
@@ -194,10 +245,13 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     phone.title("Type in your recovery key")
     phone.field("Recovery key").fill(key)
     phone.click("Next")
+    phone.title("Which of these computers do you still have?")
+    phone.answer("Desk", "I still have it")
+    phone.answer("Laptop", "I still have it")
+    phone.click("Next")
     phone.title("Which agents should share the memory?")
     phone.is_nowhere(key)
-    phone.click("Next")
-    phone.click("Open Mytopus")
+    without_agents(phone)
     phone.go("#/memory")
     phone.sees("The oven", "The bread")
 
@@ -229,6 +283,43 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     phone.sees("Your agents on this computer no longer use Mytopus.")
 
 
+def test_a_damaged_brain(screens, tmp_path):
+    """A file can't be read any more. With the recovery kit, everything comes back from the copy."""
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    desk = screens("desk")
+    begin(desk, "Start new", "Desk", copy)
+    key = prove(desk)
+    without_agents(desk)
+    write_entry(desk, "The oven", "It needs 20 minutes to get hot.")
+    copied(desk.computer)
+    desk.switch_off()
+
+    home = tmp_path / "desk" / "home"
+    (home / "vault" / "genesis.json").write_text("rubbish", encoding="utf-8")
+    desk = screens("desk")
+    desk.title("Mytopus can’t read your brain on this computer any more")
+    desk.sees("genesis.json")
+    desk.try_again()
+    desk.news("It still does not work.")
+    desk.click("Set up this computer again")
+    choose(desk, "Use my recovery kit", "Desk", copy)
+    desk.field("Recovery key").fill(key)
+    desk.click("Next")
+    desk.title("Do you still have this computer?")
+    desk.answer("Desk", "It is this computer, set up again")
+    desk.click("Next")
+    without_agents(desk)
+    desk.go("#/memory")
+    desk.sees("One entry")
+    desk.link("The oven").click()
+    desk.sees("It needs 20 minutes to get hot.")
+    look_at_every_screen(desk)
+    computers = desk.computer.ask("computers.list")["computers"]
+    assert [(one["this"], one["removed"]) for one in computers] == [(True, False), (False, True)]
+    assert len(list(home.glob("old-*"))) == 1
+
+
 def test_undo_delete_and_erase(screens):
     desk = screens("desk")
     desk.title("Hello, this is Mytopus")
@@ -237,13 +328,8 @@ def test_undo_delete_and_erase(screens):
     desk.click("Next")
     desk.field("Only on this computer").check()
     desk.click("Next")
-    key = "".join(groups(desk, "Recovery key"))
-    desk.click("I have saved it")
-    desk.field("Type the last 6 letters").fill(key[-6:])
-    desk.click("Check")
-    desk.click("Next")
-    desk.click("Open Mytopus")
-    desk.title("Everything is fine")
+    prove(desk)
+    without_agents(desk)
 
     write_entry(desk, "The oven", "It needs 20 minutes to get hot.")
     desk.click("Edit")

@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::path::PathBuf;
 
 use common::Computer;
 use mytopus_app::Code;
@@ -149,14 +150,154 @@ fn several_computers_share_a_brain() {
 
     // Both computers are lost.
     let new = Computer::new();
-    let recover = |key: &Value| json!({"key": key, "place": place, "computer_name": "New"});
     let other_kit = Computer::new().ask("setup.create", json!({"computer_name": "X"}));
-    let wrong = new.fail("setup.recover", recover(&other_kit["kit"]["key"]));
+    let open = json!({"key": other_kit["kit"]["key"], "place": place});
+    let wrong = new.fail("setup.recover_open", open);
     assert_eq!(wrong.code, Code::Wrong);
     assert_eq!(new.state()["phase"], "new");
-    new.ask("setup.recover", recover(&kit["key"]));
+    let asked = new.recover("New", &kit["key"], &place, &["Desk", "Laptop"]);
+    assert_eq!(asked, ["Desk", "Laptop"]);
     assert_eq!(new.titles(), ["Coffee", "Tea"]);
     assert_eq!(new.state()["copy"]["on"], true);
+    assert_eq!(new.state()["notices"], json!([]));
+    for lost in [&desk, &laptop] {
+        lost.app.work_once();
+        assert_eq!(lost.state()["phase"], "removed");
+    }
+}
+
+/// Between the two steps the person has time to think, and anything can happen.
+#[test]
+fn a_recovery_waits_for_the_person() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::new();
+    let kit = desk.ask("setup.create", json!({"computer_name": "Desk"}))["kit"].clone();
+    desk.save("fact", "Coffee", "No sugar in the coffee.");
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let laptop = desk.invite("Laptop", &place);
+    laptop.app.work_once();
+    let files = || walkdir::WalkDir::new(storage.path()).into_iter().count();
+    let before = files();
+
+    let mut new = Computer::new();
+    let finish = |remove: &[&Value]| json!({"computer_name": "New", "remove": remove});
+    assert_eq!(
+        new.fail("setup.recover", finish(&[])).code,
+        Code::NotReady,
+        "nothing is open yet"
+    );
+    let open = json!({"key": kit["key"], "place": place});
+    let answer = new.ask("setup.recover_open", open.clone());
+    let shown = answer["computers"].as_array().unwrap().iter();
+    let shown: Vec<_> = shown
+        .map(|c| (c["name"].as_str().unwrap(), c["last_seen"].is_i64()))
+        .collect();
+    // The laptop has never saved anything.
+    assert_eq!(shown, [("Desk", true), ("Laptop", false)]);
+    assert_eq!(answer["missing"], json!([]));
+    assert_eq!((&new.state()["phase"], files()), (&json!("new"), before));
+
+    // The person closes the window. Nothing of the brain stays on this computer.
+    let home = new.dir.path().join("home");
+    let secrets = || fs::read_dir(home.join("secrets")).map_or(0, Iterator::count);
+    assert!(home.join("setting-up/vault").is_dir());
+    assert_eq!(secrets(), 1);
+    new.app.stop();
+    assert!(!home.join("setting-up").exists());
+    assert_eq!(secrets(), 0);
+    assert_eq!(new.fail("setup.recover", finish(&[])).code, Code::NotReady);
+
+    // Or the program ends in the middle, and starts again later.
+    new.ask("setup.recover_open", open.clone());
+    let kept = new.dir.path().join("kept");
+    fs::rename(home.join("setting-up"), &kept).unwrap();
+    let key = fs::read_dir(home.join("secrets")).unwrap().next().unwrap();
+    let key = key.unwrap().path();
+    let text = fs::read(&key).unwrap();
+    new.restart();
+    fs::rename(&kept, home.join("setting-up")).unwrap();
+    fs::write(&key, text).unwrap();
+    new.app.start_working();
+    let start = std::time::Instant::now();
+    while home.join("setting-up").exists() || secrets() > 0 {
+        assert!(start.elapsed().as_secs() < 60, "it is still there");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Somebody else takes the lead in the same program.
+    new.ask("setup.recover_open", open.clone());
+    new.ask("setup.create", json!({"computer_name": "Other"}));
+    assert_eq!(new.fail("setup.recover", finish(&[])).code, Code::NotReady);
+
+    // Somebody adds a computer while the person thinks, maybe with the stolen laptop.
+    let new = Computer::new();
+    let answer = new.ask("setup.recover_open", open);
+    let id = |n: usize| &answer["computers"][n]["id"];
+    let tablet = laptop.invite("Tablet", &place);
+    let stranger = json!("0".repeat(64));
+    for wrong in [&json!("nonsense"), &stranger] {
+        let refused = new.fail("setup.recover", finish(&[id(1), wrong]));
+        assert_eq!(refused.code, Code::NotFound);
+    }
+    new.ask("setup.recover", finish(&[id(1)]));
+    assert_eq!(names(&new), ["New", "Desk", "Tablet"]);
+    let tablet = &tablet.state()["computer"]["id"];
+    let news = format!("computer:{}", tablet.as_str().unwrap());
+    assert_eq!(notices(&new), [news]);
+    laptop.app.work_once();
+    assert_eq!(laptop.state()["phase"], "removed");
+    desk.app.work_once();
+    assert_eq!(desk.state()["phase"], "ready");
+}
+
+/// The names of the computers that belong to the brain.
+fn names(pc: &Computer) -> Vec<String> {
+    let list = pc.ask("computers.list", json!({}));
+    let list = list["computers"].as_array().unwrap().iter();
+    let present = list.filter(|c| c["removed"] == json!(false));
+    present
+        .map(|c| c["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_kit_is_tested_with_the_copy() {
+    let storage = tempfile::tempdir().unwrap();
+    let folder = storage.path().join("drive");
+    fs::create_dir(&folder).unwrap();
+    let desk = Computer::new();
+    let kit = desk.ask("setup.create", json!({"computer_name": "Desk"}))["kit"].clone();
+    let test = |key: &Value| {
+        let answer = desk.ask("recovery.test", json!({"key": key}));
+        let problem = answer["problem"]["code"].as_str().map(str::to_owned);
+        let copy = answer["copy"].as_str().unwrap().to_owned();
+        (answer["works"] == json!(true), copy, problem)
+    };
+    let is = |works: bool, copy: &str, problem: Option<&str>| {
+        (works, copy.to_owned(), problem.map(str::to_owned))
+    };
+    assert_eq!(test(&kit["key"]), is(true, "off", None));
+    desk.ask(
+        "copy.set",
+        json!({"place": {"type": "folder", "path": folder}}),
+    );
+    desk.app.work_once();
+    assert_eq!(test(&kit["key"]), is(true, "works", None));
+    let other = Computer::new().ask("setup.create", json!({"computer_name": "X"}));
+    assert_eq!(test(&other["kit"]["key"]), is(false, "off", None));
+
+    // The copy has to hear of a new kit first.
+    let new = desk.ask("recovery.new", json!({}))["kit"].clone();
+    desk.ask("recovery.confirm", json!({"typed": last_letters(&new)}));
+    assert_eq!(test(&new["key"]), is(true, "failed", Some("changed")));
+    assert_eq!(test(&kit["key"]), is(false, "off", None));
+    desk.app.work_once();
+    assert_eq!(test(&new["key"]), is(true, "works", None));
+
+    fs::rename(&folder, storage.path().join("aside")).unwrap();
+    assert_eq!(test(&new["key"]), is(true, "failed", Some("offline")));
 }
 
 #[test]
@@ -381,13 +522,14 @@ fn a_damaged_brain_does_not_stand_in_the_way_of_the_kit() {
     desk.save("fact", "Coffee", "No sugar in the coffee.");
     desk.ask("copy.set", json!({"place": place}));
     desk.app.work_once();
-    let recover = |key: &Value, put_aside: bool| json!({"key": key, "place": place, "computer_name": "Desk", "put_aside": put_aside});
+    let open =
+        |key: &Value, put_aside: bool| json!({"key": key, "place": place, "put_aside": put_aside});
     // A brain that works is never put aside.
-    for request in ["setup.recover", "setup.create"] {
-        let mut params = recover(&kit["key"], true);
-        if request == "setup.create" {
-            params = json!({"computer_name": "Desk", "put_aside": true});
-        }
+    let create = json!({"computer_name": "Desk", "put_aside": true});
+    for (request, params) in [
+        ("setup.recover_open", open(&kit["key"], true)),
+        ("setup.create", create),
+    ] {
         assert_eq!(desk.fail(request, params).code, Code::Exists);
     }
 
@@ -400,19 +542,25 @@ fn a_damaged_brain_does_not_stand_in_the_way_of_the_kit() {
     assert_eq!(state["notices"].as_array().unwrap().len(), 1);
     // Only if the person knows about it. And whatever goes wrong, nothing is lost.
     assert_ne!(
-        desk.fail("setup.recover", recover(&kit["key"], false)).code,
+        desk.fail("setup.recover_open", open(&kit["key"], false))
+            .code,
         Code::Exists
     );
     let other_kit = Computer::new().ask("setup.create", json!({"computer_name": "X"}));
-    let wrong = desk.fail("setup.recover", recover(&other_kit["kit"]["key"], true));
+    let wrong = desk.fail("setup.recover_open", open(&other_kit["kit"]["key"], true));
     assert_eq!(wrong.code, Code::Wrong);
     assert_eq!(desk.state()["phase"], "damaged");
+    // If the old one works again while the person thinks, it stays.
+    desk.ask("setup.recover_open", open(&kit["key"], true));
     fs::write(&file, &whole).unwrap();
+    let finish = json!({"computer_name": "Desk", "remove": []});
+    assert_eq!(desk.fail("setup.recover", finish).code, Code::Exists);
     assert_eq!(desk.titles(), ["Coffee"]);
 
     fs::write(&file, "").unwrap();
     desk.restart();
-    desk.ask("setup.recover", recover(&kit["key"], true));
+    desk.recover("Desk", &kit["key"], &place, &["Desk"]);
+    assert_eq!(names(&desk), ["Desk"]);
     assert_eq!(desk.state()["phase"], "ready");
     assert_eq!(desk.titles(), ["Coffee"]);
     let home = desk.dir.path().join("home");
@@ -427,7 +575,7 @@ fn a_damaged_brain_does_not_stand_in_the_way_of_the_kit() {
     // The key of this computer is lost.
     fs::remove_file(home.join("device.json")).unwrap();
     assert_eq!(desk.state()["phase"], "locked");
-    desk.ask("setup.recover", recover(&kit["key"], true));
+    desk.recover("Desk", &kit["key"], &place, &["Desk"]);
     assert_eq!(desk.titles(), ["Coffee"]);
 }
 
@@ -452,6 +600,60 @@ fn notices(pc: &Computer) -> Vec<String> {
     let list = state["notices"].as_array().unwrap().iter();
     let ids = list.map(|notice| notice["id"].as_str().unwrap().to_owned());
     ids.collect()
+}
+
+/// The files of contents that are too large for the shared file.
+fn large_contents(pc: &Computer) -> Vec<PathBuf> {
+    let blobs = pc.dir.path().join("home/vault/blobs");
+    let files = walkdir::WalkDir::new(blobs).min_depth(2).into_iter();
+    let files = files.map(|entry| entry.unwrap().into_path());
+    files.filter(|path| path.extension().is_none()).collect()
+}
+
+#[test]
+fn a_text_that_is_nowhere_is_reported_until_another_computer_brings_it_back() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::ready("Desk");
+    let text = "All about coffee. ".repeat(1100);
+    let id = desk.save("instruction", "Coffee", text.trim());
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let laptop = desk.invite("Laptop", &place);
+
+    // Here the text is damaged, and the copy is gone.
+    let [file] = &large_contents(&desk)[..] else {
+        panic!("there is one large text");
+    };
+    fs::write(file, "damaged").unwrap();
+    for pack in fs::read_dir(storage.path().join("packs")).unwrap() {
+        fs::remove_file(pack.unwrap().path()).unwrap();
+    }
+    for _ in 0..2 {
+        desk.app.work_once();
+    }
+    let status = desk.dir.path().join("home/status.json");
+    let read = || serde_json::from_slice::<Value>(&fs::read(&status).unwrap()).unwrap();
+    assert_eq!(read()["lost"]["count"], 1);
+    assert_eq!(notices(&desk), [""; 0], "it could still be on its way");
+
+    // An hour later.
+    let mut later = read();
+    let since = later["lost"]["since"].as_i64().unwrap();
+    later["lost"]["since"] = json!(since - 60 * 60 * 1000);
+    fs::write(&status, later.to_string()).unwrap();
+    desk.app.work_once();
+    assert_eq!(notices(&desk), ["lost"]);
+    desk.ask("notices.close", json!({"id": "lost"}));
+    desk.app.work_once();
+    assert_eq!(notices(&desk), [""; 0], "the person knows it already");
+
+    laptop.app.work_once();
+    desk.app.work_once();
+    let lost = json!({"count": 0, "since": since - 60 * 60 * 1000, "known": 0});
+    assert_eq!(read()["lost"], lost);
+    let found = desk.ask("items.get", json!({"id": id}));
+    assert_eq!(found["text"], text.trim());
 }
 
 #[test]

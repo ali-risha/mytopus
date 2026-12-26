@@ -1,15 +1,17 @@
 //! Making a brain on this computer, opening it, and getting it back with the recovery kit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::files;
-use crate::ids::{DeviceId, hex, random_bytes};
+use crate::ids::{DeviceId, KeyId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
 use crate::keys::{SecretKey, VaultKey};
 use crate::op::{Action, FORMAT, SignedGenesis, check_recovery_proof, recovery_proof};
@@ -20,6 +22,9 @@ use crate::sync::{Place, SyncError, look, pull, read_brain, sync, wrapped_for};
 
 /// Longest name of a computer, in characters.
 const MAX_NAME: usize = 60;
+/// How often to look for the rest of what a recovery kit needs, and how long to wait in between.
+const LOOKS: usize = 5;
+const NEXT_LOOK: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Error)]
 pub enum SetupError {
@@ -93,8 +98,8 @@ fn keep_key(home: &Path, keychain: &dyn Keychain, key: &SecretKey) -> Result<(),
     Ok(files::replace(&device_file(home), &text)?)
 }
 
-/// Take back an unfinished set-up. Only called when this very run made the files.
-fn clean_up(home: &Path, keychain: &dyn Keychain) {
+/// Take back a set-up that was not finished. Never call this for a brain that somebody uses.
+pub fn clean_up(home: &Path, keychain: &dyn Keychain) {
     // Best effort: what is left over is encrypted or empty, and a new try does not need it.
     let _ = fs::remove_dir_all(home.join("vault"));
     if let Ok(Some(data)) = files::read(&device_file(home), 4096)
@@ -147,7 +152,46 @@ pub fn open(home: &Path, keychain: &dyn Keychain) -> Result<Opened, SetupError> 
     Ok(Opened { store, ring })
 }
 
-/// Get the brain back from the storage with nothing but the recovery kit.
+/// The vault keys that this recovery kit opens in the storage.
+fn keys_for(remote: &dyn Remote, kit: &SecretKey) -> Result<Vec<VaultKey>, SyncError> {
+    let wrapped = wrapped_for(remote, &kit.public().id())?;
+    let keys = wrapped.iter().filter_map(|(name, data)| {
+        let (id, _) = parse_wrapped_name(name)?;
+        let key = VaultKey::unwrap(kit, data).ok()?;
+        (*key.id() == id).then_some(key)
+    });
+    Ok(keys.collect())
+}
+
+/// The vault keys that this recovery kit opens in the storage, and the first record. `None` if it
+/// opens nothing.
+///
+/// A kit that opens some key belongs to this brain. If the first record does not open with it, then
+/// something is missing at the moment, for example because another computer is sending the keys of a
+/// new kit one after the other, or is deleting those of an old one.
+fn open_with_kit(
+    remote: &dyn Remote,
+    kit: &SecretKey,
+) -> Result<Option<(Vec<VaultKey>, SignedGenesis)>, SyncError> {
+    for number in 0..LOOKS {
+        if number > 0 {
+            thread::sleep(NEXT_LOOK);
+        }
+        let keys = keys_for(remote, kit)?;
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        match read_brain(remote, keys.iter()) {
+            Ok(genesis) => return Ok(Some((keys, genesis))),
+            Err(SyncError::OtherBrain | SyncError::Incomplete) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(SyncError::Incomplete)
+}
+
+/// Get the brain back from the storage with nothing but the recovery kit. All its computers stay
+/// as they are.
 pub fn recover(
     home: &Path,
     keychain: &dyn Keychain,
@@ -155,60 +199,121 @@ pub fn recover(
     kit: &SecretKey,
     computer: &str,
 ) -> Result<Opened, SetupError> {
-    if Store::exists(home) {
-        return Err(StoreError::Exists.into());
-    }
-    let mut keys = Vec::new();
-    for (name, data) in wrapped_for(remote, &kit.public().id())? {
-        if let Some((id, _)) = parse_wrapped_name(&name)
-            && let Ok(key) = VaultKey::unwrap(kit, &data)
-            && *key.id() == id
-        {
-            keys.push(key);
-        }
-    }
-    if keys.is_empty() {
-        return Err(match look(remote, None)? {
-            Place::Empty => SetupError::NoBrain,
-            _ => SetupError::WrongKit,
-        });
-    }
-    let genesis = read_brain(remote, keys.iter())?;
-    let result = join_with_kit(home, keychain, remote, kit, computer, keys, &genesis);
+    let mut recovery = Recovery::open(home, keychain, remote, kit)?;
+    let result = recovery.finish(remote, computer, &BTreeSet::new());
     if result.is_err() {
         clean_up(home, keychain);
     }
-    result
+    result.map(|()| recovery.opened)
 }
 
-fn join_with_kit(
-    home: &Path,
-    keychain: &dyn Keychain,
+/// A brain that was opened with the recovery kit. This computer does not belong to it yet, and
+/// nothing has changed in the storage. So the person can say first which computers are lost.
+pub struct Recovery {
+    opened: Opened,
+    kit: SecretKey,
+    missing: BTreeSet<DeviceId>,
+}
+
+impl Recovery {
+    pub fn open(
+        home: &Path,
+        keychain: &dyn Keychain,
+        remote: &dyn Remote,
+        kit: &SecretKey,
+    ) -> Result<Self, SetupError> {
+        if Store::exists(home) {
+            return Err(StoreError::Exists.into());
+        }
+        let Some((keys, genesis)) = open_with_kit(remote, kit)? else {
+            return Err(match look(remote, None)? {
+                Place::Empty => SetupError::NoBrain,
+                _ => SetupError::WrongKit,
+            });
+        };
+        let result = (|| {
+            let key = SecretKey::generate();
+            keep_key(home, keychain, &key)?;
+            let me = key.public();
+            let mut ring = Ring::open(&keys_dir(home), &key)?;
+            for vault_key in keys {
+                ring.add(vault_key, &BTreeMap::from([(me.id(), &me)]))?;
+            }
+            let mut store = Store::create(home, key, &genesis)?;
+            let report = pull(&mut store, &mut ring, remote)?;
+            if !kit_fits(&store, kit) {
+                return Err(SetupError::WrongKit);
+            }
+            Ok(Self {
+                opened: Opened { store, ring },
+                kit: kit.clone(),
+                missing: report.missing,
+            })
+        })();
+        if result.is_err() {
+            clean_up(home, keychain);
+        }
+        result
+    }
+
+    /// What was in the storage.
+    pub fn store(&self) -> &Store {
+        &self.opened.store
+    }
+
+    /// Computers whose changes had not arrived completely. What is missing of a computer that is
+    /// shut out does not count later either.
+    pub fn missing(&self) -> &BTreeSet<DeviceId> {
+        &self.missing
+    }
+
+    /// Make this computer a part of the brain. Those that are gone are shut out before anybody
+    /// gets a new key. If this fails, for example because the network does, it can be done again
+    /// with the same answers.
+    pub fn finish(
+        &mut self,
+        remote: &dyn Remote,
+        computer: &str,
+        gone: &BTreeSet<DeviceId>,
+    ) -> Result<(), SetupError> {
+        let Opened { store, ring } = &mut self.opened;
+        // Something can have changed while the person was thinking.
+        pull(store, ring, remote)?;
+        if !kit_fits(store, &self.kit) {
+            return Err(SetupError::WrongKit);
+        }
+        let me = store.key().public();
+        store.write(|w| {
+            let membership = w.store().state().membership.clone();
+            for (id, _) in membership.active().filter(|(id, _)| gone.contains(id)) {
+                let action = removal(w.store(), id);
+                w.add_as(&self.kit, action)?;
+            }
+            if !membership.members.contains_key(&me.id()) {
+                let name = clean_computer_name(computer);
+                w.add_as(&self.kit, Action::DeviceAdd { key: me, name })?;
+            }
+            Ok::<_, StoreError>(())
+        })?;
+        let report = sync(store, ring, remote)?;
+        if report.busy {
+            return Err(StoreError::Busy.into());
+        }
+        Ok(())
+    }
+}
+
+/// Whether this kit opens the brain in the storage, up to its newest files. It has to be the kit
+/// that is valid now, see [`kit_fits`].
+pub fn kit_opens(
     remote: &dyn Remote,
     kit: &SecretKey,
-    computer: &str,
-    keys: Vec<VaultKey>,
-    genesis: &SignedGenesis,
-) -> Result<Opened, SetupError> {
-    let key = SecretKey::generate();
-    keep_key(home, keychain, &key)?;
-    let me = key.public();
-    let mut ring = Ring::open(&keys_dir(home), &key)?;
-    for vault_key in keys {
-        ring.add(vault_key, &BTreeMap::from([(me.id(), &me)]))?;
-    }
-    let mut store = Store::create(home, key, genesis)?;
-    pull(&mut store, &mut ring, remote)?;
-    if !kit_fits(&store, kit) {
-        return Err(SetupError::WrongKit);
-    }
-    let add = Action::DeviceAdd {
-        key: me,
-        name: clean_computer_name(computer),
-    };
-    store.write(|w| w.add_as(kit, add).map(|_| ()))?;
-    sync(&mut store, &mut ring, remote)?;
-    Ok(Opened { store, ring })
+    vault: &VaultId,
+    current: &KeyId,
+) -> Result<bool, SyncError> {
+    Ok(open_with_kit(remote, kit)?.is_some_and(|(keys, genesis)| {
+        keys.iter().any(|key| key.id() == current) && genesis.id() == *vault
+    }))
 }
 
 /// Whether this is the kit that is valid now, and whether its owner made it for this brain.
@@ -238,12 +343,16 @@ pub fn replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<()
 /// gives everybody else a new vault key. Bring this computer up to date first, because changes of
 /// the removed one that have not arrived here will be ignored.
 pub fn remove_computer(store: &mut Store, id: &DeviceId) -> Result<(), StoreError> {
-    let last = store.heights().get(id).copied().unwrap_or(0);
-    let action = Action::DeviceRemove {
-        device: id.clone(),
-        last,
-    };
+    let action = removal(store, id);
     store.write(|w| w.add(action).map(|_| ()))
+}
+
+/// The change that removes a computer. Everything counts that has arrived from it here.
+fn removal(store: &Store, id: &DeviceId) -> Action {
+    Action::DeviceRemove {
+        device: id.clone(),
+        last: store.heights().get(id).copied().unwrap_or(0),
+    }
 }
 
 /// Finish joining a brain after another computer said yes. `None` if not everything that is

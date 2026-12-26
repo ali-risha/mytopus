@@ -14,7 +14,7 @@ use mytopus_storage::{HostKey, Place};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::config::{Config, Status};
+use crate::config::{Config, Lost, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::place::{self, Shown, Suggestion, same_login, suggestions};
 use crate::{Brain, Inner};
@@ -243,6 +243,7 @@ impl Inner {
             status.copied = None;
             status.copy_problem = None;
             status.missing.clear();
+            status.lost = Lost::default();
             status.twice.clear();
             status.refused = 0;
             status.alarms.clear();
@@ -297,6 +298,9 @@ impl Inner {
                 status.copied = Some(status.copy_tried);
             }
             status.missing = names(&report.missing);
+            status
+                .lost
+                .found(report.missing_contents, status.copy_tried);
             status.found(names(&report.forked), report.refused);
             status.no_key = report.no_key;
         })?;

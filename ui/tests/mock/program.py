@@ -56,6 +56,12 @@ OTHER_SERVER = Problem(
 )
 
 
+NOT_JOINING = Problem("not_ready", "This computer is not joining a brain.", "Enter the code from your other computer again.")
+NOT_OPENED = Problem("not_ready", "No brain was opened with a recovery kit.", "Enter your recovery key again.")
+NO_CODE = Problem("changed", "This code can't be used any more.", "Start again to get a new code.")
+OTHER_NUMBER = Problem("changed", "This is not the number that is shown now.", "Compare the numbers on both computers once more.")
+
+
 def person(computer="Laptop"):
     return {"who": "person", "agent": None, "agent_name": None, "session": None, "computer": computer}
 
@@ -73,6 +79,11 @@ def preview(kind, text):
             tool = json.loads(text)
             text = " ".join([tool["command"], *tool["args"]])
     return text[:200]
+
+
+def next_of(answers):
+    """The next one of the prepared answers. The last one stays."""
+    return answers.pop(0) if len(answers) > 1 else answers[0]
 
 
 def changed_lines(old, new):
@@ -164,6 +175,10 @@ class Program:
         ]
         self.key = self.new_key()
         self.next_key = None
+        self.old_computers = []  # what the recovery kit finds in the copy
+        self.missing = [[]]  # whose changes have not all arrived there, for one look after the other
+        self.opened = None  # the place of the copy that the kit has opened
+        self.kit_problem = None  # why the kit can't open the copy
 
         self.place = None
         self.place_label = None
@@ -175,8 +190,13 @@ class Program:
         self.servers = {}  # name of an SSH server: the keys that it shows
         self.trusted = {}  # name of an SSH server: the fingerprint that the person said yes to
 
-        self.join_answers = ["waiting", "ready"]
+        self.number = "048 213"  # what both computers show before a new one gets in
+        self.join_answers = ["waiting", "asking"]
+        self.join_after_yes = ["waiting", "ready"]  # the person still has to say yes on the other computer
+        self.joining = None
+        self.join_agreed = False
         self.add_answers = [("waiting", None), ("asking", "New laptop")]
+        self.add_now = None
         self.add_until = 0
         self.still_seen = []
         self.stamp = 0
@@ -364,8 +384,9 @@ class Program:
             raise Problem("invalid", "The computer needs a name.", "Type a name, for example Laptop.")
         self.phase = "ready"
         self.revision += 1
-        self.computer = {"id": "computer-1", "name": computer_name}
-        self.computers[0]["name"] = computer_name
+        # Also if this computer had a brain before, it is a new one for the brain that it gets now.
+        self.computer = {"id": self.new_id("computer"), "name": computer_name}
+        self.computers = [{**self.computer, "this": True, "added": self.now(), "last_seen": self.now(), "removed": False}]
 
     def may_set_up(self, put_aside):
         if self.phase == "ready":
@@ -392,15 +413,25 @@ class Program:
             raise Problem("wrong", "This recovery key has a typing mistake in it.", "Compare every group with your recovery kit, or paste the whole key.")
         return KEY_START + rest
 
-    def do_setup_recover(self, key, place, computer_name, secret=None, put_aside=False):
+    def do_setup_recover_open(self, key, place, secret=None, put_aside=False):
         read = self.read_key(key)
         self.may_set_up(put_aside)
         self.need_brain(place, secret)
         if read != self.key:
             raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
+        self.opened = place
+        return {"computers": self.old_computers, "missing": next_of(self.missing)}
+
+    def do_setup_recover(self, computer_name, remove):
+        if self.opened is None:
+            raise NOT_OPENED
+        if not set(remove) <= {computer["id"] for computer in self.old_computers}:
+            raise Problem("not_found", "This doesn't exist any more.")
         self.start(computer_name)
         self.kit_saved = True
-        self.use_place(place)
+        self.computers += [{**computer, "removed": computer["id"] in remove} for computer in self.old_computers]
+        self.use_place(self.opened)
+        self.opened = None
 
     def do_setup_join_start(self, code, place, computer_name, secret=None, put_aside=False):
         letters = "".join(c for c in code.upper() if c.isalnum())
@@ -410,14 +441,29 @@ class Program:
         self.need_brain(place, secret)
         self.joining = (computer_name, place)
         self.join_left = list(self.join_answers)
+        self.join_agreed = False
 
     def do_setup_join_status(self):
-        state = self.join_left.pop(0) if len(self.join_left) > 1 else self.join_left[0]
+        if self.joining is None:
+            raise NOT_JOINING
+        state = next_of(self.join_left)
         if state == "ready":
             self.start(self.joining[0])
             self.kit_saved = True
             self.use_place(self.joining[1])
-        return {"state": state}
+        is_known = state == "asking" or (state == "waiting" and self.join_agreed)
+        return {"state": state, "check": self.number if is_known else None}
+
+    def do_setup_join_answer(self, yes, check=None):
+        if self.joining is None or self.join_left[0] in ("refused", "expired"):
+            raise NOT_JOINING
+        if not yes:
+            self.join_left = ["refused"]
+            return
+        if check != self.number:
+            raise OTHER_NUMBER
+        self.join_agreed = True
+        self.join_left = list(self.join_after_yes)
 
     # ---- memory ----
 
@@ -1008,19 +1054,27 @@ class Program:
     def do_computers_add_start(self):
         if self.place is None:
             raise Problem("no_copy", "There is no shared place for the copy yet.", "Your computers meet there.")
-        self.add_until = self.now() + 10 * MINUTE
+        self.add_until = self.now() + 30 * MINUTE
         self.add_left = list(self.add_answers)
+        self.add_now = ("waiting", None)
         letters = "".join(self.dice.choice(CODE_LETTERS) for _ in range(25))
         code = "-".join(letters[i : i + 5] for i in range(0, 25, 5))
         return {"code": code, "qr": pretend_qr(code), "until": self.add_until}
 
     def do_computers_add_status(self):
-        state, name = self.add_left.pop(0) if len(self.add_left) > 1 else self.add_left[0]
-        return {"state": state, "name": name}
+        if self.add_now is None:
+            raise NO_CODE
+        self.add_now = state, name = next_of(self.add_left)
+        return {"state": state, "name": name, "check": self.number if state == "asking" else None}
 
-    def do_computers_add_answer(self, yes):
-        name = self.add_left[0][1]
-        self.add_left = [("done" if yes else "expired", name)]
+    def do_computers_add_answer(self, yes, check=None):
+        state, name = self.add_now or (None, None)
+        if state != "asking":
+            raise NO_CODE
+        if yes and check != self.number:
+            raise OTHER_NUMBER
+        self.add_now = ("done" if yes else "refused", name)
+        self.add_left = [self.add_now]
         if yes:
             self.computers.append(
                 {"id": self.new_id("computer"), "name": name, "this": False, "added": self.now(), "last_seen": self.now(), "removed": False}
@@ -1062,7 +1116,10 @@ class Program:
         self.revision += 1
 
     def do_recovery_test(self, key):
-        return {"works": self.read_key(key) == self.key}
+        if self.read_key(key) != self.key:
+            return {"works": False, "copy": "off", "problem": None}
+        copy = "off" if self.place is None else "failed" if self.kit_problem else "works"
+        return {"works": True, "copy": copy, "problem": self.kit_problem if copy == "failed" else None}
 
     # ---- where the copy is kept ----
 

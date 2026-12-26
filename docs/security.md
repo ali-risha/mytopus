@@ -36,6 +36,7 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 | **Somebody who has your computer** | The password of your computer and the encryption of its disk. Neither comes from Mytopus. | Without these two: read everything on it, and act in your name until you [remove this computer](guide.md#a-computer-is-lost-or-broken). They could even remove your other computers first. |
 | **Somebody who has your recovery kit** | The kit alone opens nothing. They need the files of the copy, too. | With both: read everything, and add a computer of their own. You would see it on the page **Computers**. |
 | **Somebody who saw the code** with which you add a computer | They also have to get into the place of your copy. And both computers show a number that you compare. | Nothing, if you say no when the numbers are different. |
+| **Somebody with another account on your computer** | They can't read the files of Mytopus, unless they are an administrator. The page of `mytopus ui` opens only with a code that works once. | See that Mytopus runs. |
 | **Somebody in the same network**, for example in a café | The connection to the place of the copy is encrypted, and Mytopus opens no door into the network. | See which server you use. |
 | **A computer that you removed** | It gets no new keys, and what it sends does not count any more. | Keep what was on it before. |
 | **A web page, an e-mail or a document** with a hidden order that one of your agents reads | Rules, skills and connections wait for your OK. Mytopus looks for typical orders in every text that an agent wants to save. | Get a false fact into your memory, or an order that Mytopus does not recognize. You see on the first page what was saved, and can undo it. |
@@ -175,7 +176,9 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
   computer, open Mytopus on all your others soon. A removal that is signed with the recovery kit would always win, but
   the app can't make one yet.
 - **Restoring with the kit.** The new computer opens the vault keys with the kit, and checks that this kit belongs to
-  this brain, that it was not replaced, and all signatures.
+  this brain, that it was not replaced, and all signatures. Until then, nothing changes in the storage. Now you say for
+  each of your computers whether you still have it. Those that are gone are removed with the key of the kit before there
+  is a new vault key, so they never get it. What had not arrived from them by then does not count later either.
 
 ### The storage
 
@@ -194,7 +197,8 @@ What the storage provider can see:
 
 What the storage provider can do:
 
-- **Delete files.** Your computers put back what is missing, as long as one of them has it.
+- **Delete or damage files.** Your computers put back what is missing or can't be opened any more, as long as one of
+  them has it.
 - **Hold back files.** Mytopus notices this as soon as a later change arrives whose author had seen the missing one. It
   can't notice newest changes that nobody else has seen, and it does not check chats for this.
 - **Show an old state** to a computer that is restored with nothing but the recovery kit. This computer can't know that
@@ -245,11 +249,14 @@ What the storage provider can do:
 
 - The window of the app shows only what is built into the program. It can use four functions of the program and nothing
   else, and a strict content security policy forbids everything from outside.
-- `mytopus ui` shows the same screens in a browser. It listens only on this computer (`127.0.0.1`), at a port that is
-  different each time. Every request for data needs a random password of 256 bits. It is in the part of the address
-  after the `#`, which browsers don't send. Requests from other web pages are refused, also if their name points to this
-  computer. Whoever has the address can do everything that you can do, until you end the program. Your browser can keep
-  it in its history, but each start makes a new one. Close the page, too, when you end the program.
+- `mytopus ui` shows the same screens in a browser. Only this computer can connect to it, at an address and a port that
+  are different each time. The part of the address after the `#`, which browsers don't send, has a random code of 128
+  bits. It works once, and only for two minutes. The page and the program both make the same key out of it. With each
+  request and each answer, they prove to each other that they know this key (HMAC-SHA256). So somebody with another
+  account on this computer can neither use the page nor take its place. Requests from other web pages are refused, also
+  if their name points to this computer.
+- Whoever opens this address before you do can do everything that you can do, until you end the program. Then it does
+  not open for you any more, and you know that something is wrong.
 - `mytopus ui` starts only in a real terminal, and not if it recognizes that an agent started it. No command approves
   anything.
 

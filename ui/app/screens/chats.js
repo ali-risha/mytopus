@@ -54,9 +54,15 @@ export class Chats extends Screen {
         open: id,
         back: linkTo('chats'),
         list: this.list.show((data) => this.results(data, areas, id)),
-        detail: id ? h(Chat, { key: id, id, areas }) : h('div', { class: 'detail-empty' }, h('p', null, t('chats.choose'))),
+        detail: id ? h(Chat, { key: id, id, areas, leave: () => this.leaveGone() }) : h('div', { class: 'detail-empty' }, h('p', null, t('chats.choose'))),
       }),
     );
+  }
+
+  /** What was open is gone. The list can still have its row for a moment, but that must not get the focus. */
+  leaveGone() {
+    this.lastOpen = null;
+    goInstead('chats');
   }
 
   results({ chats, total }, areas, id) {
@@ -247,7 +253,7 @@ class Chat extends Screen {
       act: () => act('chats.erase', { id }),
     });
     if (!isErased) return;
-    goInstead('chats');
+    this.props.leave();
     tell(t('chats.erase.done'));
   }
 }

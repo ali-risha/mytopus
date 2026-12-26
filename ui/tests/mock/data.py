@@ -183,6 +183,10 @@ def new():
     program.kit_saved = False
     program.brains = {GOOGLE_DRIVE: "other"}
     program.suggestions[1]["has_brain"] = True
+    program.old_computers = [
+        {"id": "old-1", "name": "Laptop", "this": False, "added": program.ago(500 * DAY), "last_seen": program.ago(2 * DAY), "removed": False},
+        {"id": "old-2", "name": "Desktop", "this": False, "added": program.ago(200 * DAY), "last_seen": program.ago(3 * HOUR), "removed": False},
+    ]
     program.known = {
         "claude-code": [
             found("a", "instruction", "Answer in English", "Always answer in English, also when I write in another language.", "C:\\Users\\sam\\.claude\\RULES.md"),
@@ -241,6 +245,7 @@ def friendly():
         {"id": "computer-2", "name": "Desktop", "this": False, "added": ago(60 * DAY), "last_seen": ago(3 * HOUR), "removed": False},
         {"id": "computer-3", "name": "Old laptop", "this": False, "added": ago(400 * DAY), "last_seen": ago(91 * DAY), "removed": True},
     ]
+    program.old_computers = [{**one, "this": False} for one in program.computers if not one["removed"]]
 
     add("instruction", "personal", "Ask before deleting files", "Ask me before you delete a file or a folder. Moving to the trash is fine.", person(), ago(80 * DAY), tags=["safety"])
     add("fact", "personal", "My time zone", "I live in Lisbon. Write dates as day, month, year, and use the 24-hour clock.", person(), ago(79 * DAY))
@@ -420,6 +425,9 @@ def hostile_new():
         one["connected"] = False
         one["options"] = None
     program.brains = {s["place"]["path"]: "same" for s in program.suggestions if s["has_brain"]}
+    program.old_computers = [{**one, "id": title, "this": False, "removed": False} for one, title in zip(program.computers, TITLES)]
+    program.computers = program.computers[:1]
+    program.missing = [TITLES, []]
     return program
 
 

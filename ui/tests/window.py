@@ -177,6 +177,10 @@ class App:
     def tick(self, label):
         self.field(label).check()
 
+    def answer(self, computer, text):
+        """Say what has become of an old computer."""
+        self.page.get_by_role("group", name=computer, exact=True).get_by_label(self.named(text), exact=True).check()
+
     def press(self, *keys):
         """Like click(), Enter waits until the button is ready. A person sees that too."""
         for key in keys:

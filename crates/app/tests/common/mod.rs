@@ -121,6 +121,21 @@ impl Computer {
         }
     }
 
+    /// Get the brain back with the recovery kit. Returns the names of the computers that Mytopus
+    /// asks about. Those in `gone` are shut out.
+    pub fn recover(&self, name: &str, key: &Value, place: &Value, gone: &[&str]) -> Vec<String> {
+        let open = json!({"key": key, "place": place, "put_aside": true});
+        let answer = self.ask("setup.recover_open", open);
+        let computers = answer["computers"].as_array().unwrap();
+        let name_of = |computer: &Value| computer["name"].as_str().unwrap().to_owned();
+        let remove = computers.iter().filter(|c| gone.contains(&&*name_of(c)));
+        let remove: Vec<&Value> = remove.map(|c| &c["id"]).collect();
+        assert_eq!(remove.len(), gone.len());
+        let answer = json!({"computer_name": name, "remove": remove});
+        self.ask("setup.recover", answer);
+        computers.iter().map(name_of).collect()
+    }
+
     pub fn ask(&self, method: &str, params: Value) -> Value {
         match self.app.call(method, params) {
             Ok(answer) => answer,

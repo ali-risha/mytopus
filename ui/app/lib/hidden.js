@@ -8,11 +8,16 @@ const ONE =
   '[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f' +
   '\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufdd0-\\ufdef\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb' +
   '\\ufffe\\uffff\\u{1bca0}-\\u{1bca3}\\u{1d159}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}\\p{Cs}]';
+// The flags of England, Scotland and Wales are a black flag with these hidden letters. After it, any others are a trick.
+const HIDDEN_LETTERS = 0xe0000;
+const BLACK_FLAG = '\u{1f3f4}';
+const hide = (letters) => [...letters].map((letter) => String.fromCodePoint(HIDDEN_LETTERS + letter.codePointAt(0))).join('');
+const FLAG = `${BLACK_FLAG}(?:${['gbeng', 'gbsct', 'gbwls'].map(hide).join('|')})\\u{e007f}`;
 // More marks on one letter than any language has. They are drawn far outside of their line.
 const MARKS_KEPT = 8;
 const MARKS = `(?:(?!${ONE})\\p{M}){${MARKS_KEPT + 1},}`;
 const ANY = new RegExp(`${ONE}|${MARKS}`, 'u');
-const EVERY = new RegExp(`${ONE}|${MARKS}`, 'gu');
+const EVERY = new RegExp(`${FLAG}|${ONE}|${MARKS}`, 'gu');
 
 const EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f\u{e007f}]$/u;
 const EMOJI_NEXT = /^\p{Extended_Pictographic}/u;
@@ -26,10 +31,7 @@ const JOINING = `[${'Arabic Syriac Mongolian Devanagari Bengali Gurmukhi Gujarat
   .join('')}]`;
 const JOINING_BEFORE = new RegExp(`${JOINING}\\p{M}*$`, 'u');
 const JOINING_AFTER = new RegExp(`^${JOINING}`, 'u');
-// The flags of England, Scotland and Wales are written with a black flag and hidden letters.
-const FLAG = /\u{1f3f4}[\u{e0061}-\u{e007a}]{5}\u{e007f}/gu;
 
-const HIDDEN_LETTERS = 0xe0000;
 /** After so many boxes in one text, the rest only gets a sign, or a hostile text could make the page slow. */
 const MOST_BOXES = 300;
 const SIGN = '\u25af';
@@ -50,16 +52,16 @@ function isNormal(text, at, end, code) {
 
 /** Everything hidden in a text, in runs that touch each other: { from, to, codes, count, letters, marks }. */
 function runs(text) {
-  const flags = [...text.matchAll(FLAG)].map((flag) => [flag.index, flag.index + flag[0].length]);
   const out = [];
   for (const found of text.matchAll(EVERY)) {
+    if (found[0].startsWith(BLACK_FLAG)) continue;
     let at = found.index;
     const end = at + found[0].length;
     const code = found[0].codePointAt(0);
     const isMarks = [...found[0]].length > 1;
     if (isMarks) {
       at += [...found[0]].slice(0, MARKS_KEPT).join('').length;
-    } else if (isNormal(text, at, end, code) || flags.some(([from, to]) => at >= from && at < to)) {
+    } else if (isNormal(text, at, end, code)) {
       continue;
     }
     let run = out.at(-1);

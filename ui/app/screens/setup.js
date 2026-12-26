@@ -5,10 +5,12 @@ import { focusOn, h, Part } from '../lib/dom.js';
 import { go } from '../lib/router.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, Answer, asWrong, brand, button, drawing, Field, Fold, icon, loading, note, startInField, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, Answer, brand, button, drawing, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan } from './connect.js';
-import { KeyField, KitSteps } from './kit.js';
+import { KitSteps } from './kit.js';
+import { JoinStep } from './pairing.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
+import { RecoverStep } from './recover.js';
 
 const STEPS = ['computer', 'copy', 'proof', 'agents', 'known', 'done'];
 const STEP_NAMES = new Map([
@@ -31,28 +33,25 @@ const ART = new Map([
 ]);
 
 const LONGEST_NAME = 60;
-const CODE_LETTERS = 25;
-const CODE_LOOKS_LIKE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
-const ASK_AGAIN = 2_000;
 
 /**
- * The title of a step. It takes the focus when the step opens, so that a screen reader starts there. A step with only one
- * field does that itself, see startInField().
+ * `first` is 'start', 'join' for a computer that was removed, or 'again' if the brain on this computer can't be opened.
+ * `isLocked` says that only its key can't be read. `leave()` goes back to where the person was before, and is null if they
+ * were nowhere. `done()` opens the finished app.
  */
-const stepHead = (title, text, focus = true) => [
-  h('h1', { tabindex: -1, id: 'page-title', focus, key: 'title' }, title),
-  text && h('p', { class: 'intro', id: 'page-intro', key: 'intro' }, text),
-];
-const foot = (...buttons) => h('div', { class: 'step-foot' }, buttons);
-
-/** `first` is 'start', or 'join' for a computer that was removed. `done()` opens the finished app. */
 export class Setup extends Part {
   step = this.props.first === 'join' ? 'computer' : 'start';
   way = this.props.first === 'join' ? 'join' : null;
+  /** A part of the requests that make the new brain: the person knows that the old one is put aside then. */
+  aside = this.props.first === 'again' ? { put_aside: true } : {};
+  /** Something was already done for the new brain. */
+  hasBegun = false;
   isBack = false;
   name = null;
   choice = null;
   kit = null;
+  /** The names of computers that somebody else could have now. */
+  lost = [];
   connected = [];
   notes = new Map();
   brought = null;
@@ -106,7 +105,7 @@ export class Setup extends Part {
     const { way } = this;
     switch (this.step) {
       case 'start':
-        return h(Start, { key: 'start', look, isBack: this.isBack, choose: (chosen) => this.goTo('computer', { way: chosen }) });
+        return this.start(look);
       case 'computer':
         return h(ComputerStep, {
           key: 'computer',
@@ -137,16 +136,22 @@ export class Setup extends Part {
       case 'known':
         return h(KnownStep, { key: 'known', agents: this.connected, next: (brought) => this.goTo('done', { brought }) });
       default:
-        return h(Done, { key: 'done', look, connected: this.connected, notes: this.notes, brought: this.brought, done: this.props.done });
+        return h(Done, { key: 'done', look, lost: this.lost, connected: this.connected, notes: this.notes, brought: this.brought, done: this.props.done });
     }
   }
 
+  start(look) {
+    const { first, isLocked, leave } = this.props;
+    const choose = (way) => this.goTo('computer', { way });
+    return first === 'again' ? startAgain({ isLocked, choose, leave }) : start({ look, isBack: this.isBack, choose, leave });
+  }
+
   proof(way) {
-    const { name, choice } = this;
+    const { name, choice, aside } = this;
     // The password of the server and the key are not needed any more after this step.
-    const next = () => this.goTo('agents', { choice: null, kit: null });
+    const next = (lost = []) => this.goTo('agents', { choice: null, kit: null, lost });
     if (way === 'new') return [stepHead(t('kit.title')), h(KitSteps, { key: 'kit', kit: this.kit, done: next })];
-    return h(way === 'join' ? CodeStep : KeyStep, { key: way, name, choice, back: () => this.goTo('copy'), next });
+    return h(way === 'join' ? JoinStep : RecoverStep, { key: way, name, choice, aside, back: () => this.goTo('copy'), next });
   }
 
   /**
@@ -156,12 +161,13 @@ export class Setup extends Part {
   async takePlace(choice) {
     const isNew = this.way === 'new';
     const { place } = choice;
+    this.hasBegun = true;
     if (place) {
       const found = await lookAt(choice);
       if (found === 'unsure' || found === (isNew ? 'other' : 'empty')) return found;
     }
     if (isNew && !this.kit) {
-      this.kit = (await call('setup.create', { computer_name: this.name })).kit;
+      this.kit = (await call('setup.create', { computer_name: this.name, ...this.aside })).kit;
       this.update();
     }
     if (isNew && place) await call('copy.set', asRequest(choice));
@@ -170,33 +176,49 @@ export class Setup extends Part {
   }
 }
 
-class Start extends Part {
-  view({ look, isBack, choose }) {
-    const there = look.places.find((one) => one.has_brain);
-    return h(
-      'div',
-      null,
-      h('h1', { tabindex: -1, focus: isBack }, t('setup.title')),
-      h('p', { class: 'intro' }, t('setup.text')),
-      there && note('info', say('setup.there', { place: there.label }), t('setup.there.hint')),
-      h(
-        'ul',
-        { class: 'ways', role: 'list' },
-        this.way('plus', 'setup.new', 'setup.new.text', () => choose('new'), 'main'),
-        this.way('computers', 'setup.join', 'setup.join.text', () => choose('join')),
-        this.way('kit', 'setup.recover', 'setup.recover.text', () => choose('recover')),
-      ),
-    );
-  }
+/** One of the three ways into Mytopus, a large button. */
+const wayIn = (sign, title, text, onclick, kind = '') =>
+  h(
+    'li',
+    { key: title },
+    h('button', { type: 'button', class: `way ${kind}`, onclick }, icon(sign), h('span', null, h('strong', null, t(title)), h('span', { class: 'way-text' }, t(text)))),
+  );
 
-  way(sign, title, text, onclick, kind = '') {
-    return h(
-      'li',
-      { key: title },
-      h('button', { type: 'button', class: `way ${kind}`, onclick }, icon(sign), h('span', null, h('strong', null, t(title)), h('span', { class: 'way-text' }, t(text)))),
-    );
-  }
+function start({ look, isBack, choose, leave }) {
+  const there = look.places.find((one) => one.has_brain);
+  return h(
+    'div',
+    { key: 'start' },
+    h('h1', { tabindex: -1, focus: isBack }, t('setup.title')),
+    h('p', { class: 'intro' }, t('setup.text')),
+    there && note('info', say('setup.there', { place: there.label }), t('setup.there.hint')),
+    h(
+      'ul',
+      { class: 'ways', role: 'list' },
+      wayIn('plus', 'setup.new', 'setup.new.text', () => choose('new'), 'main'),
+      wayIn('computers', 'setup.join', 'setup.join.text', () => choose('join')),
+      wayIn('kit', 'setup.recover', 'setup.recover.text', () => choose('recover')),
+    ),
+    leave && foot(button(t('back'), leave)),
+  );
 }
+
+/** The brain is somewhere else too, so the ways to it come first. A new one is for people who have nothing else. */
+const startAgain = ({ isLocked, choose, leave }) =>
+  h(
+    'div',
+    { key: 'again' },
+    stepHead(t('stopped.again'), t('setup.again.text')),
+    isLocked && note('warn', t('setup.again.locked'), t('setup.again.locked.hint')),
+    h(
+      'ul',
+      { class: 'ways', role: 'list' },
+      wayIn('kit', 'setup.recover', 'setup.again.recover', () => choose('recover'), 'main'),
+      wayIn('computers', 'setup.join', 'setup.join.text', () => choose('join')),
+      wayIn('plus', 'setup.new', 'setup.again.new', () => choose('new')),
+    ),
+    foot(button(t('back'), leave)),
+  );
 
 class ComputerStep extends Part {
   name = this.props.name;
@@ -288,156 +310,6 @@ class CopyStep extends Part {
       this.problem = error;
     }
     this.update();
-  }
-}
-
-/** The code from another computer. O, I and L are not used in codes, because they look like 0 and 1. */
-const lettersOf = (code) => code.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
-
-class CodeStep extends Part {
-  code = '';
-  wrong = null;
-  problem = null;
-  isWaiting = false;
-  ended = null;
-
-  closed() {
-    clearTimeout(this.timer);
-  }
-
-  view({ back }) {
-    return h('div', null, this.isWaiting ? this.wait() : this.type(back));
-  }
-
-  wait() {
-    return h(
-      'div',
-      { key: 'wait' },
-      stepHead(t('setup.wait'), t('setup.wait.text')),
-      loading(t('setup.wait.now')),
-      this.problem && trouble(this.problem),
-      foot(button(t('cancel'), () => this.stop(null))),
-    );
-  }
-
-  type(back) {
-    return h(
-      'form',
-      {
-        key: 'type',
-        onsubmit: () => this.go(),
-        ref: (node) => {
-          this.node = node;
-          startInField(node);
-        },
-      },
-      stepHead(t('setup.code'), t('setup.code.text'), false),
-      this.ended && h('div', { id: 'code-ended' }, note('warn', t(this.ended === 'refused' ? 'setup.code.refused' : 'setup.code.expired'), t('setup.code.again'))),
-      h(Field, {
-        label: t('setup.code.label'),
-        about: this.ended ? 'code-ended' : ABOUT_PAGE,
-        className: 'code',
-        value: this.code,
-        wrong: this.wrong,
-        placeholder: CODE_LOOKS_LIKE,
-        autocomplete: 'off',
-        autocapitalize: 'characters',
-        spellcheck: 'false',
-        dir: 'ltr',
-        oninput: (event) => {
-          this.code = event.target.value;
-        },
-      }),
-      this.problem && trouble(this.problem),
-      foot(button(t('next'), null, { kind: 'main', type: 'submit' }), button(t('back'), back)),
-    );
-  }
-
-  async go() {
-    const letters = lettersOf(this.code);
-    const { name, choice } = this.props;
-    this.ended = null;
-    this.problem = null;
-    this.wrong = letters.length === CODE_LETTERS ? null : t('setup.code.length', { n: letters.length });
-    if (!this.wrong) {
-      try {
-        await call('setup.join_start', { code: letters.match(/.{5}/g).join('-'), ...asRequest(choice), computer_name: name });
-        this.code = '';
-        this.isWaiting = true;
-        this.askLater();
-      } catch (error) {
-        if (error.code === 'wrong') this.wrong = asWrong(error);
-        else this.problem = error;
-      }
-    }
-    this.update();
-    if (this.wrong) toFirstWrong(this.node);
-  }
-
-  askLater() {
-    this.timer = setTimeout(() => this.ask(), ASK_AGAIN);
-  }
-
-  async ask() {
-    let state = 'waiting';
-    try {
-      ({ state } = await call('setup.join_status'));
-      this.problem = null;
-    } catch (error) {
-      this.problem = error;
-    }
-    if (!this.isOpen || !this.isWaiting) return;
-    if (state === 'ready') {
-      this.props.next();
-    } else if (state === 'waiting') {
-      this.update();
-      this.askLater();
-    } else {
-      this.stop(state);
-    }
-  }
-
-  stop(ended) {
-    clearTimeout(this.timer);
-    this.isWaiting = false;
-    this.ended = ended;
-    this.problem = null;
-    this.update();
-  }
-}
-
-class KeyStep extends Part {
-  problem = null;
-
-  view({ back }) {
-    return h(
-      'form',
-      { onsubmit: () => this.go(), ref: startInField },
-      stepHead(t('setup.key'), t('setup.key.text'), false),
-      h(KeyField, {
-        about: ABOUT_PAGE,
-        ref: (field) => {
-          this.field = field;
-        },
-      }),
-      this.problem && trouble(this.problem),
-      foot(button(t('next'), null, { kind: 'main', type: 'submit' }), button(t('back'), back)),
-    );
-  }
-
-  async go() {
-    const key = this.field.take();
-    if (!key) return;
-    const { name, choice, next } = this.props;
-    this.problem = null;
-    try {
-      await call('setup.recover', { key, ...asRequest(choice), computer_name: name });
-      next();
-    } catch (error) {
-      if (error.code === 'wrong') this.field.fail(error);
-      else this.problem = error;
-      this.update();
-    }
   }
 }
 
@@ -627,11 +499,12 @@ class Done extends Part {
     return isDone;
   }
 
-  view({ look, brought }) {
+  view({ look, lost, brought }) {
     return h(
       'div',
       null,
       stepHead(t('setup.done')),
+      lost.length > 0 && note('warn', t('setup.done.password'), t('setup.done.password.hint', { n: lost.length })),
       h(
         'ul',
         { class: 'then', role: 'list' },

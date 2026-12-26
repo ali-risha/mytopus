@@ -122,10 +122,11 @@ def test_adding_a_computer_with_a_hostile_name(hostile):
     hostile.title("Code for the other computer")
     expect(hostile.page.locator("img.qr")).to_be_visible()
     hostile.is_tidy()
-    hostile.title("Is this your computer?")
-    expect(hostile.page.locator(".big-name")).to_have_text(PICTURE)
+    hostile.title("Do both computers show the same number?")
+    hostile.sees(f"{PICTURE} wants to share your brain.")
     hostile.is_tidy()
-    hostile.click("No")
+    hostile.click("No, stop")
+    hostile.title("Nothing was shared")
 
 
 def test_a_hostile_kit(hostile):
@@ -202,8 +203,33 @@ def test_join_with_hostile_names(open_app):
     app.title("Type in the code")
     app.field("Code from the other computer").fill(CODE)
     app.click("Next")
-    app.title("Look at your other computer")
+    app.title("Do both computers show the same number?")
+    app.click("Yes, the same number")
     app.title("Which agents should share the memory?")
+
+
+def test_recover_with_hostile_names(open_app):
+    app = open_app("hostile-new")
+    app.button("Use my recovery kit", exact=False).click()
+    app.click("Next")
+    app.title("Where is your copy?")
+    app.click("Next")
+    app.title("Type in your recovery key")
+    app.field("Recovery key").fill(app.program.key)
+    app.click("Next")
+    app.title("Not everything is here yet")
+    app.is_tidy()
+    app.click("Look again")
+    app.title("Which of these computers do you still have?")
+    app.click("Next")
+    app.is_tidy()
+    for one in app.page.get_by_label("It is gone, or I don’t know it").all():
+        one.check()
+    app.click("Next")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.recover")["remove"] == TITLES
+    app.settle()
+    app.is_tidy()
 
 
 # ---- a lot of it ----

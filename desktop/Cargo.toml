@@ -56,6 +56,10 @@ unimplemented = "deny"
 [profile.dev.package."*"]
 opt-level = 2
 
+# It looks through whole programs.
+[profile.dev.package.xtask]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

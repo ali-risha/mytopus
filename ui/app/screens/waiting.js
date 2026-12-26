@@ -4,28 +4,46 @@
 import { call } from '../bridge.js';
 import { askFirst } from '../lib/dialog.js';
 import { h, Part } from '../lib/dom.js';
-import { Changes, isLong, Lines } from '../lib/lines.js';
+import { Changes, isLong, isNotShown, Lines } from '../lib/lines.js';
 import { act } from '../lib/live.js';
 import { tell } from '../lib/news.js';
-import { goInstead, justArrived, linkTo } from '../lib/router.js';
+import { goInstead, isGuarded, justArrived, linkTo } from '../lib/router.js';
 import { head, Screen, split, splitScreen } from '../lib/screen.js';
 import { t } from '../lib/text.js';
 import { askToLeave, keepSafe, TextBox } from '../lib/textbox.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, decide, Fold, icon, linkButton, nothing, since, trouble } from '../lib/ui.js';
+import { button, decide, Fold, icon, linkButton, newId, note, nothing, since, trouble } from '../lib/ui.js';
 import { areaName, isArea, isCode, kindTag, whoSaved } from '../lib/words.js';
 
 export class Waiting extends Screen {
   list = this.ask(() => call('waiting.list'));
   areas = this.ask(() => call('areas.list'));
+  /** The address for which something was opened. */
+  at = null;
+  /**
+   * What the person reads, as it was when they opened it. They decide about exactly this, so nothing else takes its
+   * place by itself.
+   */
+  open = null;
 
   view({ id }) {
     return h('div', splitScreen(id), head(t('waiting.title'), { focus: !id }), this.list.show((data) => this.all(data, id)));
   }
 
   all({ items, choices }, id) {
-    const entries = [...choices.map((one) => ({ key: one.id, two: true, one })), ...items.map((one) => ({ key: `${one.id} ${one.version}`, two: false, one }))];
-    if (entries.length === 0) {
+    const entries = [...choices.map((one) => ({ two: true, one })), ...items.map((one) => ({ two: false, one }))];
+    if (id !== this.at) {
+      this.at = id;
+      this.open = null;
+    }
+    // Without an address, a wide window shows the first one beside the list. A narrow one shows only the list.
+    const wanted = this.open?.one.id ?? id;
+    const found = wanted ? entries.filter(({ one }) => one.id === wanted) : entries;
+    // Several versions of one thing can wait. As long as the open one does, it is this one.
+    const now = found.find(({ one }) => one.version === this.open?.one.version) ?? found[0];
+    if (now && !this.open) this.show(now);
+    const { open } = this;
+    if (entries.length === 0 && !open) {
       return nothing(
         t(this.decided ? 'waiting.finished' : 'waiting.none'),
         t('waiting.none.text'),
@@ -33,26 +51,55 @@ export class Waiting extends Screen {
         'calm',
       );
     }
-    // Without an address, a wide window shows the first one beside the list. A narrow one shows only the list. It stays
-    // the same one when others come in, so that nobody says yes to something that has just taken its place.
-    const found = id ? entries.findIndex(({ one }) => one.id === id) : Math.max(0, entries.findIndex(({ key }) => key === this.first));
-    const open = entries[found];
-    if (!id) this.first = open.key;
     return split({
       open: id,
       back: linkTo('waiting'),
-      list: [h('p', { class: 'intro' }, t('waiting.intro')), h('ul', { class: 'rows', role: 'list' }, entries.map((entry) => this.row(entry, entry === open)))],
+      list:
+        entries.length === 0
+          ? h('p', { class: 'intro' }, t('waiting.none'))
+          : [h('p', { class: 'intro' }, t('waiting.intro')), h('ul', { class: 'rows', role: 'list' }, entries.map((entry) => this.row(entry, entry === now)))],
       detail: open
-        ? h(open.two ? TwoVersions : Proposal, { key: open.key, one: open.one, areas: this.areas.data?.areas, done: (text) => this.next(entries, found, text) })
+        ? h(open.two ? TwoVersions : Proposal, {
+            key: open.key,
+            one: open.one,
+            start: open.text,
+            isAgain: open.isAgain,
+            news: this.newsOf(open, now),
+            areas: this.areas.data?.areas,
+            load: () => this.list.load(),
+            deciding: (isDeciding) => {
+              open.isDeciding = isDeciding;
+            },
+            done: (text) => this.next(entries, entries.indexOf(now), text),
+            look: (text) => {
+              this.show(now, text, true);
+              this.update();
+            },
+            leave: () => this.goOn(null),
+          })
         : h('div', { class: 'detail' }, h('p', { tabindex: -1, focus: justArrived() }, t('waiting.gone'))),
     });
   }
 
-  row({ key, two, one }, isOpen) {
+  /** Open something as it is now. `text` is what the person has written for an older version of it. */
+  show({ two, one }, text = null, isAgain = false) {
+    this.open = { key: newId(), two, one, text, isAgain, isDeciding: false };
+  }
+
+  /** What has become of the open thing since then: 'newer', 'gone', or null if it is still the same. */
+  newsOf(open, now) {
+    if (open.isDeciding || open.one === now?.one) return null;
+    if (!now) return 'gone';
+    if (JSON.stringify(open.one) !== JSON.stringify(now.one)) return 'newer';
+    open.one = now.one;
+    return null;
+  }
+
+  row({ two, one }, isOpen) {
     const by = two ? null : one.by;
     return h(
       'li',
-      { key, class: `row ${isOpen ? 'is-open' : ''}` },
+      { key: two ? one.id : `${one.id} ${one.version}`, class: `row ${isOpen ? 'is-open' : ''}` },
       h('a', { class: 'row-title', href: linkTo('waiting', one.id), 'aria-current': isOpen ? 'true' : null }, theirs(one.title || t('no_title'), 'span')),
       h('p', { class: 'meta' }, two ? h('span', { class: 'kind' }, icon('versions'), t('waiting.two')) : kindTag(one.kind), by && h('span', null, whoSaved(by)), by && since(one.at)),
     );
@@ -60,35 +107,84 @@ export class Waiting extends Screen {
 
   /** Say what was done, and go on with the one that comes after it. */
   async next(entries, index, text) {
+    const { open } = this;
     this.decided = true;
     keepSafe(false);
     tell(text);
     const after = entries[index + 1] ?? entries[index - 1];
     await this.list.load();
-    if (after) goInstead('waiting', after.one.id);
-    else goInstead('waiting');
+    // Unless the person has opened something else by themselves.
+    if (this.open === open) this.goOn(after?.one.id ?? null);
+  }
+
+  /** Open something else, or another version of the same thing, which has the same address. */
+  goOn(id) {
+    this.open = null;
+    goInstead('waiting', id);
   }
 }
+
+/** The name of the main text among the changes. */
+const mainFile = (kind) => (kind === 'skill' ? 'SKILL.md' : null);
 
 /** What it is and where it belongs. The settings of an area have the area as their title already. */
 const kindLine = ({ kind, area }, areas) => h('div', { class: 'detail-kind' }, kindTag(kind), !isArea(kind) && areaName(areas, area));
 
 /** Something to decide. The next one comes at the same place, so a double click could decide that one too: see decide(). */
 class Decision extends Part {
-  text = null;
+  /** What the person writes, if they do. */
+  text = this.props.start;
+  /** Whether they wrote it for an older version, so that they have not read this one yet. */
+  isUnread = this.props.start !== null;
   hasStopped = false;
   error = null;
 
+  title({ title }) {
+    return h('h2', { tabindex: -1, focus: this.props.isAgain || justArrived() }, theirs(title || t('no_title'), 'span'));
+  }
+
+  /**
+   * What the person can do, below what they read. As soon as there is something newer, they can't decide about the old
+   * one any more. But it stays on the screen, and so does what they have written.
+   */
+  end(buttons) {
+    const { news } = this.props;
+    return h(
+      'div',
+      { class: 'decide' },
+      h('div', { role: 'status' }, news && this.tellNews(news)),
+      this.error && trouble(this.error),
+      news ? h('div', { class: 'actions' }, this.newsButton(news)) : buttons.some(Boolean) && h('div', { class: 'actions' }, buttons),
+    );
+  }
+
+  tellNews(news) {
+    const isWriting = this.text !== null;
+    if (news === 'gone') return note('info', t('waiting.gone'), isWriting && t('waiting.gone.writing'));
+    return note('warn', t('waiting.newer'), t(isWriting ? 'waiting.newer.writing' : 'waiting.newer.reading'));
+  }
+
+  newsButton(news) {
+    return news === 'gone'
+      ? button(t('waiting.gone.next'), () => this.leave(), { kind: 'main' })
+      : button(t('waiting.newer.show'), () => this.props.look(this.text), { kind: 'main' });
+  }
+
   /** Tell the program, then go on. If it does not work, stay here and say why. */
   async carryOut(method, request, text) {
+    const { deciding, done, load } = this.props;
+    deciding(true);
     try {
       await act(method, request);
     } catch (error) {
-      this.error = error;
+      deciding(false);
+      if (error.code === 'changed' || error.code === 'not_found') await load();
+      // If somebody else was faster, the page says so by itself now.
+      this.error = this.props.news ? null : error;
       this.update();
       return;
     }
-    await this.props.done(text);
+    await done(text);
   }
 
   /** Close the text field again, but not without a question if something was written. */
@@ -96,8 +192,16 @@ class Decision extends Part {
     if (this.text !== before && !(await askToLeave())) return;
     keepSafe(false);
     this.text = null;
+    this.isUnread = false;
     this.hasStopped = true;
     this.update();
+  }
+
+  /** Go away from something that is decided already. */
+  async leave() {
+    if (isGuarded() && !(await askToLeave())) return;
+    keepSafe(false);
+    this.props.leave();
   }
 }
 
@@ -111,19 +215,19 @@ class Proposal extends Decision {
       'section',
       { class: 'detail' },
       kindLine(one, areas),
-      h('h2', { tabindex: -1, focus: justArrived() }, theirs(one.title || t('no_title'), 'span')),
+      this.title(one),
       h('p', { class: 'meta' }, h('span', null, say('waiting.by', { who: h('span', null, whoSaved(one.by)) })), since(one.at)),
       one.reasons.length > 0 && h('div', { class: 'why' }, h('h3', null, t('waiting.why')), h('ul', { class: 'reasons' }, one.reasons.map((reason, index) => h('li', { key: index }, theirs(reason))))),
-      isEditing ? this.edit(one) : this.read(one),
-      this.error && trouble(this.error),
-      h('div', { class: 'actions decide' }, isEditing ? this.editButtons(one) : this.buttons(one)),
+      (this.isUnread || !isEditing) && this.read(one),
+      isEditing && this.edit(one),
+      this.end(isEditing ? this.editButtons(one) : this.buttons(one)),
     );
   }
 
   read(one) {
     return h(
       'div',
-      null,
+      { key: 'read' },
       h('h3', null, t(one.is_new ? 'waiting.is_new' : 'waiting.is_change')),
       h(Changes, {
         diff: one.diff,
@@ -138,12 +242,12 @@ class Proposal extends Decision {
   edit(one) {
     return h(
       'div',
-      null,
+      { key: 'edit' },
       one.diff.length > 1 && h('p', { class: 'hint' }, t('waiting.edit.files')),
       h(TextBox, {
-        label: t('waiting.edit.label'),
-        focus: true,
-        initial: one.text,
+        label: t(this.isUnread ? 'waiting.edit.mine' : 'waiting.edit.label'),
+        focus: !this.isUnread,
+        initial: this.text,
         rows: 16,
         mono: isCode(one.kind) || one.kind === 'skill',
         changed: (text) => {
@@ -157,7 +261,7 @@ class Proposal extends Decision {
   buttons(one) {
     const { id, version, title } = one;
     return [
-      decide(t('waiting.yes'), () => this.approve(one), { kind: 'main', sign: 'check' }),
+      decide(t('waiting.yes'), () => this.approve(one, one.diff, {}), { kind: 'main', sign: 'check' }),
       // The settings of an area are changed on the page of the area, not as a text.
       !isArea(one.kind) &&
         decide(t('waiting.edit'), () => {
@@ -168,50 +272,50 @@ class Proposal extends Decision {
     ];
   }
 
-  editButtons({ id, version, title, text }) {
+  editButtons(one) {
+    // The main text is the person's own now. The other files come along as they are.
+    const others = one.diff.filter(({ file }) => file !== mainFile(one.kind));
     return [
-      decide(t('waiting.edit.yes'), () => this.carryOut('waiting.approve', { id, version, text: this.text }, say('waiting.yes.done', { title })), { kind: 'main', sign: 'check' }),
-      decide(t('waiting.edit.back'), () => this.stopWriting(text)),
+      decide(t('waiting.edit.yes'), () => this.approve(one, others, { text: this.text }), { kind: 'main', sign: 'check' }),
+      decide(t('waiting.edit.back'), () => this.stopWriting(one.text)),
     ];
   }
 
-  async approve({ id, version, title, diff }) {
-    if (!this.hasSeenAll && isLong(diff)) {
-      const sure = await askFirst({ title: t('waiting.unseen'), text: [t('waiting.unseen.text')], yes: t('waiting.unseen.yes'), no: t('waiting.unseen.no'), danger: true });
+  /** `diff` is what the person has to have seen before. */
+  async approve({ id, version, title }, diff, more) {
+    const isHidden = diff.some(({ lines }) => isNotShown(lines));
+    if (isHidden || (!this.hasSeenAll && isLong(diff))) {
+      const sure = await askFirst({
+        title: t('waiting.unseen'),
+        text: [t(isHidden ? 'waiting.unseen.file' : 'waiting.unseen.text')],
+        yes: t('waiting.unseen.yes'),
+        no: t(isHidden ? 'back' : 'waiting.unseen.no'),
+        danger: true,
+      });
       if (!sure) return;
     }
-    await this.carryOut('waiting.approve', { id, version }, say('waiting.yes.done', { title }));
+    await this.carryOut('waiting.approve', { id, version, ...more }, say('waiting.yes.done', { title }));
   }
 }
 
 /** Something that was changed in two places at the same time. */
 class TwoVersions extends Decision {
-  view({ one, areas }) {
+  view({ one, news, areas }) {
     const isWriting = this.text !== null;
     const newest = one.versions.at(-1);
     return h(
       'section',
       { class: 'detail' },
       kindLine(one, areas),
-      h('h2', { tabindex: -1, focus: justArrived() }, theirs(one.title || t('no_title'), 'span')),
+      this.title(one),
       h('p', null, t('two.text', { n: one.versions.length })),
-      this.error && trouble(this.error),
+      h('div', { class: 'versions' }, one.versions.map((version, index) => this.version(version, one, index, version === newest, !isWriting && !news))),
       isWriting && this.write(one, newest),
-      h('div', { class: 'versions' }, one.versions.map((version, index) => this.version(version, one, index, version === newest, isWriting))),
-      !isWriting &&
-        !isArea(one.kind) &&
-        h(
-          'div',
-          { class: 'actions' },
-          button(t('two.write'), () => {
-            this.text = newest.text;
-            this.update();
-          }, { sign: 'edit', focus: this.hasStopped }),
-        ),
+      this.end(isWriting ? this.writeButtons(newest) : [!isArea(one.kind) && this.writeButton(newest)]),
     );
   }
 
-  version(version, one, index, isNewest, isWriting) {
+  version(version, one, index, isNewest, canUse) {
     const code = isCode(one.kind);
     return h(
       'article',
@@ -220,33 +324,38 @@ class TwoVersions extends Decision {
       h('p', { class: 'meta' }, h('span', null, whoSaved(version.by)), since(version.at)),
       h(Lines, { text: version.text, className: code ? 'mono page' : 'page' }),
       h(Fold, { label: t('two.diff'), inside: () => h(Changes, { diff: version.diff, mono: code }) }),
-      !isWriting && decide(t('two.use'), () => this.choose({ version: version.version }), { sign: 'check', 'aria-label': t('two.use.which', { n: index + 1 }) }),
+      canUse && decide(t('two.use'), () => this.choose({ version: version.version }), { sign: 'check', 'aria-label': t('two.use.which', { n: index + 1 }) }),
     );
   }
 
   write(one, newest) {
-    return h(
-      'div',
-      { class: 'write' },
-      h(TextBox, {
-        label: t('two.write.label'),
-        hint: t('two.write.hint'),
-        focus: true,
-        initial: newest.text,
-        rows: 10,
-        mono: isCode(one.kind),
-        changed: (text) => {
-          this.text = text;
-          keepSafe(text !== newest.text);
-        },
-      }),
-      h(
-        'div',
-        { class: 'actions' },
-        decide(t('two.write.save'), () => this.choose({ text: this.text }), { kind: 'main' }),
-        decide(t('cancel'), () => this.stopWriting(newest.text)),
-      ),
-    );
+    return h(TextBox, {
+      label: t('two.write.label'),
+      hint: this.isUnread ? null : t('two.write.hint'),
+      focus: !this.isUnread,
+      initial: this.text,
+      rows: 10,
+      mono: isCode(one.kind),
+      changed: (text) => {
+        this.text = text;
+        keepSafe(text !== newest.text);
+      },
+    });
+  }
+
+  writeButton(newest) {
+    const write = () => {
+      this.text = newest.text;
+      this.update();
+    };
+    return button(t('two.write'), write, { sign: 'edit', focus: this.hasStopped });
+  }
+
+  writeButtons(newest) {
+    return [
+      decide(t('two.write.save'), () => this.choose({ text: this.text }), { kind: 'main' }),
+      decide(t('cancel'), () => this.stopWriting(newest.text)),
+    ];
   }
 
   choose(choice) {

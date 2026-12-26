@@ -70,7 +70,7 @@ def test_a_whole_life():
     with pytest.raises(Problem):
         program.call("recovery.confirm", {"typed": "nothing"})
     program.call("recovery.confirm", {"typed": kit["key"][-6:]})
-    assert program.call("recovery.test", {"key": kit["key"]}) == {"works": True}
+    assert program.call("recovery.test", {"key": kit["key"]}) == {"works": True, "copy": "off", "problem": None}
 
     stamp = program.call("agents.preview", {"id": "claude-code"})["stamp"]
     program.call("agents.connect", {"id": "claude-code", "options": EVERYTHING, "stamp": stamp})
@@ -97,10 +97,16 @@ def test_a_whole_life():
     assert problem.value.body["code"] == "no_copy"
     program.call("copy.set", {"place": FOLDER})
     program.call("copy.now", {})
-    program.call("computers.add_start", {})
-    while program.call("computers.add_status", {})["state"] != "asking":
-        pass
-    program.call("computers.add_answer", {"yes": True})
+    assert program.call("recovery.test", {"key": kit["key"]})["copy"] == "works"
+    for yes in (False, True):
+        program.call("computers.add_start", {})
+        while (shown := program.call("computers.add_status", {}))["state"] != "asking":
+            pass
+        with pytest.raises(Problem) as problem:
+            program.call("computers.add_answer", {"yes": True, "check": "111 111"})
+        assert problem.value.body["code"] == "changed"
+        program.call("computers.add_answer", {"yes": yes, "check": shown["check"]})
+        assert program.call("computers.add_status", {})["state"] == ("done" if yes else "refused")
     program.call("computers.remove", {"id": program.computers[-1]["id"]})
     program.call("recovery.new", {})
     program.call("settings.set", {"theme": "dark"})

@@ -46,6 +46,9 @@ def test_remove(computers):
 # ---- add one ----
 
 
+QUESTION = "Do both computers show the same number?"
+
+
 def show_code(app):
     """Go to the code. The answer is the code as it is shown."""
     app.link("Add a computer").click()
@@ -60,41 +63,86 @@ def show_code(app):
 
 def test_add_a_computer(computers):
     code = show_code(computers)
-    computers.sees("Type it in there. It works only once.", "Waiting for the other computer …")
+    computers.sees("Type it in there, and let nobody else see it. It works only once.", "Waiting for the other computer …")
     expect(computers.page.get_by_alt_text("The same code as a picture for a camera")).to_be_visible()
 
-    # Nothing is shared before the person has said that the computer is really theirs.
-    computers.title("Is this your computer?")
-    computers.has_focus("Is this your computer?")
-    computers.sees("New laptop", "Say yes only if you see this name on your other computer.")
+    # Nothing is shared before the person has compared the numbers, and nobody does that by pressing Enter once more.
+    computers.title(QUESTION)
+    computers.has_focus(QUESTION)
+    computers.page.keyboard.press("Enter")
+    computers.page.keyboard.press("Enter")
+    computers.sees("048 213", "New laptop wants to share your brain. If you let it in, it can read and change your whole memory.")
+    computers.sees("It can take a minute until the other computer shows its number.")
+    expect(computers.page.locator("h1:focus")).to_have_accessible_description("0 4 8, 2 1 3")  # digit by digit
+    computers.is_nowhere(code)
     assert computers.program.called("computers.add_answer") == []
-    computers.click("Yes, it is mine")
+    computers.click("Yes, let it in")
     computers.news("New laptop is added.")
-    assert computers.asked("computers.add_answer") == {"yes": True}
+    assert computers.asked("computers.add_answer") == {"yes": True, "check": "048 213"}
     computers.title("Computers and recovery")
     expect(card(computers, "New laptop")).to_be_visible()
     computers.is_nowhere(code)
     computers.is_nowhere(code[:5])
 
 
-def test_a_computer_that_is_not_mine(computers):
+def nothing_was_shared(app):
+    app.title("Nothing was shared")
+    app.has_focus("Nothing was shared")
+    app.sees("Maybe somebody else has seen your code. Show a new one, and let nobody else see it.")
+    app.misses(app.program.number)
+    assert len(app.program.computers) == 3
+    app.click("Show a new code")
+    app.title("Code for the other computer")
+
+
+def test_the_numbers_are_different(computers):
+    computers.expects("computers.add_answer")
+    computers.program.errors["computers.add_answer"] = [Problem("offline", "OneDrive is away for a moment.")]
     code = show_code(computers)
-    computers.title("Is this your computer?")
-    computers.click("No")
-    computers.sees("The other computer was not added.", "It got nothing from your memory. The code does not work any more.")
-    computers.has_focus("Add a computer")
+    computers.title(QUESTION)
+    computers.click("No, stop")
+    # It is over here at once, also when the other computer can't hear of it.
+    nothing_was_shared(computers)
     assert computers.asked("computers.add_answer") == {"yes": False}
     computers.is_nowhere(code)
-    computers.click("Show a new code")
-    computers.title("Code for the other computer")
+
+
+def test_no_on_the_other_computer(computers):
+    computers.program.add_answers = [("asking", "New laptop"), ("refused", "New laptop")]
+    show_code(computers)
+    computers.title(QUESTION)
+    nothing_was_shared(computers)
+    assert computers.program.called("computers.add_answer") == []
+
+
+def test_a_yes_counts_for_the_number_on_the_screen(computers):
+    """Another number comes in just when the person says yes to the one that they have compared."""
+    computers.expects("computers.add_answer")
+    show_code(computers)
+    computers.title(QUESTION)
+    computers.hold_the_clock()
+    computers.page.clock.run_for(1000)
+    computers.program.number = "777 000"
+    computers.click("Yes, let it in")
+    computers.sees("This is not the number that is shown now.", "048 213")
+    computers.page.clock.run_for(2000)
+    computers.sees("777 000", "Compare the numbers on both computers once more.")
+    computers.has_focus(QUESTION)
+    computers.page.clock.run_for(1000)
+    computers.click("Yes, let it in")
+    computers.news("New laptop is added.")
+    assert computers.asked("computers.add_answer") == {"yes": True, "check": "777 000"}
 
 
 def test_a_code_that_was_not_used(computers):
     computers.program.add_answers = [("expired", None)]
     code = show_code(computers)
-    computers.sees("The code does not work any more.", "It was not used in time. Show a new one.")
+    computers.title("The code does not work any more")
+    computers.has_focus("The code does not work any more")
+    computers.sees("It was not used in time.")
     computers.is_nowhere(code)
-    expect(computers.button("Show a new code")).to_be_visible()
+    computers.click("Show a new code")
+    computers.title("Code for the other computer")
 
 
 def test_leaving_stops_the_question(computers):
@@ -121,12 +169,12 @@ def test_no_connection_for_a_moment(computers):
     computers.click("Show the code")
     computers.title("Code for the other computer")
     computers.sees("OneDrive is away for a moment.")
-    computers.title("Is this your computer?")
+    computers.title(QUESTION)
     computers.misses("OneDrive is away for a moment.")
-    computers.click("Yes, it is mine")
+    computers.click("Yes, let it in")
     computers.sees("OneDrive is away again.")
-    computers.title("Is this your computer?")
-    computers.click("Yes, it is mine")
+    computers.title(QUESTION)
+    computers.click("Yes, let it in")
     computers.news("New laptop is added.")
 
 
@@ -181,11 +229,13 @@ def test_new_kit(open_app):
     app.click("Print")
     assert app.page.evaluate("window.printed") == 1
     app.click("Copy")
-    app.news("Copied")
+    app.news("Copied. Paste it into your password manager now. When you go on, the clipboard is cleared.")
     assert app.page.evaluate("navigator.clipboard.readText()") == key
 
     app.expects("recovery.confirm")
     app.click("I have saved it")
+    app.news("The key is out of the clipboard again.")
+    assert app.page.evaluate("navigator.clipboard.readText()") == ""
     app.field("Type the last 6 letters").fill("ABC123")
     app.click("Check")
     app.sees("These aren't the last 6 letters.")
@@ -199,12 +249,42 @@ def test_new_kit(open_app):
     app.is_nowhere(key.removeprefix(KEY_START)[:6])
 
 
+@pytest.mark.parametrize("is_allowed", [True, False])
+def test_a_copied_key_does_not_stay(open_app, is_allowed):
+    """Also when the person goes away. A browser can refuse it, for example if another window is in front of it."""
+
+    def prepare(app):
+        app.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app.server.origin)
+        app.page.add_init_script(
+            """if (navigator.clipboard) {
+              const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+              navigator.clipboard.writeText = async (text) => {
+                if (text === '' && window.mayNotClear) throw new DOMException('Not now', 'NotAllowedError');
+                return write(text);
+              };
+            }"""
+        )
+
+    app = open_app(path="#/computers", prepare=prepare)
+    key = new_kit(app)
+    app.click("Copy")
+    app.news("Copied.")
+    app.page.evaluate("isAllowed => { window.mayNotClear = !isAllowed }", is_allowed)
+    app.link("Home").click()
+    if is_allowed:
+        app.news("The key is out of the clipboard again.")
+    else:
+        app.news("The key is still in the clipboard, where other programs can read it. Copy something else now.")
+    assert app.page.evaluate("navigator.clipboard.readText()") == ("" if is_allowed else key)
+
+
 def test_a_new_kit_that_is_not_saved(computers):
     """Going away leaves the old kit as it is, and nothing of the new one stays in the page."""
     old = computers.program.key
     key = new_kit(computers)
     computers.link("Home").click()
     computers.title("4 things wait for your OK")
+    computers.misses("clipboard")  # nothing was copied, so what the person has in there is left alone
     computers.is_nowhere(key)
     computers.page.go_back()
     computers.title("Make a new recovery kit")
@@ -250,8 +330,40 @@ def test_a_kit_that_works(computers):
     computers.has_focus("Recovery key")
     computers.page.keyboard.type(" ".join(computers.program.kit(key)["groups"]).lower())
     computers.press("Enter")
-    computers.sees("This kit works.", "Put it back in its safe place.")
+    computers.sees("This kit works.", "It has just opened your encrypted copy. Put it back in its safe place.")
     assert computers.asked("recovery.test") == {"key": key}
+    computers.is_nowhere(key)
+
+
+def test_a_kit_without_a_copy(computers):
+    """It is the right one, but alone it brings nothing back."""
+    computers.program.place = None
+    key = computers.program.key
+    computers.link("Test a recovery kit").click()
+    computers.field("Recovery key").fill(key)
+    computers.click("Test it")
+    computers.sees("This is the right kit, but there is no copy yet.", "If the computer is lost, the kit alone brings nothing back.")
+    computers.misses("This kit works.")
+    computers.is_nowhere(key)
+    computers.link("Choose a place for a copy").click()
+    computers.title("Settings")
+
+
+def test_a_kit_that_cannot_open_the_copy_now(computers):
+    problem = {"code": "offline", "message": "OneDrive can't be reached right now.", "hint": "Check your internet connection."}
+    computers.program.kit_problem = problem
+    key = computers.program.key
+    computers.link("Test a recovery kit").click()
+    computers.field("Recovery key").fill(key)
+    computers.click("Test it")
+    computers.sees("This is the right kit, but it could not open your copy just now.", problem["message"], problem["hint"])
+    computers.misses("This kit works.")
+    # Nobody has to type so many letters again for the next try.
+    expect(computers.field("Recovery key")).to_have_value(key)
+    computers.program.kit_problem = None
+    computers.click("Test it")
+    computers.sees("This kit works.")
+    computers.misses("This is the right kit, but")
     computers.is_nowhere(key)
 
 

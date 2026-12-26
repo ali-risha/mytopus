@@ -50,6 +50,9 @@ Var MytopusHome
   ${If} $UpdateMode <> 1
     ; What the task manager of Windows remembers about programs that start with the computer.
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
+    ; In which folder the app was. Tauri keeps that, but nobody needs it any more.
+    DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty SHCTX "${MANUKEY}"
     !insertmacro FIND_HOME
     ${If} $DeleteAppDataCheckboxState = 1
       Delete "$MytopusHome\desktop.json"
@@ -64,6 +67,14 @@ Var MytopusHome
 ; behind without the program.
 !macro DISCONNECT_AGENTS program
   !define /redef LABEL "disconnect_${__COUNTER__}"
+  ; The program does not do this for an agent. But a person can let an agent remove the app, and then
+  ; the entries have to go too. By these signs the program knows agents, see crates/cli/src/ui.rs.
+  !insertmacro FORGET_SIGN "CLAUDECODE"
+  !insertmacro FORGET_SIGN "CODEX_SANDBOX"
+  !insertmacro FORGET_SIGN "CURSOR_AGENT"
+  !insertmacro FORGET_SIGN "GEMINI_CLI"
+  !insertmacro FORGET_SIGN "OPENCODE"
+  !insertmacro FORGET_SIGN "AI_AGENT"
   ${If} ${FileExists} "${program}"
     ${LABEL}_again:
     DetailPrint "$(mytopusDisconnects)"
@@ -78,6 +89,10 @@ Var MytopusHome
   ${EndIf}
 !macroend
 
+!macro FORGET_SIGN name
+  System::Call 'kernel32::SetEnvironmentVariable(t "${name}", p 0)'
+!macroend
+
 ; The program looks at the same variable itself.
 !macro FIND_HOME
   ReadEnvStr $MytopusHome "MYTOPUS_HOME"
@@ -88,16 +103,15 @@ Var MytopusHome
 
 ; Only what Mytopus put there itself, name by name. Everything else in this folder is the brain.
 !macro REMOVE_PROGRAM_OF_AGENTS
-  ; An agent that is still open may still run it.
-  !insertmacro RestartManager_StartSession $RestartManagerSession
-  ${If} $RestartManagerSession != ""
-    !insertmacro RestartManager_RegisterFile $RestartManagerSession "$MytopusHome\bin\mytopus.exe"
-    ${If} $0 = 0
-      System::Call 'RSTRTMGR::RmShutdown(p $RestartManagerSession, i ${RmForceShutdown}, p 0) i .r0'
+  ; An agent that is still open may still run it, and may start it again when it ends.
+  ${For} $2 1 10
+    !insertmacro END_PROGRAM "$MytopusHome\bin\mytopus.exe"
+    Delete "$MytopusHome\bin\mytopus.exe"
+    ${IfNot} ${FileExists} "$MytopusHome\bin\mytopus.exe"
+      ${Break}
     ${EndIf}
-    !insertmacro RestartManager_EndSession $RestartManagerSession
-  ${EndIf}
-  Delete "$MytopusHome\bin\mytopus.exe"
+    Sleep 200
+  ${Next}
   Delete "$MytopusHome\bin\origin.json"
   Delete "$MytopusHome\bin\old-*"
   Delete "$MytopusHome\bin\new-*"
@@ -111,6 +125,42 @@ Var MytopusHome
     Sleep 250
   ${Next}
   RMDir "$MytopusHome\webview"
+!macroend
+
+; Ends every program that runs from this file, and no other one. The Restart Manager of Windows, which
+; Tauri uses for the app, would do more: it presses Ctrl+C in the console of the program. That is also
+; the console of the agent that started it, so the agent and its terminal would end too.
+!macro END_PROGRAM file
+  ; This keeps all registers as they are.
+  System::Store "S"
+  StrCpy $6 "${file}"
+  System::Call 'kernel32::GetLongPathNameW(w r6, w .r6, i ${NSIS_MAX_STRLEN})'
+  System::Alloc 65536
+  Pop $1
+  StrCpy $2 0
+  System::Call 'psapi::EnumProcesses(p r1, i 65536, *i .r2)'
+  ; $2 is the size of the list. Each number of a process has 4 bytes.
+  IntOp $2 $2 - 4
+  ${ForEach} $3 0 $2 + 4
+    IntPtrOp $4 $1 + $3
+    System::Call '*$4(i .r4)'
+    ; The program may be ended, asked for its name, and waited for.
+    System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r4) p .r5'
+    ${If} $5 P<> 0
+      StrCpy $7 ""
+      StrCpy $8 ${NSIS_MAX_STRLEN}
+      System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r7, *i r8r8)'
+      System::Call 'kernel32::GetLongPathNameW(w r7, w .r7, i ${NSIS_MAX_STRLEN})'
+      ${If} $7 != ""
+      ${AndIf} $7 == $6
+        System::Call 'kernel32::TerminateProcess(p r5, i 1)'
+        System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
+      ${EndIf}
+      System::Call 'kernel32::CloseHandle(p r5)'
+    ${EndIf}
+  ${Next}
+  System::Free $1
+  System::Store "L"
 !macroend
 
 ; The brain belongs to the person, not to the app. So it stays, but they have to know where.

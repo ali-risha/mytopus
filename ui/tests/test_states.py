@@ -3,7 +3,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from mock.data import ONE_DRIVE
+from mock.data import GOOGLE_DRIVE, ONE_DRIVE
 from mock.program import Problem
 from window import in_the_background
 
@@ -60,7 +60,8 @@ def test_start_without_an_answer(open_app):
 @pytest.mark.parametrize(
     ("phase", "title", "text"),
     [
-        ("locked", "Mytopus can’t open your brain right now", "Nothing is lost. Often it is enough to sign in to the computer again."),
+        ("locked", "Mytopus can’t open your brain right now", "Nothing is lost. Often it is enough to restart the computer."),
+        ("damaged", "Mytopus can’t read your brain on this computer any more", "Set up this computer again to get your brain back from the encrypted copy or from another computer."),
         ("newer", "This computer needs a newer Mytopus", "Install the newest version here, then try again."),
     ],
 )
@@ -72,10 +73,11 @@ def test_it_can_not_be_opened(open_app, phase, title, text):
     app = open_app(prepare=prepare)
     app.title(title)
     app.sees(text)
-    # Only the program knows why the keys can't be read.
-    expect(app.page.locator(".note")).to_have_count(1 if phase == "locked" else 0)
+    # Only the program knows why something can't be read.
+    expect(app.page.locator(".note")).to_have_count(0 if phase == "newer" else 1)
     app.try_again()
     app.title(title)
+    app.news("It still does not work.")
     app.program.phase = "ready"
     app.click("Try again")
     app.title(HOME)
@@ -94,6 +96,115 @@ def test_it_is_locked_while_somebody_uses_it(app):
     app.title("Computers and recovery")
 
 
+@pytest.fixture
+def closed_app(open_app):
+    def open_it(phase):
+        def prepare(app):
+            app.program.phase = phase
+
+        return open_app(prepare=prepare)
+
+    return open_it
+
+
+def ways(app):
+    return [text.split("\n")[0] for text in app.page.locator(".way").all_inner_texts()]
+
+
+@pytest.mark.parametrize(("phase", "first", "second"), [("locked", "Try again", "Set up this computer again"), ("damaged", "Set up this computer again", "Try again")])
+def test_what_helps_most_comes_first(closed_app, phase, first, second):
+    app = closed_app(phase)
+    expect(app.page.locator(".actions .button")).to_have_text([first, second])
+    expect(app.page.locator(".actions .button.main")).to_have_text(first)
+    app.click("Set up this computer again")
+    app.has_focus("Set up this computer again")
+    app.sees("Only what had not reached the copy yet will be missing. The old files stay on this computer, in the data folder of Mytopus.")
+    expect(app.page.locator(".note")).to_have_count(1 if phase == "locked" else 0)
+    assert ways(app) == ["Use my recovery kit", "Add this computer", "Start new"]
+    # Up to here, nothing has happened, and nothing happens on the way back.
+    app.click("Back")
+    app.button(first)
+    app.page.locator(".actions").wait_for()
+    assert not any(method.startswith("setup.") and method != "setup.look" for method, _ in app.program.calls)
+
+
+def test_set_up_again_with_the_kit(closed_app):
+    app = closed_app("damaged")
+    app.click("Set up this computer again")
+    app.button("Use my recovery kit", exact=False).click()
+    app.click("Next")
+    app.title("Where is your copy?")
+    app.click("Next")
+    app.field("Recovery key").fill(app.program.key)
+    app.click("Next")
+    app.title("Which of these computers do you still have?")
+    place = {"type": "folder", "path": ONE_DRIVE}
+    assert app.asked("setup.recover_open") == {"key": app.program.key, "place": place, "put_aside": True}
+    app.answer("Laptop", "It is this computer, set up again")
+    app.answer("Desktop", "I still have it")
+    app.click("Next")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.recover")["remove"] == ["computer-1"]
+    app.click("Not now")
+    app.click("Open Mytopus")
+    app.title(HOME)
+    app.go("#/computers")
+    app.sees("Desktop")
+    app.fold("One removed computer").click()
+
+
+def test_set_up_again_from_another_computer(closed_app):
+    app = closed_app("locked")
+    app.click("Set up this computer again")
+    app.button("Add this computer", exact=False).click()
+    app.click("Next")
+    app.title("Where is your copy?")
+    app.click("Next")
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.click("Yes, the same number")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.join_start")["put_aside"] is True
+
+
+def test_set_up_again_with_a_new_brain(closed_app):
+    """It goes wrong at first. Then everything is as before, and the person can still go back."""
+    app = closed_app("damaged")
+    app.expects("setup.create")
+    app.program.errors["setup.create"] = [Problem("busy", "Another program is using the brain right now.", "Try again in a moment.")]
+    app.click("Set up this computer again")
+    app.button("Start new", exact=False).click()
+    app.click("Next")
+    app.title("Where should your copy be?")
+    app.tick("Google Drive")
+    app.click("Next")
+    app.sees("Another program is using the brain right now.")
+    app.click("Back")
+    app.click("Back")
+    app.title("Set up this computer again")
+    app.click("Back")
+    app.title("Mytopus can’t read your brain on this computer any more")
+    app.click("Set up this computer again")
+    app.button("Start new", exact=False).click()
+    app.click("Next")
+    app.tick("Google Drive")
+    app.click("Next")
+    app.title("Your recovery kit")
+    assert [params["put_aside"] for params in app.program.called("setup.create")] == [True, True]
+    assert app.asked("copy.set") == {"place": {"type": "folder", "path": GOOGLE_DRIVE}}
+
+
+def test_the_brain_works_again_before_the_new_set_up(closed_app):
+    app = closed_app("locked")
+    app.click("Set up this computer again")
+    app.button("Use my recovery kit", exact=False).click()
+    app.title("What is this computer called?")
+    app.program.phase = "ready"
+    app.look()
+    app.title(HOME)
+    app.news("Mytopus can open your brain again, so there is nothing to set up.")
+
+
 def test_this_computer_was_removed(open_app):
     def prepare(app):
         app.program.phase = "removed"
@@ -109,8 +220,23 @@ def test_this_computer_was_removed(open_app):
     app.click("Next")
     app.field("Code from the other computer").fill(CODE)
     app.click("Next")
+    app.click("Yes, the same number")
     app.title("Which agents should share the memory?")
-    assert app.asked("setup.join_start")["place"] == {"type": "folder", "path": ONE_DRIVE}
+    asked = app.asked("setup.join_start")
+    assert (asked["place"], "put_aside" in asked) == ({"type": "folder", "path": ONE_DRIVE}, False)
+
+
+def test_a_removed_computer_that_stays_removed(open_app):
+    def prepare(app):
+        app.program.phase = "removed"
+
+    app = open_app(prepare=prepare)
+    app.click("Add this computer again")
+    app.click("Back")
+    app.title("Hello, this is Mytopus")
+    app.click("Back")
+    app.title("This computer was removed")
+    app.has_focus("This computer was removed")
 
 
 def test_agents_of_a_removed_computer(open_app):

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
-from mock.program import KEY_START, pretend_server_key
+from mock.program import KEY_START, agent, pretend_server_key
 from window import App
 
 CODE = "0123456789ABCDEFGHJKMNPQR"
@@ -31,6 +31,10 @@ def tick(label):
 
 def fill(label, text):
     return lambda app: app.field(label).fill(text)
+
+
+def answer(computer, text):
+    return lambda app: app.answer(computer, text)
 
 
 def sees(text):
@@ -77,9 +81,51 @@ def codex_knows_more(app):
     app.program.known["codex"] = app.program.known["antigravity"]
 
 
+def propose_again(app):
+    """An agent changes what it has proposed, while the person has it open."""
+    program = app.program
+    one = app.item("Say what you tested")
+    first = program.items[one]["versions"][-1]
+    first["waiting"] = False
+    text = f"{first['text']} Say also what you did not test."
+    program.put(one, first["by"], text=text, waiting=True, reasons=first["reasons"])
+    app.look()
+
+
+def cannot_be_shown(app):
+    files = [{"path": "pages/all-pages.txt", "text": "(512340 bytes, can't be shown)"}]
+    reasons = ["This is too long to be shown here: pages/all-pages.txt", "An agent wants to add a skill."]
+    app.program.add("skill", "work", "Compare two pages", "# Compare two pages", agent("codex", "Codex"), waiting=True, reasons=reasons, files=files)
+
+
 def nobody_answers(app):
     app.program.add_answers = [("waiting", None)]
     app.program.join_answers = ["waiting"]
+
+
+def nobody_agrees(app):
+    app.program.join_after_yes = ["waiting"]
+
+
+def still_copying(app):
+    app.program.missing = [["Desktop"]]
+
+
+def started_again(app):
+    app.expects("setup.recover")
+    app.program.opened = None
+
+
+def only_here(app):
+    app.program.place = None
+
+
+def too_new(app):
+    app.program.kit_problem = {
+        "code": "changed",
+        "message": "The encrypted copy does not know this recovery kit yet.",
+        "hint": "Mytopus is updating the copy now. Test the kit again in a minute.",
+    }
 
 
 def another_key(app):
@@ -147,6 +193,10 @@ TO_KNOWN = (*TO_AGENTS, click("Connect 2 agents"), title("What your agents alrea
 TO_READY = (*TO_KNOWN, tick("Tidy up photos"), click("Bring in 5 entries"), title("Your shared memory is ready"))
 ADD_THIS = (click("Add this computer", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in the code"))
 RECOVER = (click("Use my recovery kit", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in your recovery key"))
+OPEN_COPY = (*RECOVER, type_the_key, click("Next"))
+OLD_COMPUTERS = (*OPEN_COPY, title("Which of these computers do you still have?"))
+ANSWERED = (*OLD_COMPUTERS, answer("Laptop", "I still have it"), answer("Desktop", "It is gone, or I don’t know it"))
+TO_NUMBER = (*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Do both computers show the same number?"))
 OTHER_PLACE = (click("Choose another place"), fold("My own server"))
 SSH = (*OTHER_PLACE, tick("Server with SSH"), fill("Server", "server.example"), fill("User name", "sam"), fill("Folder on the server", "brain"))
 
@@ -173,6 +223,13 @@ TOUR = [
     Stop("waiting, empty", "#/waiting", (sees("Nothing waits for your OK"),), scene="empty"),
     Stop("waiting, a change", "#/waiting", (link("Check a page"), sees("OK, use it"))),
     Stop("waiting, edit first", "#/waiting", (link("How to update the website"), click("Edit first"), sees("Use my wording"))),
+    Stop("waiting, a newer version", "#/waiting", (link("Say what you tested"), sees("OK, use it"), propose_again, sees("There is a newer version of this."))),
+    Stop(
+        "waiting, my own wording",
+        "#/waiting",
+        (link("Say what you tested"), click("Edit first"), fill("Text", "Say what you tested, and how."), propose_again, click("Look at the new version"), sees("Your wording")),
+    ),
+    Stop("waiting, a file nobody can see", "#/waiting", (link("Compare two pages"), sees("This can’t be shown here.")), prepare=cannot_be_shown),
     Stop("waiting, two versions", "#/waiting", (link("Opening hours"), sees("Write my own version"))),
     Stop("waiting, my own version", "#/waiting", (link("Opening hours"), click("Write my own version"), sees("Use my version"))),
     Stop("tasks", "#/tasks", (fold("Details"),)),
@@ -197,11 +254,14 @@ TOUR = [
     Stop("computers, remove", "#/computers", (click("Remove: Desktop"), sees("Remove this computer?"))),
     Stop("computers, add", "#/computers/add", (sees("Show the code"),)),
     Stop("computers, the code", "#/computers/add", (click("Show the code"), title("Code for the other computer")), prepare=nobody_answers),
-    Stop("computers, the question", "#/computers/add", (click("Show the code"), title("Is this your computer?"))),
+    Stop("computers, the number", "#/computers/add", (click("Show the code"), title("Do both computers show the same number?"))),
+    Stop("computers, not added", "#/computers/add", (click("Show the code"), click("No, stop"), title("Nothing was shared"))),
     Stop("computers, new kit", "#/computers/kit", (click("Show my new kit"), sees("Save as a file"))),
     Stop("computers, is it saved", "#/computers/kit", (click("Show my new kit"), click("I have saved it"), click("Check"), sees("This is still empty."))),
     Stop("computers, test a kit", "#/computers/test", (type_the_key, click("Test it"), sees("This kit works."))),
     Stop("computers, a kit that does not work", "#/computers/test", (fill("Recovery key", KEY_START + "0" * 58), click("Test it"), sees("This kit does not open your brain."))),
+    Stop("computers, a kit without a copy", "#/computers/test", (type_the_key, click("Test it"), sees("but there is no copy yet")), prepare=only_here),
+    Stop("computers, a kit that is too new", "#/computers/test", (type_the_key, click("Test it"), sees("The encrypted copy does not know this recovery kit yet.")), prepare=too_new),
     Stop("settings", "#/settings", (fold("For experts"), fold("Stop keeping a copy"))),
     Stop("settings, a web folder", "#/settings", (*OTHER_PLACE, tick("Nextcloud or another web folder"), fill("Address", "http://cloud.example"), click("Use this place"), sees("Tick this box, or use an address that starts with https://."))),
     Stop("settings, storage", "#/settings", (*OTHER_PLACE, tick("Online storage with access keys"), sees("Name of the bucket"))),
@@ -217,9 +277,19 @@ TOUR = [
     Stop("set-up, what they know", steps=TO_KNOWN, scene="new"),
     Stop("set-up, ready", steps=TO_READY, scene="new"),
     Stop("set-up, the code", steps=ADD_THIS, scene="new"),
-    Stop("set-up, waiting", steps=(*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Look at your other computer")), scene="new", prepare=nobody_answers),
+    Stop("set-up, waiting", steps=(*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("In a moment, both computers show a number")), scene="new", prepare=nobody_answers),
+    Stop("set-up, the number", steps=TO_NUMBER, scene="new"),
+    Stop("set-up, the other yes", steps=(*TO_NUMBER, click("Yes, the same number"), title("Now say yes on your other computer as well")), scene="new", prepare=nobody_agrees),
+    Stop("set-up, not added", steps=(*TO_NUMBER, click("No, stop"), title("This computer was not added")), scene="new"),
     Stop("set-up, the key", steps=RECOVER, scene="new"),
+    Stop("set-up, not all here", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=still_copying),
+    Stop("set-up, old computers", steps=(*ANSWERED, sees("Could somebody else have it now?")), scene="new"),
+    Stop("set-up, not answered", steps=(*OLD_COMPUTERS, click("Next"), sees("Choose an answer.")), scene="new"),
+    Stop("set-up, the key once more", steps=(*ANSWERED, started_again, click("Next"), sees("Your copy has to be opened once more.")), scene="new"),
     Stop("locked", prepare=phase("locked")),
+    Stop("locked, set up again", steps=(click("Set up this computer again"), sees("Did you restart the computer already?")), prepare=phase("locked")),
+    Stop("damaged", prepare=phase("damaged")),
+    Stop("damaged, set up again", steps=(click("Set up this computer again"), sees("The old files stay on this computer")), prepare=phase("damaged")),
     Stop("removed", prepare=phase("removed")),
     Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),
     Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),

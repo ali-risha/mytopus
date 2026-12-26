@@ -389,6 +389,11 @@
   justify-content: center;
 }
 
+/* The place for news is there before any news, so that a screen reader notices them. Until then it takes no room. */
+[role='status']:empty {
+  position: absolute;
+}
+
 .loading {
   display: flex;
   align-items: center;

@@ -21,8 +21,10 @@ OutFile "${OUT}"
 
 !include "${HOOKS}\hooks.nsh"
 
-; Not the real name: the hooks also delete an entry of the registry that is called so.
+; Not the real names: the hooks also delete what is called so in the registry.
 !define PRODUCTNAME "Mytopus test"
+!define MANUKEY "Software\Mytopus test"
+!define MANUPRODUCTKEY "${MANUKEY}\Mytopus test"
 !define MAINBINARYNAME "mytopus-desktop"
 !define UNINSTKEY "${KEY}"
 

@@ -87,6 +87,8 @@ pub struct Config {
     pub place_secret: Option<String>,
     /// Folders on this computer and the areas they belong to.
     pub folders: BTreeMap<PathBuf, String>,
+    /// Where those of them really are that the person named by a link. Agents may say either.
+    pub real_folders: BTreeMap<PathBuf, PathBuf>,
     pub agents: BTreeMap<String, Options>,
     /// Agents that Mytopus has no connector for, with the names the person gave them.
     pub other_agents: BTreeMap<String, String>,
@@ -107,6 +109,7 @@ impl Default for Config {
             place: None,
             place_secret: None,
             folders: BTreeMap::new(),
+            real_folders: BTreeMap::new(),
             agents: BTreeMap::new(),
             other_agents: BTreeMap::new(),
             theme: Theme::System,
@@ -157,6 +160,8 @@ pub struct Status {
     pub copy_problem: Option<ApiError>,
     /// Names of computers whose changes have not arrived completely.
     pub missing: Vec<String>,
+    /// Texts and files that are neither on this computer nor in the copy.
+    pub lost: Lost,
     /// Names of computers that existed twice when the storage was last looked at.
     pub twice: Vec<String>,
     /// Foreign records that were ignored then.
@@ -181,6 +186,36 @@ pub struct Status {
     pub history_erased: usize,
     /// Parts of the work in the background in which Mytopus itself made a mistake.
     pub(crate) broken: BTreeSet<Part>,
+}
+
+/// Contents that changes point to and that are nowhere to be found. Mostly they are only on their
+/// way, because a cloud drive copies the files in any order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lost {
+    pub count: usize,
+    /// When there were more of them than before.
+    pub since: i64,
+    /// So many of them the person knows about.
+    pub known: usize,
+}
+
+impl Lost {
+    /// After this time, they are hardly on their way any more.
+    const LONG: i64 = 30 * 60 * 1000;
+
+    pub fn found(&mut self, count: usize, now: i64) {
+        if count > self.count {
+            self.since = now;
+        }
+        self.count = count;
+        self.known = self.known.min(count);
+    }
+
+    /// Whether the person has to hear of it. `looked` is when somebody last looked for them.
+    pub fn is_news(&self, looked: i64) -> bool {
+        self.count > self.known && looked - self.since >= Self::LONG
+    }
 }
 
 trait Kept: Default + PartialEq + Serialize + DeserializeOwned {
@@ -261,14 +296,52 @@ impl Config {
     }
 
     /// The area a folder belongs to: that of the closest folder above it that the person named.
+    /// Where a folder really is counts more than a link that leads to it.
     pub fn area_of(&self, folder: &Path) -> Option<&str> {
-        let candidates = self.folders.iter().filter(|(known, _)| {
+        let real = real_path(folder);
+        real.and_then(|real| self.closest(&real))
+            .or_else(|| self.closest(folder))
+    }
+
+    fn closest(&self, folder: &Path) -> Option<&str> {
+        let real = self.real_folders.iter();
+        let real = real.filter_map(|(link, real)| Some((real, self.folders.get(link)?)));
+        let candidates = self.folders.iter().chain(real).filter(|(known, _)| {
             folder.starts_with(known) || (cfg!(windows) && starts_with_any_case(folder, known))
         });
         candidates
             .max_by_key(|(known, _)| known.components().count())
             .map(|(_, area)| area.as_str())
     }
+
+    /// From now on these folders and no others belong to an area.
+    pub fn set_folders(&mut self, area: &str, folders: Vec<PathBuf>) {
+        self.folders.retain(|_, owner| owner != area);
+        for folder in folders {
+            match real_path(&folder).filter(|real| *real != folder) {
+                Some(real) => self.real_folders.insert(folder.clone(), real),
+                None => self.real_folders.remove(&folder),
+            };
+            self.folders.insert(folder, area.to_owned());
+        }
+        let folders = &self.folders;
+        self.real_folders
+            .retain(|link, _| folders.contains_key(link));
+    }
+}
+
+/// Where a folder is when all links on the way are followed, or nothing if it is not there.
+pub(crate) fn real_path(path: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(path).ok()?;
+    if !cfg!(windows) {
+        return Some(real);
+    }
+    // Windows answers in a form that nobody else uses.
+    let text = real.to_str()?;
+    Some(match text.strip_prefix(r"\\?\UNC\") {
+        Some(server) => format!(r"\\{server}").into(),
+        None => text.strip_prefix(r"\\?\").unwrap_or(text).into(),
+    })
 }
 
 /// Windows doesn't care about upper and lower case in paths, and agents write them differently.

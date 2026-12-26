@@ -26,10 +26,25 @@ TRAY_MESSAGE = 6002
 IDOK, IDCANCEL = 1, 2
 
 
+def short_name(folder):
+    """What old programs call a folder, for example JOHNSM~1."""
+    path = ctypes.create_unicode_buffer(512)
+    ctypes.windll.kernel32.GetShortPathNameW(str(folder), path, 512)
+    return path.value.rpartition("\\")[2]
+
+
 def text_of(window):
     text = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(window, text, 512)
     return text.value
+
+
+def is_dark(window):
+    """Whether the bar of the window is dark."""
+    answer = wintypes.BOOL()
+    # The number stands for the "immersive dark mode".
+    assert ctypes.windll.dwmapi.DwmGetWindowAttribute(window, 20, ctypes.byref(answer), 4) == 0
+    return bool(answer)
 
 
 def class_of(window):
@@ -43,13 +58,29 @@ def windows_of(process, kind=None):
     found = []
 
     def look(window, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
-        if owner.value == process and (kind is None or class_of(window) == kind):
+        if process_of(window) == process and (kind is None or class_of(window) == kind):
             found.append(window)
         return True
 
     user32.EnumWindows(Callback(look), 0)
+    return found
+
+
+def process_of(window):
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
+    return process.value
+
+
+def processes_in(window):
+    """The processes that draw something in this window."""
+    found = {process_of(window)}
+
+    def look(child, _):
+        found.add(process_of(child))
+        return True
+
+    user32.EnumChildWindows(window, Callback(look), 0)
     return found
 
 
@@ -126,16 +157,26 @@ def press(dialog, number):
     wait_until(lambda: is_gone(dialog), "the message goes away")
 
 
+def field_of(dialog):
+    """Where a person types a path in a dialog for files or folders. It comes a moment after the dialog."""
+    fields = wait_until(lambda: [f for f in children_of(dialog, "Edit") if is_visible(f)], "the dialog has a field")
+    return fields[0]
+
+
 def choose_path(dialog, path):
-    """Type a path into a dialog for files or folders, and press its main button."""
-    field = next(f for f in children_of(dialog, "Edit") if is_visible(f))
+    """Type a path into a dialog for files or folders, and press its main button until it has it."""
+    field = field_of(dialog)
     send_text(field, str(path))
     post(dialog, WM_COMMAND, IDOK)
+    # A dialog for folders only goes there at first. Then nothing but the name of the folder stays in the field.
+    wait_until(lambda: is_gone(dialog) or content_of(field) == path.name, "the dialog knows the path")
+    user32.PostMessageW(dialog, WM_COMMAND, IDOK, 0)
+    wait_until(lambda: is_gone(dialog), "the dialog goes away")
 
 
 def name_in(dialog):
     """The name that a dialog for files suggests."""
-    return content_of(next(f for f in children_of(dialog, "Edit") if is_visible(f)))
+    return content_of(field_of(dialog))
 
 
 def words_in(dialog):
