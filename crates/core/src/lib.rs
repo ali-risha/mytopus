@@ -10,6 +10,7 @@ pub mod chats;
 pub mod files;
 pub mod folder;
 pub mod guard;
+pub mod history;
 pub mod ids;
 pub mod items;
 pub mod keychain;
