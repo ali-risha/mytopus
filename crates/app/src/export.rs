@@ -28,7 +28,8 @@ const README: &str = "\
 This is everything that Mytopus knew on the day of this export. The files are not encrypted, so
 keep them in a safe place, and delete them when you don't need them any more.
 
-- Each folder is an area. In it are facts, instructions, skills, tools, tasks and handoffs.
+- Each folder is an area. In it are facts, instructions, skills, tools, tasks and handoffs. In
+  `agent-files` are things that only one agent understands, for example its commands and themes.
 - `chats` has your saved chats.
 ";
 

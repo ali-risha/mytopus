@@ -291,6 +291,9 @@ impl Inner {
         let start = Instant::now();
         let is_over = || !also_old && start.elapsed() > LONGEST_ROUND;
         for some in found.chunks(TOGETHER) {
+            if is_over() {
+                break;
+            }
             let mut list = Vec::new();
             for chat in some {
                 if is_over() {

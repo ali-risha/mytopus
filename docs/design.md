@@ -231,9 +231,20 @@ and the recovery key. The person proves that they saved the recovery key by typi
 later, and then the first page reminds them.
 
 **Adding a device.** The old device shows a one-time code with 125 random bits. The person types it on the new device.
-Both exchange messages through the storage, encrypted with that code, and the old device asks for a final yes that shows
-the new device's name. The storage provider cannot read or fake these messages. The answer also says where the changes
-of removed devices ended, so nobody can show the new device a time before that.
+Both exchange messages through the storage, encrypted with that code, so the storage provider cannot read or fake them.
+Somebody else could have seen the code, though. So both devices also show a number with six digits, and the person says
+yes on both if it is the same:
+
+1. The old device offers. Its offer has its public key and the hash of a random value.
+2. The new device asks, with a new public key and its name.
+3. The old device settles on this request, and only then reveals the random value.
+4. The number comes from a hash over these three messages.
+5. After the yes, the old device answers. Its signature belongs to the key from the offer and to these three messages.
+   The answer has the genesis record, and it says where the changes of removed devices ended, so nobody can show the new
+   device a time before that.
+
+Somebody in between has to settle on their own messages before they know the random value. So they can't try until the
+numbers match. They have one chance in a million. A no on one device ends it on both.
 
 **All devices have the same rights.** Each one can add and remove devices and replace the recovery key.
 
