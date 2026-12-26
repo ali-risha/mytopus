@@ -202,6 +202,58 @@ struct Connection {
     record: Record,
     /// Stands for what the agent should have had when its files were last written.
     wanted: String,
+    /// Only there while files are being written. If it is still there later, the computer went
+    /// off in between.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    doing: Option<Doing>,
+}
+
+/// What was about to be written.
+#[derive(Debug, Serialize, Deserialize)]
+struct Doing {
+    record: Record,
+    /// The SHA-256 of each file as it should become. `None` if it goes away.
+    files: BTreeMap<PathBuf, Option<String>>,
+}
+
+impl Connection {
+    /// If the last writing was not finished, find out how far it came. Otherwise files that
+    /// Mytopus did write would count as the person's own.
+    fn after_a_break(mut self) -> Self {
+        fn settle<T>(
+            old: &mut BTreeMap<PathBuf, T>,
+            new: BTreeMap<PathBuf, T>,
+            is_new: &dyn Fn(&PathBuf) -> bool,
+        ) {
+            old.retain(|path, _| !is_new(path));
+            old.extend(new.into_iter().filter(|(path, _)| is_new(path)));
+        }
+        let Some(Doing { record: new, files }) = self.doing.take() else {
+            return self;
+        };
+        let is_new = |path: &PathBuf| {
+            let hash = |data: Vec<u8>| hex(&Sha256::digest(&data));
+            files.get(path).is_none_or(|after| {
+                files::read(path, MAX_AGENT_FILE as u64).is_ok_and(|now| now.map(hash) == *after)
+            })
+        };
+        settle(&mut self.record.files, new.files, &is_new);
+        settle(&mut self.record.created, new.created, &is_new);
+        settle(&mut self.record.entries, new.entries, &is_new);
+        for tool in new.tools {
+            if !self.record.tools.contains(&tool) {
+                self.record.tools.push(tool);
+            }
+        }
+        for folder in new.folders {
+            if !self.record.folders.contains(&folder) {
+                self.record.folders.push(folder);
+            }
+        }
+        // Look at everything again.
+        self.wanted.clear();
+        self
+    }
 }
 
 /// A short text that stands for some contents. It changes when any of them does.
@@ -477,8 +529,9 @@ impl Inner {
         let path = self.connection_file(agent);
         let data = files::read(&path, 64 << 20).map_err(|e| ApiError::file(&path, &e))?;
         // Without a record, everything counts as the person's own, so nothing gets lost.
-        let connection = data.and_then(|data| serde_json::from_slice(&data).ok());
-        Ok(connection.unwrap_or_default())
+        let connection: Option<Connection> =
+            data.and_then(|data| serde_json::from_slice(&data).ok());
+        Ok(connection.unwrap_or_default().after_a_break())
     }
 
     fn save_connection(&self, agent: &str, connection: &Connection) -> Answer<()> {
@@ -588,12 +641,25 @@ impl Inner {
     }
 
     fn write_plan(&self, agent: &str, plan: &Plan, wanted: String) -> Answer<()> {
+        if !plan.changes.is_empty() {
+            let after = plan.changes.iter().map(|change| {
+                let hash = |data: &Vec<u8>| hex(&Sha256::digest(data));
+                (change.path.clone(), change.after.as_ref().map(hash))
+            });
+            let mut connection = self.connection(agent)?;
+            connection.doing = Some(Doing {
+                record: plan.record.clone(),
+                files: after.collect(),
+            });
+            self.save_connection(agent, &connection)?;
+        }
         self.apply(agent, plan)?;
         self.save_connection(
             agent,
             &Connection {
                 record: plan.record.clone(),
                 wanted,
+                doing: None,
             },
         )
     }
