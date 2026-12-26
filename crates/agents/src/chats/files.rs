@@ -1,7 +1,8 @@
 //! Finds chat files. Links are never followed, neither for listing nor for reading, so that
 //! nothing in an agent's folder can lead Mytopus to files elsewhere.
 
-use std::collections::HashSet;
+use std::collections::btree_map::Entry as Place;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -103,6 +104,25 @@ pub fn gather(
     }
 }
 
+/// Keeps only the newest file of each chat. An agent can have several, for example because the
+/// person went on with a chat in another folder.
+pub fn newest(chats: Vec<ChatRef>) -> Vec<ChatRef> {
+    let mut newest: BTreeMap<String, ChatRef> = BTreeMap::new();
+    for chat in chats {
+        match newest.entry(chat.session.clone()) {
+            Place::Vacant(place) => {
+                place.insert(chat);
+            }
+            Place::Occupied(mut place) => {
+                if changed(&place.get().path) < changed(&chat.path) {
+                    place.insert(chat);
+                }
+            }
+        }
+    }
+    newest.into_values().collect()
+}
+
 /// A chat that has a file of its own, or nothing if that file is empty or the name can't be right.
 pub fn chat(session: &str, path: &Path) -> Option<ChatRef> {
     if !is_session(session) {
@@ -185,6 +205,36 @@ fn look(path: &Path) -> Result<Metadata, AgentError> {
 pub fn read_small(base: &Path, path: &Path, most: u64) -> Option<Vec<u8>> {
     let data = check(base, path).ok()?;
     (data.len() <= most).then(|| fs::read(path).ok())?
+}
+
+/// The folder that an address such as `file:///C:/Users/Ana%20M` stands for. Anything else stays
+/// as it is.
+pub fn folder_of(address: &str) -> String {
+    let Some(path) = address.strip_prefix("file://") else {
+        return address.to_string();
+    };
+    let mut bytes = Vec::new();
+    let mut rest = path.as_bytes();
+    while let [first, after @ ..] = rest {
+        let code = match rest {
+            [b'%', a, b, ..] => std::str::from_utf8(&[*a, *b])
+                .ok()
+                .and_then(|code| u8::from_str_radix(code, 16).ok()),
+            _ => None,
+        };
+        bytes.push(code.unwrap_or(*first));
+        rest = match code {
+            Some(_) => after.get(2..).unwrap_or_default(),
+            None => after,
+        };
+    }
+    let path = String::from_utf8_lossy(&bytes).into_owned();
+    match path.as_bytes() {
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => {
+            path.trim_start_matches('/').replace('/', "\\")
+        }
+        _ => path,
+    }
 }
 
 /// Whether a text can be the id of a chat.
@@ -295,18 +345,66 @@ mod tests {
         assert_eq!(below(folder.path(), &["file"]).unwrap(), None);
     }
 
+    fn made_up(session: &str, path: impl Into<PathBuf>) -> ChatRef {
+        ChatRef {
+            session: session.to_string(),
+            path: path.into(),
+            stamp: String::new(),
+        }
+    }
+
     #[test]
     fn a_bad_place_does_not_hide_the_others() {
-        let chat = || ChatRef {
-            session: "a".to_string(),
-            path: PathBuf::new(),
-            stamp: String::new(),
-        };
+        let chat = || made_up("a", "1");
         let bad = |why| Err(unknown(Path::new("x"), why));
         assert_eq!(gather([bad("1"), Ok(vec![chat()])]).unwrap(), [chat()]);
         let error = gather([Ok(Vec::new()), bad("first"), bad("second")]).unwrap_err();
         assert!(error.to_string().contains("first"));
         assert_eq!(gather([]).unwrap(), []);
+    }
+
+    #[test]
+    fn a_chat_in_two_places_is_listed_once() {
+        let first = [made_up("a", "1"), made_up("b", "1")];
+        let second = [made_up("c", "2"), made_up("a", "2")];
+        let found = gather([Ok(first.to_vec()), Ok(second.to_vec())]).unwrap();
+        let [a, b] = first;
+        assert_eq!(found, [a, b, made_up("c", "2")]);
+    }
+
+    #[test]
+    fn the_newest_file_of_a_chat_counts() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str, age: u64| {
+            let path = folder.path().join(name);
+            let file = File::create(&path).unwrap();
+            let time = SystemTime::now() - std::time::Duration::from_secs(age);
+            file.set_modified(time).unwrap();
+            path
+        };
+        let (old, new) = (file("old", 60), file("new", 0));
+        let gone = folder.path().join("gone");
+        for [first, second] in [[&old, &new], [&new, &old], [&new, &gone], [&gone, &new]] {
+            let chats = vec![
+                made_up("a", first),
+                made_up("b", &old),
+                made_up("a", second),
+            ];
+            let wanted = [made_up("a", &new), made_up("b", &old)];
+            assert_eq!(newest(chats), wanted, "{first:?} {second:?}");
+        }
+    }
+
+    #[test]
+    fn addresses_become_folders() {
+        assert_eq!(
+            folder_of("file:///home/ana/B%C3%BCcher"),
+            "/home/ana/Bücher"
+        );
+        assert_eq!(folder_of("file:///c%3A/Users/Ana%20M"), r"c:\Users\Ana M");
+        assert_eq!(folder_of("file:///a%2"), "/a%2");
+        assert_eq!(folder_of("file:///100%/%zz"), "/100%/%zz");
+        assert_eq!(folder_of("/plain/path"), "/plain/path");
     }
 
     #[test]

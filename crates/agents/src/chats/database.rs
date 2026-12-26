@@ -36,9 +36,9 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// From this try on, a database that can't be read beside the agent is copied instead.
 const COPY_FROM: u32 = 3;
 
-/// Largest database that is copied. SQLite never keeps data at this position, but locks it, and
-/// Windows then refuses to read it.
-const MOST_COPIED: u64 = 1024 * 1024 * 1024;
+/// Largest database that is copied. Every chat that is read needs a new copy, so that must not
+/// take long.
+const MOST_COPIED: u64 = 256 * 1024 * 1024;
 
 /// Largest single value that is read, in bytes. A message with pictures in it can be large.
 const LARGEST_VALUE: usize = 64 * 1024 * 1024;
@@ -149,7 +149,7 @@ impl State {
 }
 
 /// The path of a file that SQLite keeps beside a database.
-fn beside(path: &Path, end: &str) -> PathBuf {
+pub fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(end);
     PathBuf::from(name)
@@ -320,6 +320,19 @@ impl Database {
             })?;
         }
         Ok(Columns(names))
+    }
+
+    /// Whether a table has these columns, and values can be looked up by `key`. In a table that
+    /// was made to waste time, SQLite would have to go through all rows each time.
+    pub fn is_store(&self, table: &str, key: &str, value: &str) -> rusqlite::Result<bool> {
+        if !self.columns(table)?.have(&[key, value]) {
+            return Ok(false);
+        }
+        let index =
+            "SELECT 1 FROM pragma_index_list(?1) AS list, pragma_index_info(list.name) AS part
+                     WHERE list.\"unique\" = 1 AND list.partial = 0
+                     AND part.seqno = 0 AND part.name = ?2";
+        Ok(self.one(index, [table, key], |_| Ok(()))?.is_some())
     }
 
     /// Whether nothing was ever stored in it.
@@ -770,6 +783,29 @@ mod tests {
             found.unwrap(),
             [(None, None), (Some("small".to_string()), None)]
         );
+    }
+
+    #[test]
+    fn a_store_needs_an_index() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE a(key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+                 CREATE TABLE b(key TEXT PRIMARY KEY, value BLOB);
+                 CREATE TABLE c(key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
+                 CREATE TABLE d(key TEXT, value BLOB);
+                 CREATE TABLE e(key TEXT, value BLOB, UNIQUE (value, key));
+                 CREATE TABLE f(key TEXT, value BLOB);
+                 CREATE UNIQUE INDEX part ON f(key) WHERE value = 1;",
+            )
+            .unwrap();
+        let database = Database { connection };
+        let found = ["a", "b", "c", "d", "e", "f", "g"].map(|table| {
+            let is_store = database.is_store(table, "key", "value");
+            is_store.unwrap()
+        });
+        assert_eq!(found, [true, true, true, false, false, false, false]);
+        assert!(!database.is_store("a", "key", "data").unwrap());
     }
 
     #[test]
