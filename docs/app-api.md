@@ -268,7 +268,8 @@ left to stop. After every other error, the question is still open.
 
 Somebody who goes away says no as well. The screens send it when the page is left or the window is closed, also while only
 the code is shown, so a no has to end the code in every state. Only on the old computer, a yes stays a yes then, because
-the program goes on there without the screens. When the window is closed, nobody hears the answer any more.
+the program goes on there without the screens. When the window is closed, nobody hears the answer any more. The program
+itself does the same when it ends: without a yes that has arrived, that is a no.
 
 ## Where the copy is kept
 
