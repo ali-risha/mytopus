@@ -310,17 +310,20 @@ fn the_kit_is_tested_with_the_copy() {
     desk.ask("recovery.confirm", json!({"typed": last_letters(&new)}));
     assert_eq!(test(&kit["key"]), is(false, "off", None));
     assert_eq!(test(&new["key"]), is(true, "works", None));
-    // Another program is using the storage for a long time.
+    // Another program is using the storage for a long time. Then nothing changes.
     let last = desk.ask("recovery.new", json!({}))["kit"].clone();
+    let confirm = json!({"typed": last_letters(&last)});
     let busy = lock(&desk.dir.path().join("home/sync.lock"), Duration::ZERO).unwrap();
     std::thread::scope(|scope| {
-        let confirm = || desk.ask("recovery.confirm", json!({"typed": last_letters(&last)}));
-        let test = || test(&last["key"]);
-        scope.spawn(confirm).join().unwrap();
-        let result = scope.spawn(test).join().unwrap();
-        assert_eq!(result, is(true, "failed", Some("changed")));
+        let refused = scope.spawn(|| desk.fail("recovery.confirm", confirm.clone()));
+        let result = scope.spawn(|| test(&new["key"])).join().unwrap();
+        assert_eq!(result, is(true, "failed", Some("busy")));
+        assert_eq!(refused.join().unwrap().code, Code::Busy);
     });
     drop(busy);
+    assert_eq!(test(&new["key"]), is(true, "works", None));
+    desk.ask("recovery.confirm", confirm);
+    assert_eq!(test(&new["key"]), is(false, "off", None));
     assert_eq!(test(&last["key"]), is(true, "works", None));
     let new = last;
 

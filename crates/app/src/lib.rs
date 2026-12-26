@@ -358,9 +358,9 @@ impl Inner {
             "computers.add_status" => ask(params, |Empty {}| self.computers_add_status()),
             "computers.add_answer" => ask(params, |p| self.computers_add_answer(p)),
             "computers.look" => ask(params, |p| self.computers_look(p)),
-            "computers.remove" => done(params, |p| self.computers_remove(p)),
+            "computers.remove" => ask(params, |p| self.computers_remove(p)),
             "recovery.new" => ask(params, |Empty {}| self.recovery_new()),
-            "recovery.confirm" => done(params, |p| self.recovery_confirm(p)),
+            "recovery.confirm" => ask(params, |p| self.recovery_confirm(p)),
             "recovery.test" => ask(params, |p| self.recovery_test(p)),
 
             "copy.get" => ask(params, |Empty {}| self.copy_get()),

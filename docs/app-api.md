@@ -54,9 +54,9 @@ The brain is encrypted anyway, but others in that network can read the password 
 | `state` | `{}` | see below |
 | `notices.close` | `{"id"}` | `{}`, the person has seen this notice |
 | `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
-| `setup.create` | `{"computer_name", "put_aside"?: bool, "take_over"?: bool}` | `{"kit": Kit}` |
-| `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "missing": ["Laptop"], "incomplete": bool}` |
-| `setup.recover` | `{"computer_name", "remove": ["id"]}` | `{}` |
+| `setup.create` | `{"computer_name", "put_aside"?: bool, "take_over"?: bool, "without"?: {"id": time}}` | `{"kit": Kit}` |
+| `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "removed": [Computer], "missing": ["Laptop"], "incomplete": bool}` |
+| `setup.recover` | `{"computer_name", "remove": ["id"], "back"?: ["id"]}` | `{}` |
 | `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
 | `setup.join_status` | `{}` | `{"state": "waiting" or "asking" or "ready" or "refused" or "expired", "check": "123 456" or null}` |
 | `setup.join_answer` | `{"yes": bool, "check"?: "123 456"}` | `{}`, or one of the errors `changed` and `exists` |
@@ -65,9 +65,10 @@ The brain is encrypted anyway, but others in that network can read the password 
 
 ```
 {"version": "0.1.0", "os": "windows" | "mac" | "linux",
- "phase": "new" | "ready" | "removed" | "locked" | "damaged" | "newer",
+ "phase": "new" | "ready" | "removed" | "contested" | "locked" | "damaged" | "newer",
  "revision": 12,
  "computer": {"id", "name"} | null,
+ "removed_by": [Doer],
  "waiting": 3,
  "kit_saved": bool,
  "copy": {"on": bool, "label": "OneDrive" | null, "last": time | null, "busy": bool,
@@ -76,30 +77,48 @@ The brain is encrypted anyway, but others in that network can read the password 
 ```
 
 **With the recovery kit**, the set-up has two steps. `setup.recover_open` opens the copy with the key. It fetches
-everything, so it can take a while, but it changes nothing. `computers` are the ones that belong to the brain now, in the
-same form as in `computers.list`. `missing` names computers whose changes have not arrived completely, for example because
-a cloud drive is still copying. `incomplete` says that there are files which can't be read yet, because only a part of
-them is there or because their key has not arrived. Nobody knows what is in them. In both cases, the person can look
-again, which is the same request once more, or go on.
+everything, so it can take a while, but it changes nothing. `computers` are the ones that belong to the brain now or are
+contested (see below), in the same form as in `computers.list`. `missing` names computers whose changes have not arrived
+completely, for example because a cloud drive is still copying. `incomplete` says that there are files which can't be read
+yet, because only a part of them is there or because their key has not arrived. Nobody knows what is in them. In both
+cases, the person can look again, which is the same request once more, or go on.
 
-Then the person says for each computer whether they still have it. `setup.recover` finishes the set-up and shuts out the
-ones in `remove`. This list always has to be there, `[]` if they still have all of them. What is missing of a computer
-that is shut out does not count later either.
+Then the person says for each of the `computers` whether they still have it. `setup.recover` finishes the set-up and shuts
+out the ones in `remove`. This list always has to be there, `[]` if they still have all of them. A contested computer that
+is not in `remove` is in again. What is missing of a computer that is shut out does not count later either.
+
+`removed` are other computers that another one has removed. Most of them are probably just old, but a thief can have
+removed one of them. It is only in again if it is in `back`. Then nothing counts that the computer did which had removed it,
+from that moment on, so that can be much. If the answers don't fit together, because a computer that stays had removed one
+that has to come back, the answer is the error `invalid`, and nothing has changed.
 
 After an error such as `offline` or `busy`, the request can be sent again, also with other answers. After two errors the
 person has to open the copy with the key once more: `not_ready` nothing is open any more, because the program was started
 again or another set-up began, and `changed` something is not as it was shown. For example, another computer has joined,
 or an earlier try with other answers did arrive in the copy. `not_found` is an id that was not in the list.
 
-`phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `locked` its key can't be read
-from the keychain right now, `damaged` the files of the brain on this computer can't be read any more, `newer` a newer
-Mytopus is needed. `kit_saved` is false until `recovery.confirm` was successful once. A notice with `can_close` stays
-until `notices.close`. All others go away by themselves.
+`phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `contested` it was removed by a
+computer that was removed itself, so the person has to decide, `locked` its key can't be read from the keychain right now,
+`damaged` the files of the brain on this computer can't be read any more, `newer` a newer Mytopus is needed. In the phases
+`removed` and `contested`, `removed_by` says who has done it: `Doer` is `{"id", "name": "Laptop" or null, "at": time}`, and
+without a name it was a recovery kit. In all other phases it is empty. `kit_saved` is false until `recovery.confirm` was
+successful once. A notice with `can_close` stays until `notices.close`. All others go away by themselves.
 
 The start of the `id` of some notices says where the person can do something about it. The screens show a way to the list
-of computers for these four: `computer:<id>` another computer was added somewhere else, `kit:<id>` a new recovery kit was
-made somewhere else (both ask the person whether that was them), `twice:<name>` a computer seems to exist twice, and
-`withdrawn:<name>` a computer was let in here and is shut out again, because of a no on the other side.
+of computers for these:
+
+| `id` | What has happened |
+|---|---|
+| `computer:<id>` | a computer was added somewhere else, or is in again. Asks the person whether that was them. |
+| `removed:<id>` | a computer was removed somewhere else. Asks the person whether that was them. |
+| `kit:<id>` | a recovery kit was made somewhere else, or is valid again. Asks the person whether that was them. |
+| `computers`, `removed`, `kits` | there are more of these than the first five |
+| `contested` | computers have removed each other, or somebody who was removed. They are out until the person decides. |
+| `no-kit` | no recovery kit can open the brain |
+| `twice:<name>` | a computer seems to exist twice |
+| `withdrawn:<name>` | a computer was let in here and is shut out again, because of a no on the other side |
+
+`full` says that the brain has nearly as many changes as it can have. Normal use takes many years to get there.
 
 `lost` says that texts or files are damaged or missing on this computer and in the copy. It comes only when they were
 nowhere for half an hour, because a cloud drive can bring them later than the change that they belong to.
@@ -113,8 +132,9 @@ it fails, everything stays as it was. `put_aside` never replaces a brain that wo
 older versions, what waits for the person, the areas and the chats. The settings and the connected agents stay as well.
 But there is a new recovery kit, no other computer belongs to it, and the copy is off until the person chooses another
 place for it. That helps if the old brain can't be made safe again, for example because somebody with a stolen computer has
-shut out all the others. It works in the phases `ready` and `removed`. The old files stay in the data folder. This can take
-a minute, and if it fails, everything stays as it was.
+shut out all the others. It works in the phases `ready`, `removed` and `contested`. On a computer that is shut out, nothing
+comes along that those who had shut it out did from then on. `without` names other computers and since when nothing counts
+that they did. The old files stay in the data folder. This can take a minute, and if it fails, everything stays as it was.
 
 ## Memory
 
@@ -239,18 +259,37 @@ example in two areas, because nobody can say which of them the password is for.
 
 | Method | Request | Answer |
 |---|---|---|
-| `computers.list` | `{}` | `{"computers": [{"id", "name", "this": bool, "added", "last_seen": time or null, "removed": bool}]}` |
+| `computers.list` | `{}` | `{"computers": [Computer]}`, first those that belong to the brain, then the contested ones, then those that were removed |
 | `computers.add_start` | `{}` | `{"code": "ABCDE-FGHJK-...", "qr": "<svg ...>", "until"}` |
 | `computers.add_status` | `{}` | `{"state": "waiting" or "asking" or "done" or "refused" or "withdrawn" or "expired", "name": "New laptop" or null, "check": "123 456" or null}` |
 | `computers.add_answer` | `{"yes": bool, "check"?: "123 456"}` | how it is then, as in `computers.add_status`, or the error `changed` |
-| `computers.remove` | `{"id"}` | `{}` |
+| `computers.look` | `{"id", "since"?: time, "back"?: ["id"]}` | `{"added": [{"id", "name", "at"}], "removed": [{"id", "name", "at"}], "kits": [time], "changes": 12, "out": [{"id", "name"}], "back": [{"id", "name"}], "by": "this" or "kit" or null}` |
+| `computers.remove` | `{"id", "since"?: time, "back"?: ["id"], "key"?}` | `{"told": bool}`, or the error `wrong` for the key |
 | `recovery.new` | `{}` | `{"kit": Kit}`. The old kit works until the new one is confirmed. |
-| `recovery.confirm` | `{"typed"}` | `{}`, or the error `wrong` |
+| `recovery.confirm` | `{"typed"}` | `{"told": bool}`, or the error `wrong` |
 | `recovery.test` | `{"key"}` | `{"works": bool, "copy": "off" or "works" or "failed", "problem": {"code", "message", "hint"} or null}` |
 
 The test of a kit has four results. `works` is false if it is not the kit of this brain. Otherwise `copy` says whether it
 could bring the memory back: `works` it has just opened the copy, `off` there is no copy, so the kit alone brings nothing
 back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why.
+
+`Computer` is `{"id", "name", "this": bool, "added": time, "added_by": Doer or null, "last_seen": time or null, "removed":
+bool, "removed_by": Doer or null, "contested": bool}`. `added_by` is null for the computer that began the brain. `removed`
+is also true for a contested computer.
+
+**Removing a computer.** What it did so far still counts, unless the person says `since` when it was not theirs any more.
+`computers.look` changes nothing. It says what the person should know before they decide: which computers it has let in
+(`added`) and which ones it has removed (`removed`), when it made recovery kits that are still valid (`kits`), how many of
+its other changes would not count any more (`changes`), and which other computers would be out (`out`) or in again (`back`)
+after that. Computers that it had removed only come in again if the person names them in `back`. `by` is who can remove it
+from here: `this` computer, or only the recovery `kit` because this computer is shut out itself. Then `computers.remove`
+needs its `key`. With null, only a new brain helps.
+
+`computers.remove` and `recovery.confirm` first ask the encrypted copy for what has happened elsewhere, and then tell it at
+once. If it can't be reached, they fail with `offline`, `busy` or another error, and nothing has changed. `told` is only
+false if the copy was gone right after the change. Then the change is only known here for now, and Mytopus goes on trying.
+The person must not shut out themself: a `since` before this computer was let in, or before the kit was made with which they
+do it, is the error `not_allowed`.
 
 A new computer gets in with a code and a number. The old computer shows the code (`computers.add_start`), and the person
 types it on the new one (`setup.join_start`). As soon as both know of each other, their state is `asking` and both show the
@@ -285,7 +324,7 @@ itself does the same when it ends: without a yes that has arrived, that is a no.
 | `copy.get` | `{}` | `{"place": Place or null, "suggestions": [{"label", "place": Place, "has_brain": bool}]}` |
 | `copy.check` | `{"place": Place, "secret"?, "trust"?: "SHA256:..."}` | `{"ok": bool, "has_brain": bool, "same_brain": bool, "server_keys": [{"kind": "ED25519", "fingerprint": "SHA256:..."}], "problem": {"code", "message", "hint"} or null}` |
 | `copy.set` | `{"place": Place or null, "secret"?}` | `{}`. `null` turns it off. |
-| `copy.now` | `{}` | `{}`, starts at once, `state` shows how it goes |
+| `copy.now` | `{}` | `{}`, starts at once, `state` shows how it goes. Also on a computer that is shut out, to see whether it is in again. |
 
 ## Settings
 

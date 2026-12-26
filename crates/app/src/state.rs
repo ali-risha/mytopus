@@ -251,7 +251,8 @@ fn contested_ones(known: &KnownKeys, now: &Membership) -> Option<Notice> {
         Some(
             "A computer that removed another one was removed itself, and Mytopus can't tell which \
              of them is still yours. Open the list of computers, remove the one that you don't have \
-             any more, and say there which ones you still have.",
+             any more, and say there which ones you still have. Until then, your agents don't get \
+             what one of them has changed.",
         ),
     ))
 }
@@ -295,6 +296,7 @@ fn who_can_open(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
     list.extend(new_kits(known, now));
     list
 }
+
 /// Everything the person should know, the worst first.
 fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String) -> Vec<Notice> {
     let mut list = Vec::new();

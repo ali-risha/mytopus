@@ -393,7 +393,7 @@ impl Worker {
             if brain.config.place.is_none() {
                 return Ok(true);
             }
-            app.bring_copy_up_to_date(brain)
+            app.bring_copy_up_to_date(brain, true)
         });
         app.signal.tell(|w| w.copying = false);
         match result {
