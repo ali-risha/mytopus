@@ -23,6 +23,13 @@ pub const PATIENCE: Duration = Duration::from_secs(30);
 /// The agent that is connected on a computer that is [ready](Computer::ready).
 pub const AGENT: &str = "other-test";
 
+/// The program that is tested. Whoever runs the tests on another computer than the one on which
+/// they were built can say where it is.
+pub fn program() -> PathBuf {
+    let here = env!("CARGO_BIN_EXE_mytopus");
+    std::env::var_os("CARGO_BIN_EXE_mytopus").map_or(here.into(), PathBuf::from)
+}
+
 pub struct Computer {
     dir: TempDir,
 }
@@ -76,7 +83,7 @@ impl Computer {
 
     /// The real program with these arguments.
     pub fn program(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mytopus"));
+        let mut command = Command::new(program());
         command.args(args);
         self.prepare(command)
     }

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use common::{AGENT, Computer, Running, ask, call, request, stateless};
+use common::{AGENT, Computer, Running, ask, call, program, request, stateless};
 use pretend::Pretend;
 use serde_json::{Value, json};
 
@@ -84,7 +84,7 @@ fn start(pc: &Computer, name: &str) -> Command {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let folders = std::env::split_paths(&path).chain([pc.path("user/My Tools")]);
     command.env("PATH", std::env::join_paths(folders).unwrap());
-    command.env("MYTOPUS_FOR_TEST", env!("CARGO_BIN_EXE_mytopus"));
+    command.env("MYTOPUS_FOR_TEST", program());
     command
 }
 
@@ -255,8 +255,9 @@ fn problems_are_explained_and_no_login_is_shown() {
 #[test]
 fn an_agent_talks_to_a_program() {
     let pc = computer();
-    let program = env!("CARGO_BIN_EXE_mytopus");
-    save_program(&pc, "itself", program, &["mcp", "--agent", AGENT]);
+    let command = program();
+    let args = ["mcp", "--agent", AGENT];
+    save_program(&pc, "itself", command.to_str().unwrap(), &args);
     let mut tool = Running::new(start(&pc, "itself"));
     assert_eq!(
         tool.hello(json!({}))["result"]["serverInfo"]["name"],

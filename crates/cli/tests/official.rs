@@ -12,7 +12,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use common::{AGENT, Computer, Running, ask, call, request, stateless, use_every_tool};
+use common::{AGENT, Computer, Running, ask, call, program, request, stateless, use_every_tool};
 use serde_json::{Value, json};
 
 /// How the library can begin, and the version of MCP to which that leads if both sides know it.
@@ -67,9 +67,8 @@ impl Python {
 
     /// An agent that has the folder of the [`computer`] open, and starts our program.
     fn agent(&self, pc: &Computer, way: &str, args: &[&str]) -> Running {
-        let folder = code(pc);
-        let program = env!("CARGO_BIN_EXE_mytopus");
-        let start = [way, folder.to_str().unwrap(), program];
+        let (folder, program) = (code(pc), program());
+        let start = [way, folder.to_str().unwrap(), program.to_str().unwrap()];
         self.start(pc, "client.py", &[&start[..], args].concat())
     }
 }

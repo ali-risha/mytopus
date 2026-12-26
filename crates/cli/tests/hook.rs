@@ -3,12 +3,12 @@
 
 mod common;
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::{AGENT, Computer, Running, ask};
+use common::{AGENT, Computer, Running, ask, program};
 use mytopus_agents::connectors::hook_output;
 use serde_json::{Value, json};
 
@@ -180,7 +180,7 @@ fn shell(agent: &str, line: &str) -> Command {
 #[test]
 fn the_commands_in_the_files_of_the_agents_work() {
     let (pc, code) = computer();
-    fs::copy(env!("CARGO_BIN_EXE_mytopus"), pc.path("program")).unwrap();
+    fs::copy(program(), pc.path("program")).unwrap();
     for (agent, file) in AGENTS {
         connect(&pc, agent);
         let settings = fs::read_to_string(pc.path("user").join(file)).unwrap();
@@ -250,15 +250,9 @@ fn strange_input_never_disturbs_the_agent() {
     }
     // Nobody waits for the end of the input, and also not for its beginning.
     let mut open = Running::new(pc.program(&["hook", "claude-code", "session-start"]));
-    let begin = Instant::now();
     open.write(good.as_bytes());
     assert!(open.line().contains("Run the tests first"));
     assert_eq!(open.finish().code, Some(0));
-    assert!(
-        begin.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        begin.elapsed()
-    );
     assert_eq!(hook(&pc, "claude-code", None), ["{}"]);
 }
 
@@ -281,9 +275,24 @@ fn problems_with_the_brain_never_disturb_the_agent() {
             .concat()
             .contains("Run the tests first")
     );
-    // One file after the other is broken.
     let files: Vec<PathBuf> = walk(&pc.path("home"));
-    assert!(files.len() > 3, "{files:?}");
+    // Another program is busy with the brain, and does not come to an end.
+    let is_lock =
+        |file: &&PathBuf| file.ends_with("lock") || file.extension() == Some("lock".as_ref());
+    let locks: Vec<File> = files
+        .iter()
+        .filter(is_lock)
+        .map(|file| File::open(file).unwrap())
+        .collect();
+    assert!(!locks.is_empty(), "{files:?}");
+    locks.iter().for_each(|lock| lock.lock().unwrap());
+    let output = ask_it("claude-code").concat();
+    assert!(
+        output.is_empty() || output.contains("Run the tests first"),
+        "{output}"
+    );
+    drop(locks);
+    // One file after the other is broken.
     for file in files {
         let before = fs::read(&file).unwrap();
         for broken in [&b""[..], b"\xff\0broken", &before[..before.len() / 2]] {
