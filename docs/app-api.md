@@ -21,20 +21,26 @@ By      {"who": "person" | "agent" | "import" | "folder", "agent": "claude-code"
          "agent_name": "Claude Code" | null, "session": "..." | null, "computer": "Laptop"}
 Diff    [{"file": "SKILL.md" | null, "lines": [{"t": " " | "+" | "-", "s": "text of the line"}]}]
         A line with t = "…" stands for lines that were left out because they are the same.
-Kind    "fact" | "instruction" | "skill" | "tool" | "agent-file" | "task" | "handoff"
+Kind    "fact" | "instruction" | "skill" | "tool" | "agent-file" | "task" | "handoff" | "area"
+        "area" only appears in `waiting.list` and `activity.list`: the settings of an area were changed on another
+        computer, and the person wants to approve on each computer. Its text says the settings in plain words.
 Item    {"id", "kind", "area": "personal", "title", "preview": "first 200 letters", "tags": ["..."], "at", "by": By,
          "waiting": bool, "conflict": bool, "deleted": bool}
 Place   {"type": "folder", "path"} |
-        {"type": "webdav", "url", "user"} |
+        {"type": "webdav", "url", "user", "http_ok": bool} |
         {"type": "s3", "endpoint", "region", "bucket", "prefix", "key_id"} |
         {"type": "sftp", "host", "port", "user", "path"}
 Kit     {"key": "AGE-SECRET-KEY-PQ-1...", "groups": ["AGE-SECRET-KEY-PQ-1", "ABCDEF", ...], "qr": "<svg ...>",
          "ask": "Type the last 6 letters", "file_name": "Mytopus recovery kit.txt", "file_text": "..."}
-Options {"text": bool, "skills": bool, "tools": bool, "start_note": bool}
+Options {"text": bool, "skills": bool, "tools": bool, "extras": bool, "start_note": bool}
 ```
 
 `Place` never has a password. Where one is needed (`webdav`, `s3`), it is sent once as `secret` and goes to the
 keychain of the computer. `sftp` uses the SSH keys that the computer already has.
+
+`http_ok` is the person's OK to an address that starts with `http://`. Such an address only works inside the own network.
+The brain is encrypted anyway, but others in that network can read the password of the storage. Without this OK,
+`copy.check` and `copy.set` refuse the address.
 
 ## Start
 
@@ -139,7 +145,25 @@ Group   {"key", "by": By, "from", "to",
 `changed`, so nothing is ever written that the person did not see.
 
 `text`: the person's rules and most useful facts in the agent's own instruction file. `skills`: copies of approved
-skills. `tools`: connections to tools. `start_note`: open tasks and the last handoff at the start of each chat.
+skills. `tools`: connections to tools. `extras`: things that only this agent understands, such as its commands and
+themes, for example on a new computer. `start_note`: open tasks and the last handoff at the start of each chat.
+
+### Agents that Mytopus does not know
+
+| Method | Request | Answer |
+|---|---|---|
+| `agents.other` | `{"name"}` | `{"id", "text"}`. The text goes into the settings of the other agent, where its tools (MCP servers) are listed. From then on it is in `agents.list` with `connected` true and `options` null. |
+| `agents.forget` | `{"id"}` | `{}`, removes such an agent from the list |
+
+### Passwords and keys of tool connections
+
+A connection never holds a password itself. It only names one, and each computer keeps its own in its keychain.
+
+| Method | Request | Answer |
+|---|---|---|
+| `secrets.list` | `{}` | `{"secrets": [{"name", "tools": ["GitHub"], "saved": bool}]}` |
+| `secrets.set` | `{"name", "value"}` | `{}` |
+| `secrets.delete` | `{"name"}` | `{}` |
 
 ## Tasks
 
@@ -153,8 +177,9 @@ skills. `tools`: connections to tools. `start_note`: open tasks and the last han
 
 | Method | Request | Answer |
 |---|---|---|
-| `chats.list` | `{"area"?, "agent"?, "query"?, "offset"?, "limit"?}` | `{"chats": [{"id", "agent", "agent_name", "title", "area", "folder": "..." or null, "started", "ended", "messages": 42, "only_summary": bool, "computer", "hit": "text around the word" or null}], "total"}` |
+| `chats.list` | `{"area"?, "agent"?, "query"?, "offset"?, "limit"?}` | `{"chats": [{"id", "agent", "agent_name", "title", "area", "folder": "..." or null, "started": time or null, "ended": time or null, "messages": 42, "only_summary": bool, "computer", "hit": "text around the word" or null}], "total"}` |
 | `chats.get` | `{"id", "offset"?, "limit"?}` | `{"chat": as above, "messages": [{"role": "person" or "agent" or "tool", "text", "at": time or null, "tool": "..." or null}], "total"}` |
+| `chats.move` | `{"ids", "area"}` | `{}`, they stay there, also when they go on |
 | `chats.erase` | `{"id"}` | `{}`, can't be undone |
 | `chats.continue` | `{"id"}` | `{"text"}`, a text to paste into any agent to go on from there |
 | `chats.bring_in` | `{}` | `{"added": 12}`, reads older chats of the connected agents, for areas that keep chats |
@@ -205,4 +230,5 @@ These are not part of `call`. The screens check whether they are there.
 `invalid` the request makes no sense, `not_ready` nothing is set up yet, `not_found`, `changed` somebody changed it in the
 meantime, `exists`, `secret`, `too_large`, `wrong` a typed key or code is not right, `busy`, `offline` the storage can't
 be reached, `refused` the storage refused the password, `full`, `other_brain` the storage has a different brain,
-`agent_file` an agent's file is not as expected, `not_allowed`, `newer`, `internal`.
+`agent_file` an agent's file is not as expected, `not_allowed`, `newer`, `no_copy` this needs a place for the copy first,
+`internal`.
