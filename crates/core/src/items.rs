@@ -415,7 +415,9 @@ impl Store {
                     Kind::AgentFile => current.body.field("agent") == Some(id),
                     _ => true,
                 };
-                concerns && who.may_see(spaces.get(&current.body.space))
+                concerns
+                    && !self.state().disputed.contains_key(&item.id)
+                    && who.may_see(spaces.get(&current.body.space))
             }
             _ => true,
         };

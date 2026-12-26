@@ -140,6 +140,26 @@ impl Action {
         )
     }
 
+    /// The item that this is about.
+    pub fn item(&self) -> Option<&ItemId> {
+        match self {
+            Action::Put { item, .. }
+            | Action::Delete { item, .. }
+            | Action::Forget { item, .. }
+            | Action::Approve { item, .. }
+            | Action::Reject { item, .. } => Some(item),
+            _ => None,
+        }
+    }
+
+    /// The versions of an item in whose place this comes.
+    pub fn replaces(&self) -> &[OpId] {
+        match self {
+            Action::Put { parents, .. } | Action::Delete { parents, .. } => parents,
+            _ => &[],
+        }
+    }
+
     /// Whom this shuts out, and the last changes of each of them that still count. Two things can
     /// do that, and nobody else is meant if a kit stands in the place of a device.
     pub fn shuts_out(&self) -> impl Iterator<Item = (&DeviceId, &Heads)> {

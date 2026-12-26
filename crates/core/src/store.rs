@@ -375,12 +375,49 @@ impl Store {
 
     /// Who would belong to the brain if this were signed now.
     pub fn preview(&self, by: &DeviceId, action: &Action) -> Membership {
-        let op = self.graph.ends().next(by, action.clone(), self.now());
-        let id = OpId::of(op.to_text().as_bytes());
-        let entry = Entry { id, op };
+        self.preview_all(by, std::slice::from_ref(action))
+    }
+
+    /// The same for several changes, one after the other.
+    pub fn preview_all(&self, by: &DeviceId, actions: &[Action]) -> Membership {
         let mut graph = self.graph.clone();
-        graph.add_entry(&entry);
-        self.members_in(&graph, [&entry].into_iter())
+        let mut entries = Vec::with_capacity(actions.len());
+        for action in actions {
+            let op = graph.ends().next(by, action.clone(), self.now());
+            let id = OpId::of(op.to_text().as_bytes());
+            let entry = Entry { id, op };
+            graph.add_entry(&entry);
+            entries.push(entry);
+        }
+        self.members_in(&graph, entries.iter())
+    }
+
+    /// Everything that has to be signed to remove a computer with `first`. That can undo removals
+    /// that this computer has signed itself, but nobody may come in again whom the person has not
+    /// named in `back`. So they are shut out once more. Sign all of it in one step, because a copy
+    /// that is made in between would give them the new keys.
+    pub fn removals(
+        &self,
+        signer: &DeviceId,
+        first: Action,
+        back: &BTreeSet<DeviceId>,
+    ) -> Vec<Action> {
+        let before = &self.state.membership;
+        let keep: Vec<&DeviceId> = back.iter().chain([&self.me, signer]).collect();
+        let mut actions = vec![first];
+        loop {
+            let after = self.preview_all(signer, &actions);
+            let present = after.active().map(|(id, _)| id);
+            let others = present.filter(|id| !before.belongs(id) && !keep.contains(id));
+            let others: Vec<DeviceId> = others.cloned().collect();
+            if others.is_empty() || actions.len() > before.members.len() {
+                return actions;
+            }
+            actions.extend(others.into_iter().map(|device| {
+                let last = self.last_to_count(&device, None, &keep);
+                Action::DeviceRemove { device, last }
+            }));
+        }
     }
 
     /// Look at the brain as if nobody had shut out this device or recovery kit, or somebody through
