@@ -12,7 +12,7 @@ use ureq::{Agent, BodyReader};
 use super::super::events::Events;
 use super::super::headers::{add_params, encode, params};
 use super::super::http::{
-    Form, LONGEST_SILENCE, Trouble, broke_off, form, not_understood, read, refused, too_big,
+    Form, LONGEST_SILENCE, Trouble, broke_off, form, not_understood, read, too_big,
 };
 use super::{Bridge, MAX_MESSAGE, TIME_TO_TELL, lock};
 use crate::mcp::message::{BROKEN, Request, parse};
@@ -319,7 +319,7 @@ impl Bridge {
             .server
             .send(connection, "POST", headers, Some(text), time)?;
         if !answer.status().is_success() {
-            return Err(refused(answer));
+            return Err(self.server.refused(answer));
         }
         let session = answer.headers().get(SESSION).cloned();
         let (line, rest) = match form(&answer) {
@@ -417,7 +417,7 @@ impl Bridge {
         }
         let answer = self.server.send(connection, "GET", &headers, None, None)?;
         if !answer.status().is_success() {
-            return Err(refused(answer));
+            return Err(self.server.refused(answer));
         }
         if form(&answer) != Form::Stream {
             return Err(not_understood());
@@ -472,15 +472,19 @@ impl Bridge {
     }
 
     /// Takes apart what the server says. The answer to our request comes back, and everything else
-    /// goes to the agent.
+    /// goes to the agent. Nothing else that the server says gets there.
     fn sort(&self, id: &Value, text: &[u8]) -> Result<Option<String>, Trouble> {
-        let message = parse(text).map_err(|why| match why.code {
+        let mut message = parse(text).map_err(|why| match why.code {
             BROKEN => not_understood(),
             _ => too_big(),
         })?;
+        let had_login = self.server.hide_logins(&mut message);
         let Value::Array(messages) = message else {
-            // Line breaks can only be between the parts of the message, so they mean nothing.
-            let line = String::from_utf8_lossy(text).replace(['\r', '\n'], " ");
+            let line = match had_login {
+                true => message.to_string(),
+                // Line breaks can only be between the parts of the message, so they mean nothing.
+                false => String::from_utf8_lossy(text).replace(['\r', '\n'], " "),
+            };
             return Ok(self.sort_one(id, message, line));
         };
         // Some older servers put several messages into one text.

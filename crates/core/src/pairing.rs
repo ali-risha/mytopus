@@ -15,9 +15,13 @@
 //!
 //! Somebody in between has to settle on their own messages before they know the random value. So
 //! they can't try again and again until the numbers match. They have one chance in a million.
+//!
+//! A no always wins, on both sides, also while a yes is still on its way. See [`Refusal`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -27,16 +31,16 @@ use zeroize::Zeroizing;
 use crate::ids::{DeviceId, hex, random_bytes, unhex};
 use crate::keychain::Keychain;
 use crate::keys::{PairCode, PublicKey, SecretKey};
-use crate::op::{Action, FORMAT, SignedGenesis, message};
+use crate::op::{Action, FORMAT, Heads, SignedGenesis, message};
 use crate::remote::{Remote, RemoteError};
 use crate::ring::Ring;
-use crate::setup::{Opened, SetupError, clean_computer_name, join};
+use crate::setup::{Joined, Opened, SetupError, clean_computer_name, exchange, join, removal};
 use crate::store::{Store, StoreError, now_ms};
-use crate::sync::{SyncError, sync};
+use crate::sync::SyncError;
 
 /// How long a code can be used.
 pub const VALID_MS: i64 = 30 * 60 * 1000;
-const MAX_FILE: u64 = 64 << 10;
+const MAX_FILE: u64 = 256 << 10;
 
 /// The messages. Their files are named like this.
 const OFFER: &str = "offer";
@@ -85,8 +89,8 @@ struct SignedAnswer {
 struct Answer {
     /// `None` means no.
     genesis: Option<SignedGenesis>,
-    /// Removed computers and replaced recovery kits, see [`Store::set_limits`].
-    limits: BTreeMap<DeviceId, u64>,
+    /// The newest changes that the old computer knows. The new one needs all of them.
+    known: BTreeMap<DeviceId, Heads>,
 }
 
 impl SignedAnswer {
@@ -223,6 +227,76 @@ impl Guest {
     }
 }
 
+/// The person's no to a new computer. Another thread can say it while [`Invitation::accept`] is
+/// still busy with the yes, which can take a while.
+#[derive(Debug, Clone)]
+pub struct Refusal {
+    guest: DeviceId,
+    is_said: Arc<AtomicBool>,
+    is_told: Arc<AtomicBool>,
+    /// The file with the answer for the new computer.
+    file: String,
+    no: Vec<u8>,
+}
+
+impl Refusal {
+    /// The computer that it is about.
+    pub fn guest(&self) -> &DeviceId {
+        &self.guest
+    }
+
+    /// From now on, no yes lets this computer in any more. Afterwards, call [`Self::shut_out`],
+    /// because a yes from before could have done it already.
+    pub fn say(&self) {
+        self.is_said.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_said(&self) -> bool {
+        self.is_said.load(Ordering::SeqCst)
+    }
+
+    /// If the new computer was let in, shut it out again. Says whether it was. Then it could have
+    /// copied something in the meantime.
+    pub fn shut_out(&self, store: &mut Store) -> Result<bool, StoreError> {
+        self.say();
+        store.write(|w| {
+            let (store, guest) = (w.store(), &self.guest);
+            let membership = &store.state().membership;
+            if !membership.members.contains_key(guest) {
+                return Ok(false);
+            }
+            let is_out = membership.is_out(guest) && !membership.is_contested(guest);
+            if !is_out || store.counted().any(|entry| entry.op.dev == *guest) {
+                // Nothing that it did in the meantime counts.
+                w.add(removal(guest, Heads::new()))?;
+            }
+            Ok(true)
+        })
+    }
+
+    /// Let the new computer know, so that nobody has to wait there. Does nothing if it was told
+    /// before.
+    pub fn tell(&self, remote: &dyn Remote) -> Result<(), SetupError> {
+        if self.is_told.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let mut result = Ok(());
+        // A yes that was on its way can arrive in between, but only once.
+        for _ in 0..3 {
+            // Perhaps there is a yes from before. It is worth nothing any more, but the new
+            // computer would go on trying.
+            remote.delete(&self.file).map_err(SyncError::from)?;
+            result = remote.put_new(&self.file, &self.no);
+            if !matches!(result, Err(RemoteError::AlreadyExists(_))) {
+                break;
+            }
+        }
+        result.map_err(SyncError::from)?;
+        self.is_told.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
 /// The side that already has the brain.
 pub struct Invitation {
     code: PairCode,
@@ -233,6 +307,7 @@ pub struct Invitation {
     random: [u8; 32],
     is_revealed: bool,
     guest: Option<Guest>,
+    refusal: Option<Refusal>,
 }
 
 impl Invitation {
@@ -252,9 +327,16 @@ impl Invitation {
             random,
             is_revealed: false,
             guest: None,
+            refusal: None,
         };
         put(remote, &invitation.code, OFFER, &invitation.offer)?;
         Ok(invitation)
+    }
+
+    /// From now on, for another time than [`VALID_MS`].
+    pub fn valid_for(self, time: i64) -> Self {
+        let until = now_ms() + time;
+        Self { until, ..self }
     }
 
     /// To be shown on the screen and typed on the new computer.
@@ -275,12 +357,17 @@ impl Invitation {
         if self.guest.is_none() {
             let request = get::<Request>(remote, &self.code, REQUEST)?;
             let request = request.filter(|request| request.content.key.is_valid());
-            self.guest = request.map(|Received { text, content }| Guest {
+            let Some(Received { text, content }) = request else {
+                return Ok(None);
+            };
+            let guest = Guest {
                 name: clean_computer_name(&content.name),
                 key: content.key,
                 request: hash_request(&text),
                 talk: Talk::new(&self.offer, &text, &self.random),
-            });
+            };
+            self.refusal = Some(self.prepare_refusal(&guest)?);
+            self.guest = Some(guest);
         }
         let Some(guest) = &self.guest else {
             return Ok(None);
@@ -301,59 +388,88 @@ impl Invitation {
         Ok(get::<()>(remote, &self.code, STOP)?.is_some())
     }
 
+    /// Whether the new computer still needs the messages. It removes them once it has the brain.
+    pub fn is_open(&self, remote: &dyn Remote) -> Result<bool, SetupError> {
+        Ok(get::<Offer>(remote, &self.code, OFFER)?.is_some())
+    }
+
     /// The person has seen the same number on the new computer and said yes. Make it a part of
     /// the brain and give it the keys.
+    ///
+    /// After an error, this can be done again. But the new computer may be a part of the brain by
+    /// then, so whoever gives up needs [`Self::refusal`].
     pub fn accept(
         &self,
         store: &mut Store,
         ring: &mut Ring,
         remote: &dyn Remote,
     ) -> Result<(), SetupError> {
-        let guest = self.guest.as_ref().ok_or(SyncError::Incomplete)?;
+        let (guest, refusal) = match (&self.guest, &self.refusal) {
+            (Some(guest), Some(refusal)) => (guest, refusal),
+            _ => return Err(SyncError::Incomplete.into()),
+        };
+        // As long as the storage can't be reached, nobody is let in, not even on this computer
+        // alone.
+        exchange(store, ring, remote)?;
         store.write(|w| {
-            let members = &w.store().state().membership.members;
-            if !members.contains_key(&guest.id()) {
+            // Whoever says no does that first and then waits for this lock. So either it is seen
+            // here, or this computer is shut out again right after this.
+            if refusal.is_said() {
+                return Err(SetupError::NotLetIn);
+            }
+            let membership = &w.store().state().membership;
+            if membership.is_out(&guest.id()) {
+                // It was removed in the meantime, and it never comes back with the same key.
+                return Err(SetupError::NotLetIn);
+            }
+            if !membership.belongs(&guest.id()) {
                 w.add(Action::DeviceAdd {
                     key: guest.key.clone(),
                     name: guest.name.clone(),
                 })?;
             }
-            Ok::<_, StoreError>(())
+            Ok(())
         })?;
         // This also wraps all vault keys for the new computer.
-        let report = sync(store, ring, remote)?;
-        if report.busy {
-            return Err(StoreError::Busy.into());
+        exchange(store, ring, remote)?;
+        if refusal.is_said() {
+            return Err(SetupError::NotLetIn);
         }
         let answer = Answer {
             genesis: Some(store.signed_genesis().clone()),
-            limits: store.cuts(),
+            known: store.newest(),
         };
-        self.answer(remote, guest, &answer)
+        put(remote, &self.code, ANSWER, &self.sign(guest, &answer))
     }
 
-    /// The person said no.
-    pub fn refuse(&self, remote: &dyn Remote) -> Result<(), SetupError> {
-        let guest = self.guest.as_ref().ok_or(SyncError::Incomplete)?;
+    /// The way to say no, as soon as there is a guest.
+    pub fn refusal(&self) -> Option<&Refusal> {
+        self.refusal.as_ref()
+    }
+
+    fn prepare_refusal(&self, guest: &Guest) -> Result<Refusal, SetupError> {
         let no = Answer {
             genesis: None,
-            limits: BTreeMap::new(),
+            known: BTreeMap::new(),
         };
-        self.answer(remote, guest, &no)
+        let no = self.code.seal(&self.sign(guest, &no));
+        Ok(Refusal {
+            guest: guest.id(),
+            is_said: Arc::default(),
+            is_told: Arc::default(),
+            file: file_name(&self.code, ANSWER),
+            no: no.map_err(SyncError::from)?,
+        })
     }
 
-    fn answer(
-        &self,
-        remote: &dyn Remote,
-        guest: &Guest,
-        answer: &Answer,
-    ) -> Result<(), SetupError> {
+    /// An answer as the new computer expects it.
+    fn sign(&self, guest: &Guest, answer: &Answer) -> Vec<u8> {
         let answer = serde_json::to_string(answer).expect("the answer is valid JSON");
         let signed = SignedAnswer {
             signature: self.key.sign(&guest.talk.to_sign(&answer)),
             answer,
         };
-        put(remote, &self.code, ANSWER, &write(ANSWER, signed))
+        write(ANSWER, signed)
     }
 
     /// Remove the messages when the code is no longer used.
@@ -370,6 +486,18 @@ pub struct Joining {
     until: i64,
     asked: Option<Asked>,
     said_yes: bool,
+}
+
+/// The person's no on the new computer. Another thread can say it while [`Joining::step`] is still
+/// busy.
+#[derive(Clone)]
+pub struct Stop(PairCode);
+
+impl Stop {
+    /// The old computer hears of it, so that a yes there is worth nothing.
+    pub fn tell(&self, remote: &dyn Remote) -> Result<(), SetupError> {
+        put(remote, &self.0, STOP, &write(STOP, ()))
+    }
 }
 
 /// What the new computer knows as soon as it has seen the offer.
@@ -404,6 +532,12 @@ impl Joining {
         }
     }
 
+    /// From now on, for another time than [`VALID_MS`].
+    pub fn valid_for(self, time: i64) -> Self {
+        let until = now_ms() + time;
+        Self { until, ..self }
+    }
+
     /// What the other computer has to show as well, once both know it.
     pub fn number(&self) -> Option<String> {
         Some(self.asked.as_ref()?.talk?.number())
@@ -416,12 +550,19 @@ impl Joining {
         is_right
     }
 
-    /// The person said no. The other computer hears of it, so that a yes there is worth nothing.
-    pub fn stop(&self, remote: &dyn Remote) -> Result<(), SetupError> {
-        put(remote, &self.code, STOP, &write(STOP, ()))
+    /// The way to say no.
+    pub fn stop(&self) -> Stop {
+        Stop(self.code.clone())
     }
 
-    /// Do the next thing that is possible. Call this every few seconds.
+    /// Remove the messages once the brain has its place on this computer. Until then they are
+    /// needed for one more try.
+    pub fn clean_up(&self, remote: &dyn Remote) {
+        clear(remote, &self.code);
+    }
+
+    /// Do the next thing that is possible. Call this every few seconds. If nothing comes of what
+    /// was done after a yes, the same step can be done again.
     pub fn step(
         &mut self,
         home: &Path,
@@ -478,23 +619,22 @@ impl Joining {
         };
         let answer = get::<SignedAnswer>(remote, &self.code, ANSWER)?;
         let answer = answer.and_then(|answer| answer.content.read(&asked.offer.content.key, talk));
-        let (genesis, limits) = match answer {
+        let (genesis, known) = match answer {
             None if self.said_yes || is_over => return Ok(still()),
             None => return Ok(Step::Compare),
             Some(Answer { genesis: None, .. }) => return Ok(Step::Refused),
             Some(_) if !self.said_yes => return Ok(Step::Compare),
             Some(Answer {
                 genesis: Some(genesis),
-                limits,
-            }) => (genesis, limits),
+                known,
+            }) => (genesis, known),
         };
         genesis.read().map_err(|_| SyncError::OtherBrain)?;
-        match join(home, keychain, remote, &self.key, &genesis, limits)? {
-            Some(opened) => {
-                clear(remote, &self.code);
-                Ok(Step::Done(Box::new(opened)))
-            }
-            None => Ok(Step::Waiting),
-        }
+        let joined = join(home, keychain, remote, &self.key, &genesis, &known)?;
+        Ok(match joined {
+            Joined::Yes(opened) => Step::Done(opened),
+            Joined::NotYet => Step::Waiting,
+            Joined::No => Step::Refused,
+        })
     }
 }

@@ -14,7 +14,7 @@ use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{ItemId, OpId, hex, random_bytes};
 use mytopus_core::keychain::in_file;
-use mytopus_core::op::{Action, FORMAT, Kind, Op, Signed};
+use mytopus_core::op::{Action, FORMAT, Heads, Kind, Op, Signed};
 use mytopus_core::pack::Pack;
 use mytopus_core::setup::{self, Opened};
 use serde_json::{Value, json};
@@ -70,12 +70,14 @@ fn inside(computer: &Computer) -> Opened {
 
 /// A change by a stolen computer that never made one before, written by hand.
 fn sign(stolen: &Opened, prev: Option<OpId>, at: i64, action: Action) -> Signed {
+    let mut seen = stolen.store.heads();
+    seen.remove(stolen.store.me());
     let op = Op {
         v: FORMAT,
         dev: stolen.store.me().clone(),
         seq: if prev.is_some() { 2 } else { 1 },
-        prev,
-        seen: BTreeMap::new(),
+        prev: prev.into_iter().collect(),
+        seen,
         at,
         action,
     };
@@ -214,14 +216,14 @@ fn a_stolen_computer_can_always_be_removed() {
     assert_eq!((removed.is_ok(), is_out), (true, true), "{list}");
 }
 
-/// The stolen computer removes itself, with a number that it will never reach.
+/// The stolen computer removes itself before the person does.
 #[test]
 fn a_computer_that_was_removed_by_the_person_can_change_nothing() {
     let two = two();
     let stolen = inside(&two.laptop);
     let action = Action::DeviceRemove {
         device: stolen.store.me().clone(),
-        last: u64::MAX - 1,
+        last: Heads::new(),
     };
     let first = sign(&stolen, None, 1_800_000_000_000, action);
     let prev = first.id();

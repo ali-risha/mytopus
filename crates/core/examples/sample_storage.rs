@@ -145,7 +145,10 @@ impl Computer {
         }
         invitation.accept(store, ring, copy)?;
         match joining.step(home.path(), &*keychain, copy)? {
-            Step::Done(opened) => Ok(Self::new(*opened, home)),
+            Step::Done(opened) => {
+                joining.clean_up(copy);
+                Ok(Self::new(*opened, home))
+            }
             _ => Err("the new computer did not get in".into()),
         }
     }

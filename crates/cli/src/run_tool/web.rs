@@ -44,8 +44,13 @@ const TIME_TO_LEAVE: Duration = Duration::from_secs(1);
 const TIME_TO_TELL: Duration = Duration::from_secs(30);
 
 /// Lets the agent use this server until it closes our input.
-pub fn run(name: &str, url: &str, headers: &BTreeMap<String, String>) -> Answer<ExitCode> {
-    let server = Server::new(name, url, headers)?;
+pub fn run(
+    name: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    logins: &[String],
+) -> Answer<ExitCode> {
+    let server = Server::new(name, url, headers, logins)?;
     let bridge = Arc::new(Bridge::new(server, Box::new(io::stdout())));
     bridge.serve(io::stdin());
     Ok(ExitCode::SUCCESS)

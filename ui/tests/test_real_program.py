@@ -191,7 +191,7 @@ def use_code(desk, laptop, place):
         return {one["state"] for one in seen.values()} == {"asking"}
 
     desk.until(both_ask, "both ask")
-    assert seen["desk"]["name"] == "Laptop"
+    assert seen["desk"]["name"] is None  # a stranger could write into it which number is right
     assert seen["laptop"]["check"] == seen["desk"]["check"]
     return seen["desk"]["check"]
 
@@ -226,9 +226,11 @@ def test_several_computers(start, tmp_path):
     laptop.ask("setup.join_answer", yes=True, check=check)
     assert laptop.ask("setup.join_status") == {"state": "waiting", "check": check}
     assert desk.refused("computers.add_answer", yes=True) == "changed"
-    desk.ask("computers.add_answer", yes=True, check=check)
+    let_in = {"state": "done", "name": "Laptop", "check": None}
+    assert desk.ask("computers.add_answer", yes=True, check=check) == let_in
     laptop.until(lambda: laptop.ask("setup.join_status")["state"] == "ready", "the laptop is let in")
-    assert desk.ask("computers.add_status") == {"state": "done", "name": "Laptop", "check": None}
+    assert desk.ask("computers.add_status") == let_in
+    assert laptop.refused("setup.join_answer", yes=False) == "exists"
     assert laptop.ask("items.list")["items"][0]["title"] == "Roses"
 
     laptop.ask("items.save", kind="fact", area="personal", title="Cake", text="With cherries.")
@@ -242,7 +244,7 @@ def test_several_computers(start, tmp_path):
     assert phone.refused("setup.recover_open", key="AGE-SECRET-KEY-PQ-1XXXX", place=place) == "wrong"
     found = phone.ask("setup.recover_open", key=kit["key"], place=place)
     old = {one["name"]: one["id"] for one in found["computers"]}
-    assert (set(old), found["missing"]) == ({"Desk", "Laptop"}, [])
+    assert (set(old), found["missing"], found["incomplete"]) == ({"Desk", "Laptop"}, [], False)
     assert phone.ask("state")["phase"] == "new"
     assert phone.refused("setup.recover", computer_name="Phone", remove=["nobody"]) == "not_found"
     phone.ask("setup.recover", computer_name="Phone", remove=[old["Laptop"]])
@@ -406,7 +408,8 @@ def restored(computer, key, place):
         computer.ask("setup.recover_open", key=key, place=place)
         computer.ask("setup.recover", computer_name="Laptop", remove=[])
     except Refused as problem:
-        assert problem.code == "wrong"
+        # Nothing of the new kit is there yet, or only a part of it.
+        assert problem.code in ("wrong", "busy")
         return False
     return True
 

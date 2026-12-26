@@ -1,8 +1,8 @@
 //! One careful way to talk to the web server of a tool.
 //!
 //! The login is for this server and for nobody else. So it only travels encrypted or inside this
-//! computer, it does not follow a redirect to another server, and no error repeats the address, a
-//! header, or what the server said.
+//! computer, it does not follow a redirect to another server, and no error repeats the address or a
+//! header. If the server repeats the login, it is taken out before the agent reads it.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -19,6 +19,7 @@ use ureq::http::header::{
 use ureq::http::{Request, Response, Uri};
 use ureq::{Agent, Body, Timeout};
 
+use super::logins::Logins;
 use crate::mcp::folder::decode;
 use crate::mcp::message::{INTERNAL, Refusal, parse};
 
@@ -78,6 +79,7 @@ pub struct Server {
     headers: HeaderMap,
     /// It runs on this computer, and the connection to it is not encrypted.
     is_here: bool,
+    logins: Logins,
 }
 
 /// Is there a name for this very computer in the address?
@@ -116,8 +118,14 @@ fn origin(address: &Uri) -> Option<(String, String, u16)> {
 }
 
 impl Server {
-    /// `name` is the one of the tool, for errors.
-    pub fn new(name: &str, url: &str, headers: &BTreeMap<String, String>) -> Answer<Self> {
+    /// `name` is the one of the tool, for errors. `logins` are parts of the address and of the
+    /// headers.
+    pub fn new(
+        name: &str,
+        url: &str,
+        headers: &BTreeMap<String, String>,
+        logins: &[String],
+    ) -> Answer<Self> {
         let wrong = |problem: &str, hint: &str| {
             let problem = format!("The tool “{name}” {problem}");
             Err(ApiError::new(Code::Invalid, problem).hint(hint))
@@ -137,6 +145,11 @@ impl Server {
                 "The person can change it to https:// in the Mytopus app.",
             );
         }
+        // These two are always logins, no matter where they come from.
+        let is_login = |(name, _): &(&String, &String)| name.eq_ignore_ascii_case("authorization");
+        let in_headers = headers.iter().filter(is_login).map(|(_, value)| value);
+        let all = logins.iter().chain(&login).chain(in_headers);
+        let logins = Logins::new(all.map(String::as_str));
         let mut map = HeaderMap::new();
         if let Some(login) = login {
             let login = format!("Basic {}", BASE64.encode(login));
@@ -162,7 +175,32 @@ impl Server {
             address,
             headers: map,
             is_here,
+            logins,
         })
+    }
+
+    /// Takes the logins out of something that the server has said. Says whether there was one.
+    pub fn hide_logins(&self, message: &mut Value) -> bool {
+        self.logins.hide(message)
+    }
+
+    /// Why the server did not accept a request.
+    pub fn refused(&self, answer: Response<Body>) -> Trouble {
+        let status = answer.status().as_u16();
+        let text = read(answer, MAX_ERROR).unwrap_or_default();
+        let error = parse(&text).ok();
+        let error = error.and_then(|mut answer| Some(answer.get_mut("error")?.take()));
+        let error = error.filter(|error| {
+            // We know better than the server what the person can do about a login.
+            !matches!(status, 401 | 403)
+                && error.get("code").is_some_and(Value::is_i64)
+                && error.get("message").is_some_and(Value::is_string)
+        });
+        let error = error.map(|mut error| {
+            self.hide_logins(&mut error);
+            error
+        });
+        Trouble::Refused { status, error }
     }
 
     /// A new connection, which can be ended without touching any other.
@@ -315,21 +353,6 @@ pub fn read(answer: Response<Body>, max: usize) -> Result<Vec<u8>, Trouble> {
     }
 }
 
-/// Why the server did not accept a request.
-pub fn refused(answer: Response<Body>) -> Trouble {
-    let status = answer.status().as_u16();
-    let text = read(answer, MAX_ERROR).unwrap_or_default();
-    let error = parse(&text).ok();
-    let error = error.and_then(|mut answer| Some(answer.get_mut("error")?.take()));
-    let error = error.filter(|error| {
-        // We know better than the server what the person can do about a login.
-        !matches!(status, 401 | 403)
-            && error.get("code").is_some_and(Value::is_i64)
-            && error.get("message").is_some_and(Value::is_string)
-    });
-    Trouble::Refused { status, error }
-}
-
 pub fn not_understood() -> Trouble {
     Trouble::failed("The server of this tool gave an answer that Mytopus does not understand.")
 }
@@ -419,7 +442,7 @@ mod tests {
     use super::*;
 
     fn server(url: &str) -> Answer<Server> {
-        Server::new("search", url, &BTreeMap::new())
+        Server::new("search", url, &BTreeMap::new(), &[])
     }
 
     /// An invented login, put together here so that no scanner mistakes it for a real one.
@@ -502,7 +525,7 @@ mod tests {
 
         // A header that the person has set up is more exact.
         let headers = BTreeMap::from([("authorization".to_owned(), "Bearer x".to_owned())]);
-        let server = Server::new("t", "https://a:b@example.com", &headers).unwrap();
+        let server = Server::new("t", "https://a:b@example.com", &headers, &[]).unwrap();
         assert_eq!(server.headers.get(AUTHORIZATION).unwrap(), "Bearer x");
     }
 
@@ -510,7 +533,7 @@ mod tests {
     fn headers_are_checked() {
         let with = |name: &str, value: &str| {
             let headers = BTreeMap::from([(name.to_owned(), value.to_owned())]);
-            Server::new("search", "https://example.com", &headers)
+            Server::new("search", "https://example.com", &headers, &[])
         };
         let secret = login();
         let server = with("X-Api-Key", &format!(" {secret}\r\n")).unwrap();

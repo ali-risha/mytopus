@@ -96,6 +96,12 @@ CHAT = {
 CHATS_KEPT = OneOf("nothing", "summaries", "full")
 THEME = OneOf("system", "light", "dark")
 
+ADDING = {
+    "state": OneOf("waiting", "asking", "done", "refused", "withdrawn", "expired"),
+    "name": Maybe(TEXT),
+    "check": Maybe(TEXT),
+}
+
 STATE = {
     "version": TEXT,
     "os": OneOf("windows", "mac", "linux"),
@@ -225,10 +231,10 @@ METHODS = {
             "places": [SUGGESTION],
         },
     ),
-    "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO)}, {"kit": KIT}),
+    "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO), "take_over": Optional(YES_NO)}, {"kit": KIT}),
     "setup.recover_open": (
         {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "put_aside": Optional(YES_NO)},
-        {"computers": [COMPUTER], "missing": [TEXT]},
+        {"computers": [COMPUTER], "missing": [TEXT], "incomplete": YES_NO},
     ),
     "setup.recover": ({"computer_name": TEXT, "remove": [TEXT]}, {}),
     "setup.join_start": (
@@ -370,11 +376,8 @@ METHODS = {
     "chats.bring_in": ({}, {"added": NUMBER}),
     "computers.list": ({}, {"computers": [COMPUTER]}),
     "computers.add_start": ({}, {"code": TEXT, "qr": TEXT, "until": NUMBER}),
-    "computers.add_status": (
-        {},
-        {"state": OneOf("waiting", "asking", "done", "refused", "expired"), "name": Maybe(TEXT), "check": Maybe(TEXT)},
-    ),
-    "computers.add_answer": ({"yes": YES_NO, "check": Optional(TEXT)}, {}),
+    "computers.add_status": ({}, ADDING),
+    "computers.add_answer": ({"yes": YES_NO, "check": Optional(TEXT)}, ADDING),
     "computers.remove": ({"id": TEXT}, {}),
     "recovery.new": ({}, {"kit": KIT}),
     "recovery.confirm": ({"typed": TEXT}, {}),

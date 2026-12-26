@@ -46,6 +46,8 @@ pub enum Ready {
     Web {
         url: String,
         headers: BTreeMap<String, String>,
+        /// The logins that were filled in. What the server says must not repeat them.
+        logins: Vec<String>,
     },
 }
 
@@ -53,9 +55,16 @@ pub enum Ready {
 /// is missing, or that belongs to another tool: a tool only ever gets its own.
 pub fn fill_in(tool: &Tool, login: impl Fn(&str) -> Option<String>) -> Result<Ready, String> {
     let own = label(&tool.name, "");
-    each_text(tool, &mut |label| {
-        login(label).filter(|_| label.starts_with(&own))
-    })
+    let mut used = Vec::new();
+    let mut ready = each_text(tool, &mut |label| {
+        let login = login(label).filter(|_| label.starts_with(&own))?;
+        used.push(login.clone());
+        Some(login)
+    })?;
+    if let Ready::Web { logins, .. } = &mut ready {
+        *logins = used;
+    }
+    Ok(ready)
 }
 
 /// A label in this tool that belongs to another one, if there is any. Nobody needs such a thing,
@@ -117,6 +126,7 @@ fn each_text(tool: &Tool, login: Lookup) -> Result<Ready, String> {
         Transport::Http { url, headers } => Ready::Web {
             url: fill_text(url, login)?,
             headers: fill_settings(headers, login)?,
+            logins: Vec::new(),
         },
     })
 }
@@ -182,6 +192,20 @@ mod tests {
         assert!(ready == Ok(expected));
         let missing = fill_in(&tool, |label| (label != "t/key").then(String::new));
         assert!(missing == Err("t/key".to_owned()));
+    }
+
+    #[test]
+    fn a_web_tool_says_which_logins_it_got() {
+        let entry = json!({
+            "url": "https://me:pw@example.com/mcp",
+            "headers": {"Authorization": "Bearer x", "X-Plain": "1"},
+        });
+        let tool = read_tool("t", &entry).unwrap();
+        let ready = fill_in(&tool, |label| Some(format!("<{label}>")));
+        let Ok(Ready::Web { logins, .. }) = ready else {
+            panic!("it is on the web");
+        };
+        assert_eq!(logins, ["<t/login>", "<t/Authorization>"]);
     }
 
     #[test]

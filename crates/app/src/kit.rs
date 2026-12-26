@@ -2,7 +2,10 @@
 //!
 //! It is only ever in memory here. The person saves it, and proves that by typing its end.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::thread;
+use std::time::Duration;
 
 use mytopus_core::keys::SecretKey;
 use mytopus_core::setup::{kit_fits, kit_opens, replace_kit};
@@ -12,9 +15,10 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
+use crate::brain::check_member;
 use crate::config::Config;
 use crate::error::{Answer, ApiError, Code};
-use crate::{Inner, hold};
+use crate::{Brain, Inner, hold};
 
 const START: &str = "AGE-SECRET-KEY-PQ-1";
 /// Letters after the start.
@@ -230,24 +234,46 @@ impl Inner {
         }
         let home = &self.places.home;
         if !kit.is_first {
-            self.change(|brain| {
-                replace_kit(brain.store, brain.ring, &kit.key)?;
+            self.own_brain(|brain| {
+                // Without the storage, the others hear of it later.
+                let _ = self.catch_up(brain);
+                check_member(brain.store)?;
+                // Perhaps only the last step has failed before.
+                if !kit_fits(brain.store, &kit.key) {
+                    replace_kit(brain.store, brain.ring, &kit.key)?;
+                }
                 // The person knows about it, so this computer does not have to tell them.
                 Config::change(home, |config| {
                     if let Some(known) = &mut config.known_keys {
-                        known.kit = kit.key.public().id();
+                        known.kits = BTreeSet::from([kit.key.public().kit_id()]);
                     }
                 })
             })?;
+            self.signal.changed();
         }
         Config::change(home, |config| config.kit_saved = true)?;
         *waiting = None;
         Ok(())
     }
 
+    /// Hear of what was changed on other computers. If another program is doing that right now, it
+    /// waits for that one, but not for long.
+    pub(crate) fn catch_up(&self, brain: &mut Brain) -> Answer<()> {
+        for _ in 0..20 {
+            if brain.config.place.is_none() || self.bring_copy_up_to_date(brain)? {
+                break;
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        Ok(())
+    }
+
     pub(crate) fn recovery_test(&self, request: TestRequest) -> Answer<TestAnswer> {
         let key = read_key(&request.key)?;
-        let (works, config, vault, newest) = self.brain(|brain| {
+        let (works, config, vault, newest, reached) = self.own_brain(|brain| {
+            // Perhaps this kit was made on another computer, or it was replaced there.
+            let reached = self.catch_up(brain);
+            brain.store.refresh()?;
             let store = &*brain.store;
             let newest = brain.ring.current(&store.state().membership);
             Ok((
@@ -255,6 +281,7 @@ impl Inner {
                 brain.config.clone(),
                 store.vault().clone(),
                 newest.map(|key| key.id().clone()),
+                reached,
             ))
         })?;
         if !works || config.place.is_none() {
@@ -264,10 +291,11 @@ impl Inner {
                 problem: None,
             });
         }
-        let opened = match newest {
+        let opened = match (reached, newest) {
+            (Err(problem), _) => Err(problem),
             // After a new kit, the next copy brings a new vault key. Until then there is none.
-            None => Ok(false),
-            Some(newest) => self
+            (Ok(()), None) => Ok(false),
+            (Ok(()), Some(newest)) => self
                 .remote(&config)
                 .and_then(|remote| Ok(kit_opens(&*remote, &key, &vault, &newest)?)),
         };

@@ -333,6 +333,28 @@ def test_start_with_the_computer(open_app):
     app.until("window.starts === false")
 
 
+@pytest.mark.parametrize("is_desktop", [False, True])
+@pytest.mark.parametrize("event", ["beforeunload", "pagehide"])
+def test_what_the_program_hears_when_the_window_is_closed(open_app, event, is_desktop):
+    """The desktop app sends the first event itself, see desktop/src/closing.rs. Browsers on a phone only have the second."""
+    app = open_app(start=False)
+    if is_desktop:
+        as_desktop(app)
+    else:
+        app.start()
+    app.go("#/computers/add")
+    app.click("Show the code")
+    app.title("Code for the other computer")
+    close = "name => window.dispatchEvent(new Event(name, { cancelable: true }))"
+    assert app.page.evaluate(close, event)  # nothing speaks against closing it
+    assert app.asked("computers.add_answer") == {"yes": False}
+    # A page that stays all the same hears how it ended. And then nothing more has to be said.
+    app.title("Nothing was shared")
+    app.page.evaluate(close, event)
+    app.settle()
+    assert len(app.program.called("computers.add_answer")) == 1
+
+
 def test_the_browser_page_has_no_desktop_things(open_app):
     app = open_app(path="#/settings")
     app.title("Settings")

@@ -17,6 +17,7 @@ use mytopus_core::setup::{self, SetupError};
 use mytopus_core::spaces::PERSONAL;
 use mytopus_core::sync::{Place, Report, SyncError, look};
 use proptest::prelude::*;
+
 #[test]
 fn two_computers_and_recovery() {
     let remote = Memory::default();
@@ -149,7 +150,7 @@ fn the_person_can_say_no_to_a_new_computer() {
     joining.step(dir.path(), &*keychain, &remote).unwrap();
     let guest = invitation.guest(&remote).unwrap().unwrap();
     assert_eq!(guest.name(), "Strange computer");
-    invitation.refuse(&remote).unwrap();
+    invitation.refusal().unwrap().tell(&remote).unwrap();
     let step = joining.step(dir.path(), &*keychain, &remote).unwrap();
     assert!(matches!(step, Step::Refused));
     invitation.clean_up(&remote);
@@ -208,7 +209,7 @@ fn a_computer_that_was_removed_with_the_recovery_kit_is_told() {
     let store = &mut new.opened.store;
     for computer in &lost {
         let device = computer.opened.store.me().clone();
-        let last = store.heights().get(&device).copied().unwrap_or(0);
+        let last = store.heads_for_removal(&device, &kit.public().kit_id());
         let remove = Action::DeviceRemove { device, last };
         store.write(|w| w.add_as(&kit, remove)).unwrap();
     }
@@ -413,8 +414,10 @@ fn a_provider_that_holds_back_files_is_noticed() {
     assert_eq!(c.texts(), BTreeSet::from(["changed by b".into()]));
 }
 
+/// Somebody copies the files of a computer to another one, and both go on. Nothing gets lost, but
+/// both can do everything in the name of the same computer. So the person has to hear of it.
 #[test]
-fn a_copied_computer_is_told_to_set_itself_up_again() {
+fn a_computer_that_exists_twice_is_noticed() {
     let remote = Memory::default();
     let (mut a, _) = Computer::first("A");
     a.save("one");
@@ -423,16 +426,104 @@ fn a_copied_computer_is_told_to_set_itself_up_again() {
     a.save("from the real one");
     a.sync(&remote);
     twin.save("from the copy");
-    // It says so until somebody does something about it.
+    let both = BTreeSet::from([a.opened.store.me().clone()]);
     for _ in 0..2 {
-        let report = twin.sync(&remote);
-        assert_eq!(report.forked, BTreeSet::from([a.opened.store.me().clone()]));
+        assert_eq!(twin.sync(&remote).forked, both);
+        assert_eq!(a.sync(&remote).forked, both);
     }
-    // The copy did not disturb the others.
-    let report = a.sync(&remote);
-    assert!(report.forked.is_empty(), "{report:?}");
     let b = a.invite(&remote, "B");
-    assert_eq!(b.texts(), a.texts());
+    assert_eq!(b.texts().len(), 3);
+    assert_eq!((a.texts(), twin.texts()), (b.texts(), b.texts()));
+}
+
+/// Whoever has the copy waits for the changes of the real computer before each of their own. So
+/// there is never a branch, and nobody else can see that two computers sign with the same key. But
+/// the real one gets changes under its own name that it has not made.
+#[test]
+fn a_copy_that_takes_turns_with_the_real_computer_is_noticed_there() {
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    a.save("one");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    let mut copy = a.copied();
+    let me = BTreeSet::from([a.opened.store.me().clone()]);
+    let nobody = BTreeSet::new();
+    for turn in 0..3 {
+        copy.save(&format!("copy {turn}"));
+        copy.sync(&remote);
+        assert_eq!(b.sync(&remote).forked, nobody);
+        assert_eq!(a.sync(&remote).forked, me);
+        // It is said once.
+        assert_eq!(a.sync(&remote).forked, nobody);
+        a.save(&format!("real {turn}"));
+        assert_eq!(a.sync(&remote).forked, nobody);
+        assert_eq!(copy.sync(&remote).forked, me);
+    }
+    b.sync(&remote);
+    assert_eq!(b.texts().len(), 7);
+    assert_eq!((a.texts(), copy.texts()), (b.texts(), b.texts()));
+}
+
+/// Whoever runs the storage sees to it that the run stops after the changes were read. Or the
+/// program does something else first that needs them, and nobody looks at what that says.
+#[test]
+fn a_copy_is_noticed_even_if_the_first_run_fails() {
+    let mut has_failed_late = false;
+    for calls in 1.. {
+        let remote = Memory::default();
+        let (mut a, _) = Computer::first("A");
+        a.save("one");
+        a.sync(&remote);
+        let mut copy = a.copied();
+        copy.save("from the copy");
+        copy.sync(&remote);
+        a.save("from the real one");
+        remote.fail_after(calls);
+        let result = a.try_sync(&remote);
+        remote.fail_after(0);
+        let me = BTreeSet::from([a.opened.store.me().clone()]);
+        if let Ok(report) = result {
+            assert_eq!(report.forked, me);
+            break;
+        }
+        has_failed_late |= a.texts().len() == 3;
+        if calls % 2 == 0 {
+            // Somebody cleans up in the storage.
+            remote.files.lock().unwrap().remove("mytopus.json");
+        }
+        a.invite(&remote, "B");
+        assert_eq!(a.sync(&remote).forked, me, "failed at call {calls}");
+        assert_eq!(a.sync(&remote).forked, BTreeSet::new());
+    }
+    assert!(has_failed_late);
+}
+
+/// A computer that was switched off for a long time gets much that is new, but nothing of its own.
+/// The same goes for a new one, and for one that was made with the recovery kit.
+#[test]
+fn a_computer_that_was_only_away_does_not_exist_twice() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    a.save("one");
+    a.sync(&remote);
+    let mut away = a.invite(&remote, "Away");
+    away.save("two");
+    away.sync(&remote);
+    for i in 0..45 {
+        a.save(&format!("later {i}"));
+        a.sync(&remote);
+    }
+    let mut new = a.invite(&remote, "New");
+    let mut restored = Computer::restored(&remote, &kit, "Restored").unwrap();
+    // Its own changes are read once more, because the notes about the storage are gone.
+    std::fs::remove_file(away.dir.path().join("vault/remote.json")).unwrap();
+    for computer in [&mut away, &mut new, &mut restored, &mut a] {
+        for _ in 0..2 {
+            assert_eq!(computer.sync(&remote).forked, BTreeSet::new());
+        }
+        assert_eq!(computer.texts().len(), 47);
+    }
 }
 
 #[test]
@@ -444,11 +535,12 @@ fn a_restored_backup_gets_its_own_later_changes_back() {
     let mut restored = a.copied();
     a.save("two");
     a.sync(&remote);
-    let report = restored.sync(&remote);
-    assert!(report.forked.is_empty());
+    let me = BTreeSet::from([a.opened.store.me().clone()]);
+    // Nobody can say whether the other one is gone.
+    assert_eq!(restored.sync(&remote).forked, me);
     assert_eq!(restored.texts(), a.texts());
     restored.save("three");
-    restored.sync(&remote);
+    assert_eq!(restored.sync(&remote).forked, BTreeSet::new());
 }
 
 proptest! {

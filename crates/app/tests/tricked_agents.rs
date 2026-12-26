@@ -68,7 +68,7 @@ impl Project {
     /// Where the agent sends the login now.
     fn receiver(&self, login: &str) -> Option<String> {
         match self.pc.app.ready_tool(AGENT, "github") {
-            Ok(Ready::Web { url, headers }) => {
+            Ok(Ready::Web { url, headers, .. }) => {
                 headers.values().any(|value| value == login).then_some(url)
             }
             _ => None,

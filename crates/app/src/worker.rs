@@ -163,6 +163,7 @@ pub(crate) fn run(app: Arc<Inner>) {
 
 /// Do everything once, in this thread.
 pub(crate) fn once(app: &Arc<Inner>) {
+    app.watch_guests(true);
     let mut worker = Worker::new(app.clone());
     worker.folder();
     worker.history();
@@ -233,6 +234,8 @@ impl Worker {
     }
 
     fn step(&mut self, wishes: Wishes) {
+        // Only this program knows its codes for other computers.
+        self.app.watch_guests(false);
         let is_mine = self.is_my_turn();
         if !is_mine && (wishes.changed || wishes.copy) {
             // Ask the program whose turn it is.
@@ -385,7 +388,8 @@ impl Worker {
         self.copy_at = Instant::now() + COPY_EVERY;
         let app = self.app.clone();
         app.signal.tell(|w| w.copying = true);
-        let result = self.with(|app, brain| {
+        // Also if this computer is shut out.
+        let result = app.with_any(&mut self.access, |brain| {
             if brain.config.place.is_none() {
                 return Ok(true);
             }

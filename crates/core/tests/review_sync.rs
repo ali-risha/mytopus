@@ -509,7 +509,7 @@ fn is_there(remote: &Memory, by: &Computer, text: &str) -> bool {
     blobs.any(|blob| String::from_utf8_lossy(&blob.data).contains(text))
 }
 
-/// Somebody copies the disk of a computer. Both go on, and the old one is faster.
+/// Somebody copies the disk of a computer. Both go on, and erase something and merge small packs.
 #[test]
 fn a_copied_computer_does_not_take_anything_away() {
     let remote = Memory::default();
@@ -522,30 +522,39 @@ fn a_copied_computer_does_not_take_anything_away() {
     let mut twin = a.copied();
     a.save("from the real one");
     a.sync(&remote);
-    let before = remote.names("");
     twin.opened.store.forget(&Who::Person, &erased).unwrap();
     for i in 0..15 {
         twin.save(&format!("from the copy {i}"));
         twin.sync(&remote);
     }
-    assert_eq!(remote.names(""), before);
+    a.sync(&remote);
+    assert_eq!(a.texts().len(), 30 + 1 + 15);
+    assert_eq!(a.texts(), twin.texts());
     assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
 }
 
-/// Nobody ever hears of the kit that was made on the copy, so the old one has to go on working.
+/// Everybody hears of a kit that was made on the copy. If the real one makes a kit at the same time,
+/// both work.
 #[test]
-fn a_recovery_kit_from_a_copied_computer_does_not_make_the_real_one_useless() {
+fn a_recovery_kit_from_a_copied_computer_is_as_good_as_any() {
     let remote = Memory::default();
-    let (mut a, kit) = Computer::first("A");
+    let (mut a, old) = Computer::first("A");
     a.save("precious");
     a.sync(&remote);
     let mut twin = a.copied();
-    a.save("from the real one");
-    a.sync(&remote);
-    let Opened { store, ring } = &mut twin.opened;
-    setup::replace_kit(store, ring, &SecretKey::generate()).unwrap();
-    twin.sync(&remote);
-    assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+    let kits = [SecretKey::generate(), SecretKey::generate()];
+    for (computer, kit) in [&mut a, &mut twin].into_iter().zip(&kits) {
+        let Opened { store, ring } = &mut computer.opened;
+        setup::replace_kit(store, ring, kit).unwrap();
+    }
+    for _ in 0..2 {
+        a.sync(&remote);
+        twin.sync(&remote);
+    }
+    for kit in &kits {
+        assert_eq!(restored(&remote, kit).unwrap(), a.texts());
+    }
+    assert!(matches!(restored(&remote, &old), Err(SetupError::WrongKit)));
 }
 
 /// Only the text of a new entry is in the storage yet, and another computer replaces the pack that
@@ -777,10 +786,12 @@ fn an_order_to_erase_that_does_not_count_is_ignored() {
     let mut thief = a.invite(&remote, "Thief");
     a.sync(&remote);
     let me = thief.opened.store.me().clone();
-    let last = thief.opened.store.heights().get(&me).copied().unwrap_or(0);
+    let last = thief.opened.store.heads_until(&me, i64::MAX);
+    let count = thief.opened.store.heights().get(&me).copied();
     // It only sends the order, so the text is still in the storage.
     thief.opened.store.forget(&Who::Person, &id).unwrap();
-    let ops = thief.opened.store.signed_after(&me, last).to_vec();
+    let ops = thief.opened.store.signed_after(&me, count.unwrap_or(0));
+    let ops = ops.to_vec();
     let pack = Pack {
         ops,
         blobs: HashMap::new(),

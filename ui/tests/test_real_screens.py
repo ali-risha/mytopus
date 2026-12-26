@@ -220,7 +220,7 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     assert number(desk) == second != first
     laptop.click("Yes, the same number")
     laptop.title("Now say yes on your other computer as well")
-    desk.sees("Laptop wants to share your brain.")
+    desk.sees("The other computer wants to share your brain.")
     desk.click("Yes, let it in")
     desk.news("Laptop is added.")
     without_agents(laptop)

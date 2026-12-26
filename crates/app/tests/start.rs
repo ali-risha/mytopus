@@ -4,9 +4,11 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::Computer;
 use mytopus_app::Code;
+use mytopus_core::store::lock;
 use serde_json::{Value, json};
 
 fn last_letters(kit: &Value) -> String {
@@ -231,25 +233,40 @@ fn a_recovery_waits_for_the_person() {
     new.ask("setup.create", json!({"computer_name": "Other"}));
     assert_eq!(new.fail("setup.recover", finish(&[])).code, Code::NotReady);
 
-    // Somebody adds a computer while the person thinks, maybe with the stolen laptop.
+    // Somebody adds a computer while the person thinks. The person has to hear of it first.
     let new = Computer::new();
+    let answer = new.ask("setup.recover_open", open.clone());
+    let phone = desk.invite("Phone", &place);
+    let id = |answer: &Value, n: usize| answer["computers"][n]["id"].clone();
+    let early = new.fail("setup.recover", finish(&[&id(&answer, 1)]));
+    assert_eq!(early.code, Code::Changed);
+    assert_eq!(new.fail("setup.recover", finish(&[])).code, Code::NotReady);
+    assert_eq!(names(&desk), ["Desk", "Laptop", "Phone"]);
+
+    // With the stolen laptop, this does not help.
     let answer = new.ask("setup.recover_open", open);
-    let id = |n: usize| &answer["computers"][n]["id"];
+    assert_eq!(answer["computers"].as_array().unwrap().len(), 3);
+    let laptop_id = id(&answer, 1);
     let tablet = laptop.invite("Tablet", &place);
     let stranger = json!("0".repeat(64));
     for wrong in [&json!("nonsense"), &stranger] {
-        let refused = new.fail("setup.recover", finish(&[id(1), wrong]));
+        let refused = new.fail("setup.recover", finish(&[&laptop_id, wrong]));
         assert_eq!(refused.code, Code::NotFound);
     }
-    new.ask("setup.recover", finish(&[id(1)]));
-    assert_eq!(names(&new), ["New", "Desk", "Tablet"]);
-    let tablet = &tablet.state()["computer"]["id"];
-    let news = format!("computer:{}", tablet.as_str().unwrap());
-    assert_eq!(notices(&new), [news]);
-    laptop.app.work_once();
-    assert_eq!(laptop.state()["phase"], "removed");
-    desk.app.work_once();
-    assert_eq!(desk.state()["phase"], "ready");
+    new.ask("setup.recover", finish(&[&laptop_id]));
+    assert_eq!(names(&new), ["New", "Desk", "Phone"]);
+    assert_eq!(notices(&new), Vec::<String>::new());
+    for thief in [&laptop, &tablet] {
+        thief.app.work_once();
+        assert_eq!(thief.state()["phase"], "removed");
+    }
+    for own in [&desk, &phone] {
+        own.app.work_once();
+        assert_eq!(own.state()["phase"], "ready");
+        let mut names = names(own);
+        names.sort();
+        assert_eq!(names, ["Desk", "New", "Phone"]);
+    }
 }
 
 /// The names of the computers that belong to the brain.
@@ -288,13 +305,24 @@ fn the_kit_is_tested_with_the_copy() {
     let other = Computer::new().ask("setup.create", json!({"computer_name": "X"}));
     assert_eq!(test(&other["kit"]["key"]), is(false, "off", None));
 
-    // The copy has to hear of a new kit first.
+    // The copy hears of a new kit at once.
     let new = desk.ask("recovery.new", json!({}))["kit"].clone();
     desk.ask("recovery.confirm", json!({"typed": last_letters(&new)}));
-    assert_eq!(test(&new["key"]), is(true, "failed", Some("changed")));
     assert_eq!(test(&kit["key"]), is(false, "off", None));
-    desk.app.work_once();
     assert_eq!(test(&new["key"]), is(true, "works", None));
+    // Another program is using the storage for a long time.
+    let last = desk.ask("recovery.new", json!({}))["kit"].clone();
+    let busy = lock(&desk.dir.path().join("home/sync.lock"), Duration::ZERO).unwrap();
+    std::thread::scope(|scope| {
+        let confirm = || desk.ask("recovery.confirm", json!({"typed": last_letters(&last)}));
+        let test = || test(&last["key"]);
+        scope.spawn(confirm).join().unwrap();
+        let result = scope.spawn(test).join().unwrap();
+        assert_eq!(result, is(true, "failed", Some("changed")));
+    });
+    drop(busy);
+    assert_eq!(test(&last["key"]), is(true, "works", None));
+    let new = last;
 
     fs::rename(&folder, storage.path().join("aside")).unwrap();
     assert_eq!(test(&new["key"]), is(true, "failed", Some("offline")));
@@ -357,15 +385,12 @@ fn a_computer_that_nobody_wants_does_not_get_in() {
         desk.ask("computers.add_status", json!({}))["state"],
         "asking"
     );
-    desk.ask("computers.add_answer", json!({"yes": false}));
-    assert_eq!(
-        desk.ask("computers.add_status", json!({}))["state"],
-        "refused"
-    );
-    assert_eq!(
-        desk.fail("computers.add_answer", json!({"yes": true})).code,
-        Code::Changed
-    );
+    let refused = json!({"state": "refused", "name": null, "check": null});
+    let answer = |yes: bool| desk.ask("computers.add_answer", json!({"yes": yes}));
+    assert_eq!(answer(false), refused);
+    assert_eq!(desk.ask("computers.add_status", json!({})), refused);
+    // Nothing that is said later makes a yes out of it.
+    assert_eq!(answer(true), refused);
     assert_eq!(
         stranger.ask("setup.join_status", json!({})),
         json!({"state": "refused", "check": null})
@@ -420,8 +445,8 @@ fn both_computers_have_to_show_the_same_number() {
 
     // A no on one side is a no on both.
     laptop.ask("setup.join_answer", json!({"yes": false}));
-    let late = desk.fail("computers.add_answer", json!({"yes": true, "check": check}));
-    assert_eq!(late.code, Code::Changed);
+    let late = desk.ask("computers.add_answer", json!({"yes": true, "check": check}));
+    assert_eq!(late["state"], "refused");
     for (pc, method) in [
         (&desk, "computers.add_status"),
         (&laptop, "setup.join_status"),

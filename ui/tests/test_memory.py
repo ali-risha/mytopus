@@ -6,6 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from mock.program import DAY, agent, person
+from window import in_the_background
 
 
 @pytest.fixture

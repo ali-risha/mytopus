@@ -116,6 +116,9 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   other kinds are written again.
 - If more than half of all files (and more than five) vanish at once, Mytopus writes them again and tells the person,
   instead of recording deletions. If the drive with the folder is missing, it says so and changes nothing.
+- If a device becomes a part of its brain once more, or if the notes about the folder are lost, the files can be older
+  than the brain. Then the files of erased items go, and so do those of deleted items if the brain knows their text. If
+  it does not, the file stays, and the person is told how to keep it. Files that are missing then delete nothing.
 - If there are more than 50,000 such files in the folder, Mytopus says so, and does nothing with the folder until there
   are fewer.
 - Links are never followed.
@@ -136,12 +139,12 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   vault/chats/*.age      chats and the list of their titles, always encrypted
   vault/remote.json      which storage files were already handled
   vault/inbox/           packs whose changes still wait for others
-  checkout.json          what was last written to the brain folder
+  checkout.json          what was last written to the brain folder, and by which device of which brain
   history.git/           normal git repository, open it with any git program
   connections/<agent>.json, backups/<agent>/..., used/<agent>
   bin/                   the program that agents start
   storage/               what a storage needs itself, for example the known SSH servers
-  old-<time>/            what was here before this device was set up again
+  old-<time>/            what was here before this device was set up again, also what was erased since then
   *.lock, worker, wake   so that several mytopus processes work together
   desktop.json, webview/ of the desktop app
 ```

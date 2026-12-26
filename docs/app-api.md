@@ -54,7 +54,7 @@ The brain is encrypted anyway, but others in that network can read the password 
 | `state` | `{}` | see below |
 | `notices.close` | `{"id"}` | `{}`, the person has seen this notice |
 | `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
-| `setup.create` | `{"computer_name", "put_aside"?: bool}` | `{"kit": Kit}` |
+| `setup.create` | `{"computer_name", "put_aside"?: bool, "take_over"?: bool}` | `{"kit": Kit}` |
 | `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "missing": ["Laptop"], "incomplete": bool}` |
 | `setup.recover` | `{"computer_name", "remove": ["id"]}` | `{}` |
 | `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
@@ -108,6 +108,13 @@ In the phases `locked` and `damaged` the person can set up this computer again: 
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
 stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if
 it fails, everything stays as it was. `put_aside` never replaces a brain that works.
+
+`setup.create` with `take_over` makes a **new brain that knows everything** this computer knows: all entries with their
+older versions, what waits for the person, the areas and the chats. The settings and the connected agents stay as well.
+But there is a new recovery kit, no other computer belongs to it, and the copy is off until the person chooses another
+place for it. That helps if the old brain can't be made safe again, for example because somebody with a stolen computer has
+shut out all the others. It works in the phases `ready` and `removed`. The old files stay in the data folder. This can take
+a minute, and if it fails, everything stays as it was.
 
 ## Memory
 
@@ -263,7 +270,13 @@ A no always counts, also while a yes is still on its way or right after it. So t
 have the answer to the no. On the old computer, `refused` means that nothing was shared. `withdrawn` means that the other
 computer had been let in already: it is shut out again, but it could have copied something. On the new computer, the error
 `exists` says that the no came too late, because this computer has just become a part of the brain. If the person does not
-want that, they have to remove it on another one. After every other error, the question is still open.
+want that, they have to remove it on another one. `not_ready` says that it is not joining any more, so there is nothing
+left to stop. After every other error, the question is still open.
+
+Somebody who goes away says no as well. The screens send it when the page is left or the window is closed, also while only
+the code is shown, so a no has to end the code in every state. Only on the old computer, a yes stays a yes then, because
+the program goes on there without the screens. When the window is closed, nobody hears the answer any more. The program
+itself does the same when it ends: without a yes that has arrived, that is a no.
 
 ## Where the copy is kept
 

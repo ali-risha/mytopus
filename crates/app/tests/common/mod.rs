@@ -103,22 +103,79 @@ impl Computer {
         assert_eq!(joined(), json!({"state": "waiting", "check": null}));
         let asking = status();
         let check = &asking["check"];
+        // The name comes from the other side, so it could be a trap.
         assert_eq!(
             asking,
-            json!({"state": "asking", "name": name, "check": check})
+            json!({"state": "asking", "name": null, "check": check})
         );
         assert_eq!(joined(), json!({"state": "asking", "check": check}));
         let yes = json!({"yes": true, "check": check});
         other.ask("setup.join_answer", yes.clone());
         assert_eq!(joined(), json!({"state": "waiting", "check": check}));
-        self.ask("computers.add_answer", yes);
-        assert_eq!(
-            status(),
-            json!({"state": "done", "name": name, "check": null})
-        );
+        let done = json!({"state": "done", "name": name, "check": null});
+        assert_eq!(self.ask("computers.add_answer", yes), done);
+        assert_eq!(status(), done);
         for _ in 0..2 {
             assert_eq!(joined(), json!({"state": "ready", "check": null}));
         }
+    }
+
+    /// Both computers show their number, and nobody has said anything yet. Returns the number.
+    pub fn meet(&self, other: &Self, name: &str, place: &Value) -> Value {
+        let code = self.ask("computers.add_start", json!({}))["code"].clone();
+        let request = json!({"code": code, "place": place, "computer_name": name});
+        other.ask("setup.join_start", request);
+        other.ask("setup.join_status", json!({}));
+        let here = self.ask("computers.add_status", json!({}));
+        let there = other.ask("setup.join_status", json!({}));
+        assert_eq!(there, json!({"state": "asking", "check": here["check"]}));
+        here["check"].clone()
+    }
+
+    /// The names of the computers that belong to the brain, this one first.
+    pub fn names(&self) -> Vec<String> {
+        let list = self.ask("computers.list", json!({}));
+        let list = list["computers"].as_array().unwrap().iter();
+        let present = list.filter(|c| c["removed"] == json!(false));
+        present
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// What this computer knows about one with this name.
+    pub fn computer(&self, name: &str) -> Value {
+        let list = self.ask("computers.list", json!({}));
+        let mut list = list["computers"].as_array().unwrap().iter();
+        list.find(|c| c["name"] == name).unwrap().clone()
+    }
+
+    pub fn id_of(&self, name: &str) -> String {
+        self.computer(name)["id"].as_str().unwrap().to_owned()
+    }
+
+    /// The ids of all notices that this computer shows.
+    pub fn notices(&self) -> Vec<String> {
+        let state = self.state();
+        let list = state["notices"].as_array().unwrap().iter();
+        let ids = list.map(|notice| notice["id"].as_str().unwrap().to_owned());
+        ids.collect()
+    }
+
+    /// Somebody copies all files of Mytopus to another computer.
+    pub fn copied(&self) -> Self {
+        let mut other = Self::new();
+        let [from, to] = [&self.dir, &other.dir].map(|dir| dir.path().join("home"));
+        for entry in walkdir::WalkDir::new(&from).min_depth(1) {
+            let entry = entry.unwrap();
+            let path = to.join(entry.path().strip_prefix(&from).unwrap());
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(path).unwrap();
+            } else {
+                fs::copy(entry.path(), path).unwrap();
+            }
+        }
+        other.restart();
+        other
     }
 
     /// Get the brain back with the recovery kit. Returns the names of the computers that Mytopus

@@ -88,8 +88,8 @@ export function whenOver(tell) {
 
 // ---- requests ----
 
-/** Null if the answer has no proof. `value` is new each time, so that nobody can use an old answer again. */
-async function send(secret, path, text, value = random()) {
+/** A request with its proof, as fetch() wants it. */
+async function seal(secret, path, text, value) {
   const body = utf8.encode(text);
   const hash = await digest(body);
   const headers = {
@@ -98,12 +98,18 @@ async function send(secret, path, text, value = random()) {
     'X-Mytopus-Body': hash,
     'X-Mytopus-Proof': await prove(secret, 'request', value, path, hash),
   };
+  return { method: 'POST', headers, body, cache: 'no-store', credentials: 'omit', redirect: 'error' };
+}
+
+/** Null if the answer has no proof. `value` is new each time, so that nobody can use an old answer again. */
+async function send(secret, path, text, value = random()) {
+  const request = await seal(secret, path, text, value);
   // Another request can have found out in the meantime.
   if (isOver) throw new Problem('over');
   let answer;
   let data;
   try {
-    answer = await fetch(path, { method: 'POST', headers, body, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+    answer = await fetch(path, request);
     data = await answer.arrayBuffer();
   } catch {
     throw new Problem('gone');
@@ -161,6 +167,40 @@ export async function call(method, params = {}) {
   }
   if (answer.isFine) return value;
   throw asProblem(value);
+}
+
+// Before it closes the window, the desktop app asks the page with the first one. Browsers on a phone only have the second.
+const CLOSING = ['beforeunload', 'pagehide'];
+
+/**
+ * What the program hears when the window is closed, if `isWanted()` is true then. Nobody gets the answer. There is no
+ * time left to make a proof at that moment, so it is made here. Returns how to take it back.
+ */
+export function whenClosed(method, params, isWanted) {
+  const path = `/api/${method}`;
+  let ready = null;
+  const tell = () => {
+    if (!isWanted()) return;
+    takeBack();
+    if (desktop) {
+      desktop.invoke('call', { method, params }).catch(() => null);
+    } else if (ready && !isOver) {
+      // Reading the answer frees the connection, in case that the window stays open after all.
+      fetch(path, { ...ready, keepalive: true })
+        .then((answer) => answer.text())
+        .catch(() => null);
+    }
+  };
+  const takeBack = () => {
+    for (const event of CLOSING) window.removeEventListener(event, tell);
+  };
+  for (const event of CLOSING) window.addEventListener(event, tell);
+  if (!desktop) {
+    seal(key, path, JSON.stringify(params), random()).then((request) => {
+      ready = request;
+    });
+  }
+  return takeBack;
 }
 
 /** Some things only the desktop app can do. */

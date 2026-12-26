@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from mock.contract import ERROR_CODES, METHODS, check_answer, check_request, differences
-from mock.data import SCENES, friendly, new
+from mock.data import GOOGLE_DRIVE, SCENES, friendly, new
 from mock.program import EVERYTHING, Problem
 
 CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "app-api.md"
@@ -98,19 +98,49 @@ def test_a_whole_life():
     program.call("copy.set", {"place": FOLDER})
     program.call("copy.now", {})
     assert program.call("recovery.test", {"key": kit["key"]})["copy"] == "works"
-    for yes in (False, True):
+    for yes, state, name in ((False, "refused", None), (True, "done", "New laptop")):
         program.call("computers.add_start", {})
         while (shown := program.call("computers.add_status", {}))["state"] != "asking":
             pass
+        assert shown["name"] is None
         with pytest.raises(Problem) as problem:
             program.call("computers.add_answer", {"yes": True, "check": "111 111"})
         assert problem.value.body["code"] == "changed"
-        program.call("computers.add_answer", {"yes": yes, "check": shown["check"]})
-        assert program.call("computers.add_status", {})["state"] == ("done" if yes else "refused")
+        end = program.call("computers.add_answer", {"yes": yes, "check": shown["check"]})
+        assert end == program.call("computers.add_status", {}) == {"state": state, "name": name, "check": None}
     program.call("computers.remove", {"id": program.computers[-1]["id"]})
     program.call("recovery.new", {})
     program.call("settings.set", {"theme": "dark"})
-    program.call("copy.set", {"place": None})
+    memory = program.call("items.list", {})
+    fresh = program.call("setup.create", {"computer_name": "Laptop", "take_over": True})["kit"]
+    assert fresh["key"] != kit["key"]
+    assert program.call("items.list", {}) == memory
+    assert [computer["name"] for computer in program.call("computers.list", {})["computers"]] == ["Laptop"]
+    assert program.call("copy.get", {})["place"] is None
+    assert program.complaints == []
+
+
+def test_a_no_right_after_a_yes():
+    program = friendly()
+    program.call("computers.add_start", {})
+    while (shown := program.call("computers.add_status", {}))["state"] != "asking":
+        pass
+    program.call("computers.add_answer", {"yes": True, "check": shown["check"]})
+    assert not program.computers[-1]["removed"]
+    end = {"state": "withdrawn", "name": "New laptop", "check": None}
+    assert program.call("computers.add_answer", {"yes": False}) == end == program.call("computers.add_answer", {"yes": False})
+    assert program.computers[-1]["removed"]
+
+    # On the new computer, it is too late as soon as that one has the brain.
+    program = new()
+    program.call("setup.join_start", {"code": "0" * 25, "place": {"type": "folder", "path": GOOGLE_DRIVE}, "computer_name": "Desk"})
+    program.join_left = ["asking"]
+    program.call("setup.join_answer", {"yes": True, "check": program.call("setup.join_status", {})["check"]})
+    while program.call("setup.join_status", {})["state"] != "ready":
+        pass
+    with pytest.raises(Problem) as problem:
+        program.call("setup.join_answer", {"yes": False})
+    assert (problem.value.body["code"], program.phase, program.computer["name"]) == ("exists", "ready", "Desk")
     assert program.complaints == []
 
 

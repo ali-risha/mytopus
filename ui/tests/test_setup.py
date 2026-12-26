@@ -323,12 +323,32 @@ def join(app):
 WAIT = "In a moment, both computers show a number"
 QUESTION = "Do both computers show the same number?"
 THEN_THERE = "Now say yes on your other computer as well"
+YES = {"yes": True, "check": "048 213"}
+NO = {"yes": False}
+OFFLINE = Problem("offline", "Google Drive is away for a moment.")
 
 
 def use_code(app):
     app.field("Code from the other computer").fill(CODE)
     app.click("Next")
     app.title(WAIT)
+
+
+def ask(open_app, *, is_agreed=False):
+    """The page with the number. With `is_agreed`, the person has said yes here, and the other computer has not answered."""
+    app = open_app("new")
+    app.program.join_after_yes = ["waiting"]
+    join(app)
+    use_code(app)
+    app.title(QUESTION)
+    if is_agreed:
+        app.click("Yes, the same number")
+        app.title(THEN_THERE)
+    return app
+
+
+# The two pages on which the person can stop: whether they have said yes already, and the button.
+STOP = pytest.mark.parametrize(("is_agreed", "stop"), [(False, "No, stop"), (True, "Stop")], ids=["question", "after the yes"])
 
 
 def test_add_this_computer(open_app):
@@ -391,15 +411,91 @@ def was_not_added(app):
     app.misses("This code does not work any more.")
 
 
-def test_the_numbers_are_different(open_app):
+@STOP
+def test_stop(open_app, is_agreed, stop):
+    """Because the other computer shows another number, or because it does not ask at all."""
+    app = ask(open_app, is_agreed=is_agreed)
+    answers = app.hold("setup.join_answer")
+    app.click(stop)
+    # Nobody knows yet how it ends.
+    app.sees("Stopping …")
+    app.title(THEN_THERE if is_agreed else QUESTION)
+    app.misses("This computer was not added", "Waiting for the other computer …")
+    answers.let_go()
+    was_not_added(app)
+    assert app.program.called("setup.join_answer") == ([YES, NO] if is_agreed else [NO])
+    use_code(app)
+
+
+@pytest.mark.parametrize("answer", ["Yes, the same number", "No, stop"])
+def test_nothing_else_is_asked_meanwhile(open_app, answer):
+    """Each question to the program is also a step into the brain. The person may have just said no."""
     app = open_app("new")
+    app.program.join_answers = ["asking"]
     join(app)
     use_code(app)
+    app.hold_the_clock()
     app.title(QUESTION)
+    app.page.clock.run_for(1000)
+    answers = app.hold("setup.join_answer")
+    app.click(answer)
+    answers.wait_for(1)
+    asked = len(app.program.called("setup.join_status"))
+    app.page.clock.run_for(10_000)
+    app.settle()
+    assert len(app.program.called("setup.join_status")) == asked
+
+
+@STOP
+def test_a_no_that_does_not_arrive(open_app, is_agreed, stop):
+    app = ask(open_app, is_agreed=is_agreed)
+    app.expects("setup.join_answer")
+    app.hold_the_clock()
+    app.program.errors["setup.join_answer"] = [OFFLINE]
+    app.click(stop)
+    app.sees("Google Drive is away for a moment.")
+    app.title(THEN_THERE if is_agreed else QUESTION)
+    app.misses("This computer was not added", "Stopping …", "Waiting for the other computer …")
+    # The person does not want to go on, so there are no more questions either.
+    asked = len(app.program.called("setup.join_status"))
+    app.page.clock.run_for(10_000)
+    app.settle()
+    assert len(app.program.called("setup.join_status")) == asked
+    app.click(stop)
+    was_not_added(app)
+
+
+@STOP
+def test_a_no_that_comes_too_late(open_app, is_agreed, stop):
+    """The program has just moved in, and the page does not know it yet."""
+    app = ask(open_app, is_agreed=is_agreed)
+    app.expects("setup.join_answer")
+    status = app.hold("setup.join_status")
+    app.program.join_left = ["ready"]
+    app.program.call("setup.join_status", {})
+    app.click(stop)
+    app.title("This computer was already added")
+    app.has_focus("This computer was already added")
+    app.sees("Your other computer had let it in a moment before you stopped.")
+    app.sees("If you don’t want that, go to “Computers” on your other computer and remove this one there.")
+    app.misses("This computer was not added", app.program.number)
+    status.let_go()
+
+    # It is a part of the brain now, so the set-up goes on.
+    app.click("Next")
+    app.title("Which agents should share the memory?")
+    app.click("Not now")
+    app.click("Open Mytopus")
+    app.title("Everything is fine")
+
+
+def test_there_is_nothing_to_stop_any_more(open_app):
+    """For example, because a set-up has begun in a second window. The person still gets out of here."""
+    app = ask(open_app)
+    app.expects("setup.join_answer", "setup.join_status")
+    app.program.joining = None
     app.click("No, stop")
     was_not_added(app)
-    assert app.asked("setup.join_answer") == {"yes": False}
-    use_code(app)
 
 
 @pytest.mark.parametrize("before", [[], ["asking"]], ids=["somebody was faster", "no on the other computer"])
@@ -412,45 +508,56 @@ def test_the_other_computer_does_not_agree(open_app, before):
     assert app.program.called("setup.join_answer") == []
 
 
-def test_stop_after_the_yes(open_app):
-    """The other computer shows another number, or it does not ask at all."""
-    app = open_app("new")
-    app.program.join_after_yes = ["waiting"]
-    join(app)
-    use_code(app)
-    app.click("Yes, the same number")
-    app.title(THEN_THERE)
-    app.click("Stop")
-    assert app.asked("setup.join_answer", times=2) == {"yes": False}
-    was_not_added(app)
-
-
-def test_a_yes_that_does_not_arrive(open_app):
-    app = open_app("new")
+@pytest.mark.parametrize("then", ["Yes, the same number", "No, stop"])
+def test_a_yes_that_does_not_arrive(open_app, then):
+    app = ask(open_app)
     app.expects("setup.join_answer")
     app.program.errors["setup.join_answer"] = [Problem("busy", "Another program is setting up Mytopus.", "Close it, then try again.")]
-    join(app)
-    use_code(app)
     app.click("Yes, the same number")
     app.sees("Another program is setting up Mytopus.")
     app.title(QUESTION)
-    app.click("Yes, the same number")
-    app.title("Which agents should share the memory?")
+    app.click(then)
+    if then == "No, stop":
+        was_not_added(app)
+    else:
+        app.title(THEN_THERE)
 
 
-def test_a_no_beats_a_yes_that_is_on_its_way(open_app):
-    app = open_app("new")
+@pytest.mark.parametrize("arrives_first", ["yes", "no"])
+@pytest.mark.parametrize("answered_first", ["yes", "no"])
+def test_a_no_after_a_yes(open_app, arrives_first, answered_first):
+    """They can overtake each other, on the way to the program and back."""
+    app = ask(open_app)
     app.expects("setup.join_answer")
-    join(app)
-    use_code(app)
-    app.title(QUESTION)
-    app.program.slow["setup.join_answer"] = 0.5
+    answers = app.hold("setup.join_answer")
     app.click("Yes, the same number")
+    app.sees("One moment … You can still say no.")
     app.click("No, stop")
+    answers.wait_for(2)
+    for number in sorted((0, 1), reverse=arrives_first == "no"):
+        answers.arrive(number)
+    if answered_first == "yes":
+        answers.answer(0)
+        # The page has heard it now, but this is not what the person has said last.
+        expect(app.button("Yes, the same number")).not_to_have_attribute("aria-busy", "true")
+        app.sees("Stopping …")
+        app.title(QUESTION)
+    answers.answer(1)
     app.title("This computer was not added")
-    app.asked("setup.join_answer", times=2)
-    app.settle()
-    app.title("This computer was not added")
+    if answered_first == "no":
+        answers.answer(0)
+        app.settle()
+    was_not_added(app)
+
+
+@pytest.mark.parametrize("is_agreed", [False, True])
+def test_closing_the_window_is_a_no(open_app, is_agreed):
+    """Nothing goes on here without the window. So the other computer has to know that nobody comes any more."""
+    app = ask(open_app, is_agreed=is_agreed)
+    app.page.reload()
+    app.title("Hello, this is Mytopus")
+    assert app.asked("setup.join_answer", times=2 if is_agreed else 1) == NO
+    assert app.program.call("setup.join_status", {}) == {"state": "refused", "check": None}
 
 
 def test_a_code_that_is_too_old(open_app):
@@ -494,9 +601,28 @@ def test_stop_waiting(open_app):
     app.title("Type in the code")
     # Now it does not work a second time.
     app.sees("This code does not work any more.", "Show a new code on the other computer and try again.")
-    assert app.asked("setup.join_answer") == {"yes": False}
+    assert app.asked("setup.join_answer") == NO
     app.click("Back")
     app.title("Where is your copy?")
+
+
+def test_an_old_no_does_not_end_the_next_try(open_app):
+    app = open_app("new")
+    app.program.join_answers = ["waiting"]
+    join(app)
+    use_code(app)
+    answers = app.hold("setup.join_answer")
+    app.click("Cancel")
+    app.title("Type in the code")
+    answers.wait_for(1)
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.settle()
+    assert len(app.program.called("setup.join_start")) == 1
+    app.program.join_answers = ["waiting", "asking"]
+    answers.let_go()
+    app.title(WAIT)
+    app.title(QUESTION)
 
 
 def test_no_brain_in_this_place(open_app):

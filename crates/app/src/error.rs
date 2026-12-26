@@ -136,6 +136,12 @@ impl From<StoreError> for ApiError {
             StoreError::Newer => Self::new(Code::Newer, message),
             StoreError::WrongKey => Self::new(Code::Internal, message),
             StoreError::TooLarge => Self::new(Code::TooLarge, message),
+            StoreError::TooMuch => Self::new(Code::TooLarge, message).hint(
+                "Nothing more can be saved or copied. Normal use takes many years to get there, so \
+                 somebody else could be behind it. Change the password of your storage. A new \
+                 brain can take over everything that this computer knows.",
+            ),
+            StoreError::ReadOnly => Self::new(Code::NotAllowed, message),
         }
     }
 }
@@ -220,6 +226,7 @@ impl From<SetupError> for ApiError {
             SetupError::Store(e) => e.into(),
             SetupError::Keychain(e) => e.into(),
             SetupError::Sync(e) => e.into(),
+            SetupError::Chats(e) => e.into(),
             SetupError::Ring(_) | SetupError::Io(_) => Self::new(Code::Internal, message),
             SetupError::KeyMissing => Self::new(Code::Internal, message).hint(
                 "It was in the keychain of this computer. If it does not come back, set up this \
@@ -227,8 +234,16 @@ impl From<SetupError> for ApiError {
             ),
             SetupError::NoBrain => Self::new(Code::NotFound, message)
                 .hint("Choose the place that your other computer uses."),
-            SetupError::WrongKit => Self::new(Code::Wrong, message)
-                .hint("Check whether you have a newer recovery kit, or choose another place."),
+            SetupError::WrongKit => Self::new(Code::Wrong, message).hint(
+                "Check whether you have a newer recovery kit, or choose another place. If a cloud \
+                 drive is still copying files, wait until it is done and try again. Keep this kit \
+                 until you know for sure.",
+            ),
+            SetupError::Changed => Self::new(Code::Changed, message)
+                .hint("Enter your recovery key again to see how it is now."),
+            SetupError::NotLetIn => {
+                Self::new(Code::Changed, message).hint("Start again to get a new code.")
+            }
         }
     }
 }

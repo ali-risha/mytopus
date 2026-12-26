@@ -121,8 +121,20 @@ pub struct PublicKey {
 
 impl PublicKey {
     /// The id is a hash of both halves, so nobody can use a known id with another key.
+    ///
+    /// It is the id of a device with this key. The names of wrapped vault keys have it, too, no
+    /// matter whether they are for a device or for a recovery kit.
     pub fn id(&self) -> DeviceId {
-        DeviceId::of(format!("{}\n{}", self.sign, self.age).as_bytes())
+        DeviceId::of(self.both_halves().as_bytes())
+    }
+
+    /// The id of a recovery kit with this key, wherever changes and members are concerned.
+    pub fn kit_id(&self) -> DeviceId {
+        DeviceId::of_kit(self.both_halves().as_bytes())
+    }
+
+    fn both_halves(&self) -> String {
+        format!("{}\n{}", self.sign, self.age)
     }
 
     /// Whether both halves are well-formed.

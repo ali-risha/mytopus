@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use mytopus_core::files;
 use mytopus_core::ids::DeviceId;
-use mytopus_core::state::Membership;
+use mytopus_core::membership::Membership;
 use mytopus_core::store::lock;
 use mytopus_storage::Place;
 use serde::de::DeserializeOwned;
@@ -59,20 +59,33 @@ impl Default for Options {
     }
 }
 
-/// Who can open the brain, as far as the person knows. Everybody else gives a notice, because it
-/// could be somebody who has stolen a computer.
+/// Who can open the brain, as far as the person knows. Every difference gives a notice, because it
+/// could come from somebody who has stolen a computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownKeys {
     pub computers: BTreeSet<DeviceId>,
-    /// The recovery kit.
-    pub kit: DeviceId,
+    /// Recovery kits, by the ids that they have as signers.
+    pub kits: BTreeSet<DeviceId>,
 }
 
 impl KnownKeys {
     pub(crate) fn all_of(now: &Membership) -> Self {
         Self {
-            computers: now.members.keys().cloned().collect(),
-            kit: now.recovery_id.clone(),
+            computers: now.active().map(|(id, _)| id.clone()).collect(),
+            kits: now.valid_kits().map(|(id, _)| id.clone()).collect(),
+        }
+    }
+
+    /// The person has done something here that changes who belongs to the brain. They know what
+    /// follows from it.
+    pub(crate) fn learn(&mut self, before: &Membership, after: &Membership) {
+        let [before, after] = [before, after].map(Self::all_of);
+        for (known, old, new) in [
+            (&mut self.computers, &before.computers, &after.computers),
+            (&mut self.kits, &before.kits, &after.kits),
+        ] {
+            known.retain(|id| new.contains(id) || !old.contains(id));
+            known.extend(new.difference(old).cloned());
         }
     }
 }
@@ -137,6 +150,8 @@ pub enum Alarm {
     Twice(String),
     /// There were records that are not from the person's computers.
     Refused,
+    /// The computer with this name was let in here, and is shut out again.
+    Withdrawn(String),
 }
 
 impl Alarm {
@@ -145,6 +160,7 @@ impl Alarm {
         match self {
             Self::Twice(name) => format!("twice:{name}"),
             Self::Refused => "refused".into(),
+            Self::Withdrawn(name) => format!("withdrawn:{name}"),
         }
     }
 }
@@ -164,6 +180,8 @@ pub struct Status {
     pub lost: Lost,
     /// Names of computers that existed twice when the storage was last looked at.
     pub twice: Vec<String>,
+    /// This computer is one of them, or was. Its copy can still be somewhere.
+    pub is_copied: bool,
     /// Foreign records that were ignored then.
     pub refused: usize,
     /// Warnings about both. They stay until the person has seen them.

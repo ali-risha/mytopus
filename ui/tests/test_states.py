@@ -324,6 +324,33 @@ def test_loading_is_only_shown_when_it_takes_long(app):
     assert not any("Loading" in text for text in app.page.evaluate("window.texts"))
 
 
+def open_nobody(app):
+    app.go("#/agents/nobody")
+
+
+def lock(app):
+    app.program.phase = "locked"
+    app.look()
+
+
+@pytest.mark.parametrize(
+    ("change", "title", "art"),
+    [(open_nobody, "This agent is not on this computer.", "empty"), (lock, "Mytopus can’t open your brain right now", "worried")],
+)
+def test_a_late_drawing_does_not_move_the_text(app, change, title, art):
+    late = []
+    app.page.route(f"**/art/{art}.svg", lambda route: late.append(route))
+    change(app)
+    app.title(title)
+    app.is_tidy()
+    heading = app.page.locator("h1").filter(visible=True).first
+    before = heading.bounding_box()
+    assert not app.page.evaluate("document.querySelector('.drawing').complete")
+    late.pop().continue_()
+    app.until("document.querySelector('.drawing').naturalWidth > 0")
+    assert heading.bounding_box() == before
+
+
 def test_a_slow_start(open_app):
     app = open_app(start=False)
     app.program.slow["state"] = 1

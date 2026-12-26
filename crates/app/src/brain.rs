@@ -123,16 +123,26 @@ impl Access {
     }
 }
 
-/// Whether this computer still belongs to the brain.
-pub(crate) fn is_member(store: &Store) -> bool {
-    let members = &store.state().membership.members;
-    members.get(store.me()).is_some_and(|m| m.cut.is_none())
+/// If this computer does not belong to the brain any more, then the phase that the screens show,
+/// and what the person has to know.
+pub(crate) fn shut_out(store: &Store) -> Option<(&'static str, ApiError)> {
+    let membership = &store.state().membership;
+    if membership.belongs(store.me()) {
+        None
+    } else if membership.is_contested(store.me()) {
+        let message = "This computer is shut out until you decide.";
+        let hint = "It was removed by a computer that was removed itself, and Mytopus can't tell \
+                    which of them is still yours. Open Mytopus on another one of your computers, \
+                    and remove the wrong one there. If you have no other one, use your recovery \
+                    kit. If you have decided already, and not for this computer, it stays shut \
+                    out until you add it again.";
+        let error = ApiError::new(Code::NotAllowed, message).hint(hint);
+        Some(("contested", error))
+    } else {
+        Some(("removed", StoreError::Removed.into()))
+    }
 }
 
 pub(crate) fn check_member(store: &Store) -> Answer<()> {
-    if is_member(store) {
-        Ok(())
-    } else {
-        Err(StoreError::Removed.into())
-    }
+    shut_out(store).map_or(Ok(()), |(_, error)| Err(error))
 }

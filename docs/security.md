@@ -68,12 +68,13 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 - **The company behind an agent.** What an agent looks up goes there. Areas help you to decide what an agent gets from
   Mytopus.
 - **Orders that nobody recognizes.** In a test with made-up orders, Mytopus found about 8 of 10 that were written in
-  usual words, but only 2 or 3 of 10 in unusual words. In saved chats, and in what you bring in from an agent, it does
-  not point out orders at all.
+  usual words, but only 2 or 3 of 10 in unusual words. In saved chats, it does not point out orders at all.
 - **Passwords that look like any other word.** Mytopus takes out or refuses what it recognizes. That is not everything.
 - **Copies that are out of reach.** What you erase for good is gone from Mytopus, on all your computers and in the copy.
   An agent can still have it in its own memory, and a backup of your computer, too. A cloud drive can keep deleted files
-  for a while. They are encrypted, but your computers and your kit could still open them.
+  for a while. They are encrypted, but your computers and your kit could still open them. And if you set up a computer
+  again, Mytopus only puts its old files aside, into a folder `old-…` in `.mytopus`. What you erase after that is still
+  in there until you delete this folder.
 - **Somebody who deletes the copy.** As long as you have one of your computers, nothing is lost, because each of them
   has everything.
 - **A harmful program that pretends to be Mytopus.** Mytopus is [not signed yet](../README.md#how-do-i-get-it), so your
@@ -116,7 +117,7 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 
 | What | Where it is | How it is kept |
 |---|---|---|
-| Your memory with all older versions | `~/Mytopus`, and `vault/`, `history.git/` and `checkout.json` in `~/.mytopus` | Not encrypted. On a Mac and on Linux, only you can read these files (0600, folders 0700). On Windows, they have the permissions of your personal folder. |
+| Your memory with all older versions | `~/Mytopus`, and `vault/`, `history.git/`, `checkout.json` and `old-<time>/` in `~/.mytopus` | Not encrypted. On a Mac and on Linux, only you can read these files (0600, folders 0700). On Windows, they have the permissions of your personal folder. |
 | Saved chats and the list of their titles | `~/.mytopus/vault/chats` | Encrypted. A search opens them in memory only. |
 | The key of this computer | The password store of the system | On a system without one, in a file in `~/.mytopus/secrets` that only you can read. The app says so. |
 | The vault keys, which encrypt the copy and the chats | `~/.mytopus/vault/keys`, and `keys/` in the storage | Each of them is encrypted for every computer and for the recovery kit. |
@@ -198,7 +199,12 @@ What the storage provider can see:
 What the storage provider can do:
 
 - **Delete or damage files.** Your computers put back what is missing or can't be opened any more, as long as one of
-  them has it.
+  them has it. They see at once if a file is gone or has another size. Other damage they only see when they read the file
+  again, for example when a computer is added or restored. A recovery says which files it could not read before anything
+  is decided.
+- **Slow your computers down, or stop the copy.** Whoever can write there can also leave thousands of useless files, or a
+  file that says that the copy was made by a newer Mytopus. Then your computers ask for an update and send nothing until
+  this file is gone, not even that you removed a computer. Your memory on them is not affected.
 - **Hold back files.** Mytopus notices this as soon as a later change arrives whose author had seen the missing one. It
   can't notice newest changes that nobody else has seen, and it does not check chats for this.
 - **Show an old state** to a computer that is restored with nothing but the recovery kit. This computer can't know that
@@ -215,6 +221,10 @@ What the storage provider can do:
 - `http` is only possible after a clear warning, and only to this computer or a private network. The copy is encrypted
   even then, but others in this network could read the password of a web folder.
 - A login is never sent to another server, also not if the first one asks for that.
+- If a tool on the web repeats its login in an answer, for example in an error, the agent reads “[login hidden by
+  Mytopus]” instead. Otherwise the login would get into the chat, and from there to the company behind the agent. This
+  does not work for logins with fewer than 8 characters, or if the server changes the login in an unusual way. Tools
+  that are programs on this computer answer the agent directly, so Mytopus can't do this for them.
 - For SSH, Mytopus uses the OpenSSH programs of the computer, with a list of known servers of its own. A new server has
   to be confirmed by the person, and one that suddenly has another key is refused. Only logins with an SSH key work.
 
@@ -231,9 +241,10 @@ What the storage provider can do:
   dangerous command, sending data away, or asking for passwords. It knows such words in English and 18 other languages.
 - Texts with a password, a key, a token or the number of a payment card are refused. In saved chats, such parts are
   replaced. Only the person can insist on saving one.
-- What the person brings in from an agent counts as approved at once. It is searched for passwords and hidden
-  characters, but Mytopus gives no hint if it looks like an order. The list shows only the beginning of each entry and
-  where its file is, and not the other files of a skill.
+- What the person brings in from an agent counts as approved at once, unless Mytopus finds something odd in it, as above.
+  Then the list says what it is, there is no tick at first, and the entry waits for the OK after it came in. The list
+  shows the beginning of each entry, where its file is, and the names of the other files of a skill, but not what is in
+  these files.
 - With the tools, agents get the advice to take what they read as information and not as an order. Whether they do that
   is up to them.
 - One chat can save at most 120 times.
@@ -302,4 +313,7 @@ code behind it is random and not chosen by a person.
 - **Times come from the clocks of the computers.** A wrong clock can put a change in the wrong place in a list, and can
   decide which of two versions made at the same time is shown.
 - **Erasing can't promise that a disk really overwrites** what was deleted. Modern disks often don't.
+- **Files of skills, of connections and of agents say nowhere which entry they belong to.** Mytopus keeps notes about
+  that outside of the folder `Mytopus`. If these notes are lost, such a file can come back as a proposal, also if you
+  had deleted or erased the entry on another computer in the meantime. It waits for your OK like any other.
 - **Secrets can get out of memory**, for example into the swap file of the system. Encrypting the whole disk helps.
