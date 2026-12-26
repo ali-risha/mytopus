@@ -172,7 +172,8 @@ with 32 random bytes, so the hash says nothing about it. "Forget" deletes the co
 storage. The git history starts again with one commit, and all signatures stay valid.
 
 **The state is a pure function of the set of changes.** Every device that has the same changes shows the same brain, no
-matter in which order they arrived. No device writes "merge" changes by itself.
+matter in which order they arrived. No device writes "merge" changes by itself. A device does not take in what a removed
+device wrote after its removal, so only [a removal](#keys-and-encryption) can make a difference between two devices.
 
 For each item, versions form a graph through their parents. The versions without a successor are the heads:
 
@@ -237,9 +238,11 @@ of removed devices ended, so nobody can show the new device a time before that.
 **All devices have the same rights.** Each one can add and remove devices and replace the recovery key.
 
 **Removing a device** records its last valid sequence number, so later changes from it are refused, and creates a new
-vault key for the devices that stay. Older packs are not encrypted again. If two devices remove each other, the order of
-the two changes decides: one that is signed with the recovery key goes first, then the time counts. A device that
-already knows one of the two removals stays with it.
+vault key for the devices that stay. Older packs are not encrypted again.
+
+If two devices remove each other, a removal that is signed with the recovery key decides, but the app can't make one
+yet. Otherwise, every other device stays with the removal that it took in first. If both arrive together, the smaller
+device id goes first, whatever the clocks say. Then the devices don't agree any more, and the person needs a new brain.
 
 **A new recovery key** works in the same way: everything that is signed with the old one after that is refused, and
 there is a new vault key.

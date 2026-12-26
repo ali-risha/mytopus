@@ -425,7 +425,8 @@ that new chats don't come in until Mytopus is updated, too.
 ### You still have another one with Mytopus
 
 1. Open Mytopus there and go to **Computers**. Click **Remove** next to the lost computer, then **Remove it**. From now
-   on it gets nothing new, and nothing that comes from it is used.
+   on it gets nothing new, and nothing that comes from it is used. Open Mytopus on all your other computers soon, too,
+   so that they hear of it.
 2. If somebody else could have the lost computer, change the password of your cloud drive or server, and those of your
    tools.
 3. If your recovery kit was on it, [make a new one](#keep-your-recovery-kit-safe).

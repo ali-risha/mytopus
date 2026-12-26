@@ -33,7 +33,7 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 | Who | What stops them | What they can still do |
 |---|---|---|
 | **The company that runs your cloud drive or server**, or somebody who gets in there | The copy is encrypted, and every change in it is signed by one of your computers. Mytopus ignores everything else. | See how many files there are, about how big they are and when they change, and work out how many computers you have. Delete the copy, or hold back new files. |
-| **Somebody who has your computer** | The password of your computer and the encryption of its disk. Neither comes from Mytopus. | Without these two: read everything on it, and act in your name until you [remove this computer](guide.md#a-computer-is-lost-or-broken). |
+| **Somebody who has your computer** | The password of your computer and the encryption of its disk. Neither comes from Mytopus. | Without these two: read everything on it, and act in your name until you [remove this computer](guide.md#a-computer-is-lost-or-broken). They could even remove your other computers first. |
 | **Somebody who has your recovery kit** | The kit alone opens nothing. They need the files of the copy, too. | With both: read everything, and add a computer of their own. You would see it on the page **Computers**. |
 | **Somebody in the same network**, for example in a café | The connection to the place of the copy is encrypted, and Mytopus opens no door into the network. | See which server you use. |
 | **A computer that you removed** | It gets no new keys, and what it sends does not count any more. | Keep what was on it before. |
@@ -153,8 +153,8 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - The first record is signed by the first computer and the first recovery kit. Its hash is the id of the brain.
 - From then on, every computer of the brain can add and remove computers and replace the kit.
   **All of them have the same rights.** So somebody who can use one of your computers as you do can also remove the
-  others and make a new kit. Your memory is still on your other computers then, but you have to start a new brain. That
-  is why a lost computer should be removed at once.
+  others and make a new kit. Your memory is still on your other computers then, but you have to
+  [start a new brain](#if-somebody-had-your-old-recovery-kit). That is why a lost computer should be removed at once.
 - **Adding a computer.** Both computers leave messages for each other in the storage, encrypted with a one-time code
   that has 125 random bits and works for 30 minutes. In the end, the person says yes on the first computer after seeing
   the name of the new one. The new computer also gets the list of removed computers and replaced kits, so it can't be
@@ -162,8 +162,11 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - **Removing a computer.** The change names the last change of the removed one that still counts. Everything later is
   ignored, and so is a computer that it added later. The encrypted keys for it are deleted from the storage. Its id can
   never come back.
-- **If two computers remove each other**, the change that was made first counts, going by the clocks of the computers. A
-  change that is signed with the recovery kit goes before all others.
+- **If two computers remove each other**, for example because a stolen one removes the others, each of your computers
+  keeps to the removal that it hears of first. If it hears of both at the same time, chance decides. Then your computers
+  don't agree any more about who belongs to the brain, and you have to start a new one. So after you removed a lost
+  computer, open Mytopus on all your others soon. A removal that is signed with the recovery kit would always win, but
+  the app can't make one yet.
 - **Restoring with the kit.** The new computer opens the vault keys with the kit, and checks that this kit belongs to
   this brain, that it was not replaced, and all signatures.
 
