@@ -61,8 +61,7 @@ list of programs that start with the computer. Most of them need Windows, only `
     python -m pytest tests
 
 After `cargo tauri build`, they also look into the installer for Windows, and try what the uninstaller does. Nothing is
-installed. Only on a computer that nobody uses, like the ones of GitHub, set `MYTOPUS_TEST_INSTALL=1`: then the app is
-really installed, updated and removed.
+installed. Only on the computers of GitHub, which nobody uses, the app is really installed, updated and removed.
 
 ## What the window may do
 

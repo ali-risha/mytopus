@@ -39,13 +39,13 @@ def parts():
 def test_it_brings_everything_along(parts):
     for file in (PROGRAM, DESKTOP.parent / "LICENSE", DESKTOP / "binaries" / "libraries.txt"):
         assert file.read_bytes() in parts, f"{file.name} is missing"
-    # Tauri writes into the app what kind of installer it came with. Everything else is the same.
-    app = (RELEASE / "mytopus-desktop.exe").read_bytes()
-    unmarked = b"__TAURI_BUNDLE_TYPE_VAR_"
-    marked = [p for p in parts if len(p) == len(app) and unmarked + b"NSS" in p]
-    assert [p.replace(unmarked + b"NSS", unmarked + b"UNK") for p in marked] == [
-        app.replace(unmarked + b"NSS", unmarked + b"UNK")
-    ]
+    app = without_mark((RELEASE / "mytopus-desktop.exe").read_bytes())
+    assert app in [without_mark(p) for p in parts if len(p) == len(app)], "The app is missing"
+
+
+def without_mark(app):
+    """Tauri can write into the app what kind of installer it came with. Everything else stays the same."""
+    return app.replace(b"__TAURI_BUNDLE_TYPE_VAR_NSS", b"__TAURI_BUNDLE_TYPE_VAR_UNK")
 
 
 def test_it_is_for_one_person_and_needs_no_administrator():

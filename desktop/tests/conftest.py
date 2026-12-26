@@ -59,12 +59,14 @@ class Home:
 class Running:
     """The app while it runs."""
 
-    def __init__(self, home, *args, program=APP):
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            self.port = free.getsockname()[1]
+    def __init__(self, home, *args, program=APP, is_finished=False):
         variables = home.variables()
-        variables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={self.port}"
+        # The finished app would start itself again without this variable.
+        if not is_finished:
+            with socket.socket() as free:
+                free.bind(("127.0.0.1", 0))
+                self.port = free.getsockname()[1]
+            variables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={self.port}"
         self.home = home
         self.process = subprocess.Popen([program, *args], env=variables, cwd=home.folder)
 
