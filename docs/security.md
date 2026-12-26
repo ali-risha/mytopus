@@ -339,8 +339,8 @@ code behind it is random and not chosen by a person.
   Normal use stays far away from that: fifty saves a day need about 100 MB in ten years, and replacing a computer takes
   three changes about members and keys. But whoever has the key of a computer, also of a removed one, and can write into
   the storage, could send so many, also all at once. Mytopus warns you from 80 percent on. In a full brain, nobody can be
-  removed any more. So your computers send nothing from then on, not even to a thief. They tell you, and you need
-  [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not affected.
+  removed any more. So your computers send nothing of your memory from then on, and a thief reads nothing new. They tell
+  you, and you need [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not affected.
 - **Whoever is shut out may not hear how it ended.** A computer that you decided against can go on saying that you have
   to decide. The page **Computers** on another one has the right answer.
 - **There is no forward secrecy.** Whoever gets the key of a computer or the kit, and the files from the storage, can
