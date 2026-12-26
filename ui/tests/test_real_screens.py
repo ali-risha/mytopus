@@ -36,6 +36,11 @@ class Screens(App):
         self.context.close()
         self.computer.stop()
 
+    def switch_off(self):
+        """The window is closed, and the program ends in the middle of whatever it does."""
+        self.page.close()
+        self.computer.stop()
+
     def check(self):
         assert self.errors == []
         assert self.outside == []
@@ -288,7 +293,7 @@ def test_a_damaged_brain(screens, tmp_path):
     without_agents(desk)
     write_entry(desk, "The oven", "It needs 20 minutes to get hot.")
     copied(desk.computer)
-    desk.computer.stop()
+    desk.switch_off()
 
     home = tmp_path / "desk" / "home"
     (home / "vault" / "genesis.json").write_text("rubbish", encoding="utf-8")
