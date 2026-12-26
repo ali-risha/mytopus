@@ -808,7 +808,11 @@ class Program:
     def do_secrets_set(self, name, value):
         if not value:
             raise Problem("invalid", "The password is empty.")
-        self.need_secret(name)["value"] = value
+        one = self.need_secret(name)
+        if one.get("is_shared"):
+            hint = "Give each of them its own name first, so that only the right one gets this login."
+            raise Problem("not_allowed", "Different tool connections have this name.", hint)
+        one["value"] = value
         self.revision += 1
 
     def do_secrets_delete(self, name):

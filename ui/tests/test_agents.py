@@ -307,6 +307,21 @@ def test_a_typed_password_is_gone_after_cancel(agents):
     assert agents.program.called("secrets.set") == []
 
 
+def test_a_password_for_different_connections(agents):
+    """Nobody can say which of them it is for. The person reads why, and it is not saved."""
+    agents.expects("secrets.set")
+    agents.program.secrets[0]["is_shared"] = True
+    secret = "-".join(["invented", "password", "3"])
+    agents.click("Type it in: SHOP_KEY")
+    agents.field("Password or key").fill(secret)
+    agents.click("Save")
+    expect(card(agents, "SHOP_KEY").get_by_role("alert")).to_contain_text("Different tool connections have this name.")
+    agents.sees("Give each of them its own name first")
+    expect(card(agents, "SHOP_KEY")).to_contain_text("Not saved on this computer yet")
+    agents.click("Cancel")
+    agents.is_nowhere(secret)
+
+
 def test_delete_a_password(agents):
     agents.click("Delete: MAP_KEY")
     expect(agents.dialog).to_contain_text("MAP_KEY is deleted on this computer.")
