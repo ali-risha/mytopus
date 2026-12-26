@@ -194,8 +194,8 @@ What the storage provider can see:
 
 What the storage provider can do:
 
-- **Delete or damage files.** Your computers put back what is missing or can't be opened any more, as long as one of them
-  has it.
+- **Delete or damage files.** Your computers put back what is missing or can't be opened any more, as long as one of
+  them has it.
 - **Hold back files.** Mytopus notices this as soon as a later change arrives whose author had seen the missing one. It
   can't notice newest changes that nobody else has seen, and it does not check chats for this.
 - **Show an old state** to a computer that is restored with nothing but the recovery kit. This computer can't know that
@@ -252,8 +252,8 @@ What the storage provider can do:
   request and each answer, they prove to each other that they know this key (HMAC-SHA256). So somebody with another
   account on this computer can neither use the page nor take its place. Requests from other web pages are refused, also
   if their name points to this computer.
-- Whoever opens this address before you do can do everything that you can do, until you end the program. Then it does not
-  open for you any more, and you know that something is wrong.
+- Whoever opens this address before you do can do everything that you can do, until you end the program. Then it does
+  not open for you any more, and you know that something is wrong.
 - `mytopus ui` starts only in a real terminal, and not if it recognizes that an agent started it. No command approves
   anything.
 

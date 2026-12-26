@@ -262,10 +262,10 @@ there is a new vault key.
 
 **Recovery.** With the recovery key and access to the storage, a new computer unwraps the vault keys and opens
 `brain.age`, the genesis record. It checks every signature, and that this recovery key belongs to the vault and was not
-replaced. So far, nothing has changed in the storage. Now the person says for each device whether they still have it. The
-new computer removes the lost ones and adds itself, and signs both with the recovery key. Only then is there a new vault
-key, so a lost device never gets it. The new computer has nothing to compare with, so the storage could show it an older
-state: see [Security](security.md#if-somebody-had-your-old-recovery-kit).
+replaced. So far, nothing has changed in the storage. Now the person says for each device whether they still have it.
+The new computer removes the lost ones and adds itself, and signs both with the recovery key. Only then is there a new
+vault key, so a lost device never gets it. The new computer has nothing to compare with, so the storage could show it an
+older state: see [Security](security.md#if-somebody-had-your-old-recovery-kit).
 
 ## Storage
 
@@ -334,17 +334,17 @@ Each computer asks for its logins once.
 
 ## The page in the browser
 
-On a computer without the desktop app, `mytopus ui` shows the same screens in a browser. No other computer can connect to
-it. But other people can have an account on the same one, so this alone is not enough:
+On a computer without the desktop app, `mytopus ui` shows the same screens in a browser. No other computer can connect
+to it. But other people can have an account on the same one, so this alone is not enough:
 
 - The address is new with each start: a random one that begins with `127.`, or a random name below `localhost`, and a
   random port.
 - The part of it after the `#`, which browsers don't send, has a code. It works once, and only for two minutes. The page
   and the program both make the same key out of it. Neither the code nor the key is ever sent.
-- Every request and every answer proves with an HMAC that its sender knows this key. So nobody else can use the page, and
-  if somebody else answers at this address, the page stops. Requests from other web pages are refused.
-- On a Mac and on Linux, everybody on the computer can see how a program was started. So the browser gets a small file in
-  the personal folder instead of the address. Only the person can read it, and it is gone as soon as the page is open.
+- Every request and every answer proves with an HMAC that its sender knows this key. So nobody else can use the page,
+  and if somebody else answers at this address, the page stops. Requests from other web pages are refused.
+- On a Mac and on Linux, everybody on the computer can see how a program was started. So the browser gets a small file
+  in the personal folder instead of the address. Only the person can read it, and it is gone as soon as the page is open.
 
 The program needs a real terminal, and refuses to start if it finds the signs of a known agent in its environment.
 
