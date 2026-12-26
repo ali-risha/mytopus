@@ -3,8 +3,9 @@
 import pytest
 from playwright.sync_api import expect
 
-from tour import TOUR
+from tour import ADD_THIS, CODE, TOUR
 
+QUESTION = "Do both computers show the same number?"
 # The stop where the question is, the button that says yes, and what the program is asked then.
 QUESTIONS = [
     ("memory, move", "Move", "items.move"),
@@ -46,7 +47,7 @@ def ask_for(app, *names):
     app.title("Code for the other computer")
     app.hold_the_clock()
     app.page.clock.run_for(2000)
-    app.title("Is this your computer?")
+    app.title(QUESTION)
     app.sees(names[0])
 
 
@@ -54,14 +55,34 @@ def test_the_question_about_a_computer(open_app):
     """It appears by itself, maybe just when the person clicks on something else there."""
     app = open_app(path="#/computers/add")
     ask_for(app, "New laptop")
-    for label in ("Yes, it is mine", "No"):
+    for label in ("Yes, let it in", "No, stop"):
         app.button(label).click(force=True)
     app.settle()
-    app.title("Is this your computer?")
+    app.title(QUESTION)
     assert app.program.called("computers.add_answer") == []
     app.page.clock.run_for(1000)
-    app.click("Yes, it is mine")
-    assert app.asked("computers.add_answer") == {"yes": True}
+    app.click("Yes, let it in")
+    assert app.asked("computers.add_answer") == {"yes": True, "check": app.program.number}
+
+
+def test_the_same_question_on_the_new_computer(open_app):
+    app = open_app("new")
+    app.program.join_answers = ["asking"]
+    for step in ADD_THIS:
+        step(app)
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.title("In a moment, both computers show a number")
+    app.hold_the_clock()
+    app.page.clock.run_for(2000)
+    app.title(QUESTION)
+    for label in ("Yes, the same number", "No, stop"):
+        app.button(label).click(force=True)
+    app.settle()
+    assert app.program.called("setup.join_answer") == []
+    app.page.clock.run_for(1000)
+    app.click("Yes, the same number")
+    app.title("Now say yes on your other computer as well")
 
 
 def test_the_question_is_about_one_computer(open_app):
@@ -69,8 +90,8 @@ def test_the_question_is_about_one_computer(open_app):
     app = open_app(path="#/computers/add")
     ask_for(app, "New laptop", "Somebody else")
     app.page.clock.run_for(1000)
-    expect(app.button("Yes, it is mine")).to_be_enabled()
+    expect(app.button("Yes, let it in")).to_be_enabled()
     app.page.clock.run_for(1000)
     app.sees("Somebody else")
-    app.has_focus("Is this your computer?")
-    expect(app.button("Yes, it is mine")).to_be_disabled()
+    app.has_focus(QUESTION)
+    expect(app.button("Yes, let it in")).to_be_disabled()

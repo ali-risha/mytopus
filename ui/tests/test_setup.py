@@ -320,8 +320,21 @@ def join(app):
     app.title("Type in the code")
 
 
+WAIT = "In a moment, both computers show a number"
+QUESTION = "Do both computers show the same number?"
+THEN_THERE = "Now say yes on your other computer as well"
+
+
+def use_code(app):
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.title(WAIT)
+
+
 def test_add_this_computer(open_app):
     app = open_app("new")
+    # Right after the yes, the program can still ask for a moment.
+    app.program.join_after_yes = ["asking", "waiting", "ready"]
     join(app)
     field = app.field("Code from the other computer")
     app.click("Next")
@@ -335,12 +348,28 @@ def test_add_this_computer(open_app):
     # O, I and L are easily mixed up with 0 and 1.
     field.fill(CODE_IN_GROUPS.lower().replace("0", "o", 1).replace("1", "l", 1).replace("-", " "))
     app.click("Next")
-    app.title("Look at your other computer")
-    app.has_focus("Look at your other computer")
+    app.title(WAIT)
+    app.has_focus(WAIT)
     place = {"type": "folder", "path": GOOGLE_DRIVE}
     assert app.asked("setup.join_start") == {"code": CODE_IN_GROUPS, "place": place, "computer_name": "Desk"}
     app.is_nowhere(CODE_IN_GROUPS)
     app.is_nowhere(CODE)
+
+    app.title(QUESTION)
+    app.has_focus(QUESTION)
+    expect(app.page.locator("h1:focus")).to_have_accessible_description("0 4 8, 2 1 3")
+    app.page.keyboard.press("Enter")
+    app.page.keyboard.press("Enter")
+    app.sees("048 213", "Look at your other computer. If it shows the same number, say yes here and there.")
+    assert app.program.called("setup.join_answer") == []
+    asked = len(app.program.called("setup.join_status"))
+    app.click("Yes, the same number")
+    app.title(THEN_THERE)
+    app.has_focus(THEN_THERE)
+    app.sees("048 213", "Waiting for the other computer …")
+    assert app.asked("setup.join_answer") == {"yes": True, "check": "048 213"}
+    app.asked("setup.join_status", times=asked + 2)
+    app.title(THEN_THERE)
     app.title("Which agents should share the memory?")
     app.click("Not now")
     app.click("Open Mytopus")
@@ -348,19 +377,93 @@ def test_add_this_computer(open_app):
     app.misses("Your recovery kit is not saved yet.")
 
 
-@pytest.mark.parametrize(("answer", "text"), [("refused", "The other computer said no."), ("expired", "This code does not work any more.")])
-def test_the_other_computer_does_not_agree(open_app, answer, text):
+def was_not_added(app):
+    """Says what to do on the other computer, whatever happened there. Then the person can try again with a new code."""
+    app.title("This computer was not added")
+    app.has_focus("This computer was not added")
+    app.misses(app.program.number)
+    app.sees("Maybe somebody else has seen your code. Now go to your other computer:")
+    app.sees("If it still asks, press “No, stop”.", "If you have already said yes there, remove the computer that was added.")
+    app.click("Type in the new code")
+    app.title("Type in the code")
+    app.has_focus("Code from the other computer")
+    expect(app.field("Code from the other computer")).to_have_value("")
+    app.misses("This code does not work any more.")
+
+
+def test_the_numbers_are_different(open_app):
     app = open_app("new")
-    app.program.join_answers = [answer]
     join(app)
-    app.field("Code from the other computer").fill(CODE)
-    app.click("Next")
-    app.title("Look at your other computer")
-    app.sees(text, "Show a new code on the other computer and try again.")
+    use_code(app)
+    app.title(QUESTION)
+    app.click("No, stop")
+    was_not_added(app)
+    assert app.asked("setup.join_answer") == {"yes": False}
+    use_code(app)
+
+
+@pytest.mark.parametrize("before", [[], ["asking"]], ids=["somebody was faster", "no on the other computer"])
+def test_the_other_computer_does_not_agree(open_app, before):
+    app = open_app("new")
+    app.program.join_answers = [*before, "refused"]
+    join(app)
+    use_code(app)
+    was_not_added(app)
+    assert app.program.called("setup.join_answer") == []
+
+
+def test_stop_after_the_yes(open_app):
+    """The other computer shows another number, or it does not ask at all."""
+    app = open_app("new")
+    app.program.join_after_yes = ["waiting"]
+    join(app)
+    use_code(app)
+    app.click("Yes, the same number")
+    app.title(THEN_THERE)
+    app.click("Stop")
+    assert app.asked("setup.join_answer", times=2) == {"yes": False}
+    was_not_added(app)
+
+
+def test_a_yes_that_does_not_arrive(open_app):
+    app = open_app("new")
+    app.expects("setup.join_answer")
+    app.program.errors["setup.join_answer"] = [Problem("busy", "Another program is setting up Mytopus.", "Close it, then try again.")]
+    join(app)
+    use_code(app)
+    app.click("Yes, the same number")
+    app.sees("Another program is setting up Mytopus.")
+    app.title(QUESTION)
+    app.click("Yes, the same number")
+    app.title("Which agents should share the memory?")
+
+
+def test_a_no_beats_a_yes_that_is_on_its_way(open_app):
+    app = open_app("new")
+    app.expects("setup.join_answer")
+    join(app)
+    use_code(app)
+    app.title(QUESTION)
+    app.program.slow["setup.join_answer"] = 0.5
+    app.click("Yes, the same number")
+    app.click("No, stop")
+    app.title("This computer was not added")
+    app.asked("setup.join_answer", times=2)
+    app.settle()
+    app.title("This computer was not added")
+
+
+def test_a_code_that_is_too_old(open_app):
+    app = open_app("new")
+    app.program.join_answers = ["expired"]
+    join(app)
+    use_code(app)
+    text = "This code does not work any more. Show a new code on the other computer and try again."
+    app.title("Type in the code")
     field = app.field("Code from the other computer")
     expect(field).to_have_value("")
     expect(field).to_be_focused()
-    expect(field).to_have_accessible_description(re.compile(f"{re.escape(text)} Show a new code on the other computer and try again.$"))
+    expect(field).to_have_accessible_description(re.compile(f"{re.escape(text)}$"))
 
 
 def test_wrong_code_and_no_connection(open_app):
@@ -376,20 +479,22 @@ def test_wrong_code_and_no_connection(open_app):
     app.click("Next")
     app.sees("Google Drive can't be reached.")
     app.click("Next")
-    app.title("Look at your other computer")
+    app.title(WAIT)
     app.sees("Google Drive is away for a moment.")
-    app.title("Which agents should share the memory?")
+    app.title(QUESTION)
+    app.misses("Google Drive is away for a moment.")
 
 
 def test_stop_waiting(open_app):
     app = open_app("new")
     app.program.join_answers = ["waiting"]
     join(app)
-    app.field("Code from the other computer").fill(CODE)
-    app.click("Next")
-    app.title("Look at your other computer")
+    use_code(app)
     app.click("Cancel")
     app.title("Type in the code")
+    # Now it does not work a second time.
+    app.sees("This code does not work any more.", "Show a new code on the other computer and try again.")
+    assert app.asked("setup.join_answer") == {"yes": False}
     app.click("Back")
     app.title("Where is your copy?")
 
@@ -504,7 +609,7 @@ def test_type_the_code_at_once(open_app):
     expect(app.field("Code from the other computer")).to_have_accessible_description("The code has 25 letters and digits. Here are 4.")
     app.press("Control+a")
     type_and_return(app, CODE)
-    app.title("Look at your other computer")
+    app.title(WAIT)
 
 
 def test_type_the_key_at_once(open_app):

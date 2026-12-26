@@ -387,6 +387,12 @@ impl Page {
         address
     }
 
+    /// Whether nobody has used the newest address yet, and it still works.
+    pub fn is_waiting(&self) -> bool {
+        let code = hold(&self.code);
+        code.as_ref().is_some_and(|one| Instant::now() < one.until)
+    }
+
     /// Answer requests until the program ends.
     pub fn serve(self: &Arc<Self>) {
         thread::scope(|scope| {

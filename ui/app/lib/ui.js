@@ -112,6 +112,18 @@ export const toFirstWrong = (node) => focusOn(node.querySelector('[aria-invalid=
 export const ABOUT_PAGE = 'page-title page-intro';
 
 /**
+ * The title of a step. It takes the focus when the step opens, so that a screen reader starts there. A step with only one
+ * field does that itself, see startInField().
+ */
+export const stepHead = (title, text, focus = true) => [
+  h('h1', { tabindex: -1, id: 'page-title', focus, key: 'title' }, title),
+  text && h('p', { class: 'intro', id: 'page-intro', key: 'intro' }, text),
+];
+
+/** The buttons at the end of a step. */
+export const foot = (...buttons) => h('div', { class: 'step-foot' }, buttons);
+
+/**
  * Begin a step that is little more than one field: in this field, so that the person can type at once. But a keyboard
  * on the screen would cover the explanation, and if the field is further down, the page would jump past it. Then the
  * step begins at its title.

@@ -46,6 +46,9 @@ def test_remove(computers):
 # ---- add one ----
 
 
+QUESTION = "Do both computers show the same number?"
+
+
 def show_code(app):
     """Go to the code. The answer is the code as it is shown."""
     app.link("Add a computer").click()
@@ -60,41 +63,86 @@ def show_code(app):
 
 def test_add_a_computer(computers):
     code = show_code(computers)
-    computers.sees("Type it in there. It works only once.", "Waiting for the other computer …")
+    computers.sees("Type it in there, and let nobody else see it. It works only once.", "Waiting for the other computer …")
     expect(computers.page.get_by_alt_text("The same code as a picture for a camera")).to_be_visible()
 
-    # Nothing is shared before the person has said that the computer is really theirs.
-    computers.title("Is this your computer?")
-    computers.has_focus("Is this your computer?")
-    computers.sees("New laptop", "Say yes only if you see this name on your other computer.")
+    # Nothing is shared before the person has compared the numbers, and nobody does that by pressing Enter once more.
+    computers.title(QUESTION)
+    computers.has_focus(QUESTION)
+    computers.page.keyboard.press("Enter")
+    computers.page.keyboard.press("Enter")
+    computers.sees("048 213", "New laptop wants to share your brain. If you let it in, it can read and change your whole memory.")
+    computers.sees("It can take a minute until the other computer shows its number.")
+    expect(computers.page.locator("h1:focus")).to_have_accessible_description("0 4 8, 2 1 3")  # digit by digit
+    computers.is_nowhere(code)
     assert computers.program.called("computers.add_answer") == []
-    computers.click("Yes, it is mine")
+    computers.click("Yes, let it in")
     computers.news("New laptop is added.")
-    assert computers.asked("computers.add_answer") == {"yes": True}
+    assert computers.asked("computers.add_answer") == {"yes": True, "check": "048 213"}
     computers.title("Computers and recovery")
     expect(card(computers, "New laptop")).to_be_visible()
     computers.is_nowhere(code)
     computers.is_nowhere(code[:5])
 
 
-def test_a_computer_that_is_not_mine(computers):
+def nothing_was_shared(app):
+    app.title("Nothing was shared")
+    app.has_focus("Nothing was shared")
+    app.sees("Maybe somebody else has seen your code. Show a new one, and let nobody else see it.")
+    app.misses(app.program.number)
+    assert len(app.program.computers) == 3
+    app.click("Show a new code")
+    app.title("Code for the other computer")
+
+
+def test_the_numbers_are_different(computers):
+    computers.expects("computers.add_answer")
+    computers.program.errors["computers.add_answer"] = [Problem("offline", "OneDrive is away for a moment.")]
     code = show_code(computers)
-    computers.title("Is this your computer?")
-    computers.click("No")
-    computers.sees("The other computer was not added.", "It got nothing from your memory. The code does not work any more.")
-    computers.has_focus("Add a computer")
+    computers.title(QUESTION)
+    computers.click("No, stop")
+    # It is over here at once, also when the other computer can't hear of it.
+    nothing_was_shared(computers)
     assert computers.asked("computers.add_answer") == {"yes": False}
     computers.is_nowhere(code)
-    computers.click("Show a new code")
-    computers.title("Code for the other computer")
+
+
+def test_no_on_the_other_computer(computers):
+    computers.program.add_answers = [("asking", "New laptop"), ("refused", "New laptop")]
+    show_code(computers)
+    computers.title(QUESTION)
+    nothing_was_shared(computers)
+    assert computers.program.called("computers.add_answer") == []
+
+
+def test_a_yes_counts_for_the_number_on_the_screen(computers):
+    """Another number comes in just when the person says yes to the one that they have compared."""
+    computers.expects("computers.add_answer")
+    show_code(computers)
+    computers.title(QUESTION)
+    computers.hold_the_clock()
+    computers.page.clock.run_for(1000)
+    computers.program.number = "777 000"
+    computers.click("Yes, let it in")
+    computers.sees("This is not the number that is shown now.", "048 213")
+    computers.page.clock.run_for(2000)
+    computers.sees("777 000", "Compare the numbers on both computers once more.")
+    computers.has_focus(QUESTION)
+    computers.page.clock.run_for(1000)
+    computers.click("Yes, let it in")
+    computers.news("New laptop is added.")
+    assert computers.asked("computers.add_answer") == {"yes": True, "check": "777 000"}
 
 
 def test_a_code_that_was_not_used(computers):
     computers.program.add_answers = [("expired", None)]
     code = show_code(computers)
-    computers.sees("The code does not work any more.", "It was not used in time. Show a new one.")
+    computers.title("The code does not work any more")
+    computers.has_focus("The code does not work any more")
+    computers.sees("It was not used in time.")
     computers.is_nowhere(code)
-    expect(computers.button("Show a new code")).to_be_visible()
+    computers.click("Show a new code")
+    computers.title("Code for the other computer")
 
 
 def test_leaving_stops_the_question(computers):
@@ -121,12 +169,12 @@ def test_no_connection_for_a_moment(computers):
     computers.click("Show the code")
     computers.title("Code for the other computer")
     computers.sees("OneDrive is away for a moment.")
-    computers.title("Is this your computer?")
+    computers.title(QUESTION)
     computers.misses("OneDrive is away for a moment.")
-    computers.click("Yes, it is mine")
+    computers.click("Yes, let it in")
     computers.sees("OneDrive is away again.")
-    computers.title("Is this your computer?")
-    computers.click("Yes, it is mine")
+    computers.title(QUESTION)
+    computers.click("Yes, let it in")
     computers.news("New laptop is added.")
 
 

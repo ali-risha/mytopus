@@ -234,7 +234,8 @@ METHODS = {
         {"code": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},
         {},
     ),
-    "setup.join_status": ({}, {"state": OneOf("waiting", "ready", "refused", "expired")}),
+    "setup.join_status": ({}, {"state": OneOf("waiting", "asking", "ready", "refused", "expired"), "check": Maybe(TEXT)}),
+    "setup.join_answer": ({"yes": YES_NO, "check": Optional(TEXT)}, {}),
     "items.list": (
         {
             "area": Optional(TEXT),
@@ -368,8 +369,11 @@ METHODS = {
     "chats.bring_in": ({}, {"added": NUMBER}),
     "computers.list": ({}, {"computers": [COMPUTER]}),
     "computers.add_start": ({}, {"code": TEXT, "qr": TEXT, "until": NUMBER}),
-    "computers.add_status": ({}, {"state": OneOf("waiting", "asking", "done", "expired"), "name": Maybe(TEXT)}),
-    "computers.add_answer": ({"yes": YES_NO}, {}),
+    "computers.add_status": (
+        {},
+        {"state": OneOf("waiting", "asking", "done", "refused", "expired"), "name": Maybe(TEXT), "check": Maybe(TEXT)},
+    ),
+    "computers.add_answer": ({"yes": YES_NO, "check": Optional(TEXT)}, {}),
     "computers.remove": ({"id": TEXT}, {}),
     "recovery.new": ({}, {"kit": KIT}),
     "recovery.confirm": ({"typed": TEXT}, {}),
