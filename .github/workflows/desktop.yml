@@ -1,0 +1,325 @@
+# Tests the desktop app and builds what people download to install it.
+#
+# By hand: Actions > Installers > Run workflow. The files are at the bottom of the page of that run
+# for a week. release.yml uses this too, so nothing that was built earlier may get in here: no caches.
+
+name: Installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Windows
+        type: boolean
+        default: true
+      linux:
+        description: Linux
+        type: boolean
+        default: true
+      mac:
+        description: Mac (ten times the price per minute, as long as the repository is private)
+        type: boolean
+        default: false
+  workflow_call:
+    # Under these numbers, GitHub keeps the files. What is behind a number never changes.
+    outputs:
+      windows:
+        value: ${{ jobs.windows.outputs.files }}
+      linux:
+        value: ${{ jobs.linux.outputs.files }}
+      mac:
+        value: ${{ jobs.mac.outputs.files }}
+
+permissions:
+  contents: read
+
+cache-mode: none
+
+concurrency:
+  group: installers-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Never the keychain of the system.
+  MYTOPUS_KEYSTORE: file
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  TAURI_CLI: https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1
+
+jobs:
+  # As long as there is no desktop app, there is nothing to do.
+  look:
+    name: Is there an app?
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.look.outputs.app }}
+    steps:
+      - &code
+        name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for it
+        id: look
+        run: |
+          if [ -f desktop/Cargo.toml ]; then
+            echo 'app=yes' >>"$GITHUB_OUTPUT"
+          else
+            echo '::notice::There is no desktop app yet, so there is nothing to build.'
+          fi
+
+  windows:
+    name: Windows
+    needs: look
+    if: needs.look.outputs.app == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.windows)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      files: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - *code
+
+      - &rust
+        name: Install the Rust version of rust-toolchain.toml
+        run: |
+          rustup set profile minimal
+          rustup toolchain install --no-self-update
+
+      - name: Get the command line tool of Tauri
+        env:
+          CHECKSUM: b4ecddd30c3150e0c9ca829a2b65d8c56e03adfb94bb9bb2437cafb2c0b32f3c
+        run: |
+          scripts/download.sh "$TAURI_CLI/cargo-tauri-x86_64-pc-windows-msvc.zip" "$CHECKSUM" "$RUNNER_TEMP/tauri/tauri.zip"
+          unzip -q "$RUNNER_TEMP/tauri/tauri.zip" -d "$RUNNER_TEMP/tauri"
+          echo "$RUNNER_TEMP/tauri" >>"$GITHUB_PATH"
+
+      - name: Clippy and tests
+        working-directory: desktop
+        run: |
+          cargo xtask prepare
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Build the app
+        working-directory: desktop
+        run: cargo tauri build --no-bundle -- --locked
+
+      # SIGNING FOR WINDOWS, PART 1 OF 2
+      # Nothing is signed yet, so Windows warns everybody who starts the installer. SignPath signs
+      # open-source programs for free (https://signpath.org). Here is the place for the programs in
+      # the installer: desktop/target/release/mytopus-desktop.exe and desktop/binaries/mytopus-*.exe.
+      # Upload them, let signpath/github-action-submit-signing-request sign them, and put them back.
+      # Its token belongs into the secrets of an environment that only tags can use, never in here.
+
+      - name: Make the installer
+        working-directory: desktop
+        run: |
+          cargo tauri bundle --no-binary-patching
+          mkdir ../files
+          cp target/release/bundle/nsis/*-setup.exe ../files/Mytopus-Windows.exe
+
+      # SIGNING FOR WINDOWS, PART 2 OF 2
+      # The same with files/Mytopus-Windows.exe.
+
+      - name: Keep the installer
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Installer for Windows
+          path: files
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Install it, start it and remove it again
+        shell: pwsh
+        run: |
+          $folder = "$env:RUNNER_TEMP\Mytopus"
+          Start-Process -Wait files\Mytopus-Windows.exe '/S', "/D=$folder"
+          & "$folder\mytopus.exe" --version
+          $app = Start-Process -PassThru "$folder\mytopus-desktop.exe"
+          if ($app.WaitForExit(20000)) { throw "The app ended by itself after a moment, with $($app.ExitCode)." }
+          Stop-Process $app
+          Start-Process -Wait "$folder\uninstall.exe" '/S'
+          if (Test-Path $folder) { throw "Something is left: $(Get-ChildItem $folder -Recurse)" }
+
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      # Through its real window. Only an app for developers lets a test look into its page.
+      - name: Tests of the whole app
+        working-directory: desktop
+        run: |
+          cargo build --locked
+          python -m pip install --quiet --disable-pip-version-check --only-binary=:all: -r ../ui/tests/requirements.txt
+          python -m pytest tests -rs | tee "$RUNNER_TEMP/app.log"
+          if grep '^SKIPPED' "$RUNNER_TEMP/app.log"; then
+            echo '::error::A test was skipped, but here all of them have to run.'
+            exit 1
+          fi
+
+  linux:
+    name: Linux
+    needs: look
+    if: needs.look.outputs.app == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.linux)
+    # The app runs on this Linux and all newer ones, so this is the oldest that there is. GitHub
+    # removes it in April 2027.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      files: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - *code
+      - *rust
+
+      - name: Install the libraries for windows and icons
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libdbus-1-dev libssl-dev xdg-utils
+
+      - name: Get the command line tool of Tauri
+        env:
+          CHECKSUM: a7ce5f42f83c7c6d943b64497969a36d496ca7a10f5be1c4e231e4c29684a245
+        run: |
+          scripts/download.sh "$TAURI_CLI/cargo-tauri-x86_64-unknown-linux-gnu.tgz" "$CHECKSUM" "$RUNNER_TEMP/tauri/tauri.tgz"
+          tar -xzf "$RUNNER_TEMP/tauri/tauri.tgz" -C "$RUNNER_TEMP/tauri"
+          echo "$RUNNER_TEMP/tauri" >>"$GITHUB_PATH"
+
+      # Parts of these end up in the AppImage. Tauri would download them without checking them.
+      - name: Get the tools for the AppImage
+        env:
+          APPRUN: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
+          LINUXDEPLOY: 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
+          RUNTIME: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        run: |
+          tauri=https://github.com/tauri-apps/binary-releases/releases/download
+          tools=desktop/target/.tauri
+          scripts/download.sh "$tauri/apprun-old/AppRun-x86_64" "$APPRUN" "$tools/AppRun-x86_64"
+          scripts/download.sh "$tauri/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$LINUXDEPLOY" \
+            "$tools/linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage"
+          chmod +x "$tools"/AppRun-* "$tools"/*/*.AppImage
+          scripts/download.sh https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+            "$RUNTIME" "$RUNNER_TEMP/appimage-runtime"
+
+      # With the settings of the finished app, so that the libraries are built only once.
+      - name: Clippy and tests
+        working-directory: desktop
+        run: |
+          cargo xtask prepare
+          cargo clippy --workspace --all-targets --release --locked -- -D warnings
+          cargo test --workspace --release --locked
+
+      - name: Build the app and its packages
+        working-directory: desktop
+        env:
+          LDAI_RUNTIME_FILE: ${{ runner.temp }}/appimage-runtime
+          # So that Tauri can't download any other tool that nobody has checked.
+          TAURI_BUNDLER_TOOLS_GITHUB_MIRROR: https://blocked.invalid
+        run: |
+          cargo tauri build -- --locked
+          mkdir ../files
+          cp target/release/bundle/deb/*.deb ../files/Mytopus-Linux.deb
+          cp target/release/bundle/appimage/*.AppImage ../files/Mytopus-Linux.AppImage
+
+      - name: Keep the packages
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Packages for Linux
+          path: files
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Install the package, and start the app from both
+        run: |
+          starts() {
+            local code=0
+            timeout 20 xvfb-run --auto-servernum dbus-run-session -- "$@" || code=$?
+            if [ "$code" -ne 124 ]; then
+              echo "::error::$1 ended by itself after a moment, with $code."
+              exit 1
+            fi
+          }
+          sudo apt-get install --yes ./files/Mytopus-Linux.deb
+          mytopus --version
+          starts mytopus-desktop
+          starts files/Mytopus-Linux.AppImage --appimage-extract-and-run
+
+  mac:
+    name: Mac
+    needs: look
+    if: needs.look.outputs.app == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.mac)
+    runs-on: macos-26
+    timeout-minutes: 75
+    outputs:
+      files: ${{ steps.keep.outputs.artifact-id }}
+    env:
+      # The oldest macOS that the app is for, as in desktop/tauri.conf.json.
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - *code
+      - *rust
+
+      - name: Get the command line tool of Tauri
+        env:
+          CHECKSUM: 226c0e0983c7f94df459997f673a8a118c63771b0175f6acf5a21b9307f2f468
+        run: |
+          scripts/download.sh "$TAURI_CLI/cargo-tauri-aarch64-apple-darwin.zip" "$CHECKSUM" "$RUNNER_TEMP/tauri/tauri.zip"
+          unzip -q "$RUNNER_TEMP/tauri/tauri.zip" -d "$RUNNER_TEMP/tauri"
+          echo "$RUNNER_TEMP/tauri" >>"$GITHUB_PATH"
+
+      - name: Clippy and tests
+        working-directory: desktop
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo xtask prepare --target universal-apple-darwin
+          cargo clippy --workspace --all-targets --release --locked --target aarch64-apple-darwin -- -D warnings
+          cargo test --workspace --release --locked --target aarch64-apple-darwin
+
+      # SIGNING FOR MAC
+      # The app isn't signed by a known developer yet, so a Mac refuses to open it at first. With a
+      # paid Apple account, Tauri signs it and has it checked by Apple in this step, as soon as it
+      # gets the variables from https://v2.tauri.app/distribute/sign/macos/ as `env`. They belong into
+      # the secrets of an environment that only tags can use, never in here.
+      - name: Build the app and its disk image
+        working-directory: desktop
+        run: |
+          cargo tauri build --target universal-apple-darwin -- --locked
+          mkdir ../files
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg ../files/Mytopus-Mac.dmg
+
+      - name: Keep the disk image
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk image for Mac
+          path: files
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Open the disk image and start the app
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" files/Mytopus-Mac.dmg
+          app="$RUNNER_TEMP/image/Mytopus.app"
+          codesign --verify --deep --strict "$app"
+          for program in mytopus mytopus-desktop; do
+            lipo "$app/Contents/MacOS/$program" -verify_arch arm64 x86_64
+          done
+          "$app/Contents/MacOS/mytopus" --version
+          "$app/Contents/MacOS/mytopus-desktop" &
+          sleep 20
+          if ! kill $!; then
+            echo '::error::The app ended by itself after a moment.'
+            exit 1
+          fi

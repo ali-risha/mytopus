@@ -347,9 +347,9 @@ function focusStops() {
 
 /** If the control with the focus is gone, the next one gets it. Otherwise a keyboard user would start at the top again. */
 function keepFocus(stops) {
-  if (!stops || document.activeElement === stops.active) return;
+  if (!stops) return;
   if (isSeen(stops.active)) {
-    stops.active.focus({ preventScroll: true });
+    if (document.activeElement !== stops.active) stops.active.focus({ preventScroll: true });
     return;
   }
   const { all, index, area } = stops;

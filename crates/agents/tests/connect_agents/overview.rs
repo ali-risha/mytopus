@@ -234,11 +234,16 @@ fn looking_through_a_large_computer_is_quick() {
         computer.write(&format!("{skill}/SKILL.md"), "---\nname: x\n---\n");
         computer.write(&format!("{skill}/data.bin"), vec![0; 100_000]);
     }
-    let start = Instant::now();
-    let found = computer.find("claude-code");
-    let time = start.elapsed();
-    assert_eq!(found.len(), 40 * 10 + 40);
-    // Even a slow computer that does ten other things needs much less than this.
+    // Windows can take half a minute to open files that an unknown program, such as this test, has
+    // just written, whoever reads them. So the first look does not count.
+    assert_eq!(computer.find("claude-code").len(), 40 * 10 + 40);
+    let look = |_| {
+        let start = Instant::now();
+        computer.find("claude-code");
+        start.elapsed()
+    };
+    // The fastest one, because the computer may be busy with something else for a moment.
+    let time = (0..3).map(look).min().unwrap();
     assert!(time < Duration::from_secs(10), "{time:?}");
 }
 

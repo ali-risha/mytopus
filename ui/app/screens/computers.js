@@ -57,7 +57,7 @@ export class Computers extends Screen {
       h(
         'div',
         null,
-        h('h3', null, theirs(name), ' ', isThis && h('span', { class: 'flag calm' }, t('computers.this'))),
+        h('h2', null, theirs(name), ' ', isThis && h('span', { class: 'flag calm' }, t('computers.this'))),
         h(
           'p',
           { class: 'meta' },

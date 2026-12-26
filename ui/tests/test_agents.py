@@ -36,6 +36,36 @@ def test_list(agents):
     agents.sees("dsh")
 
 
+def test_the_folder_for_other_agents(agents):
+    """It can be connected before the folder is there."""
+    offer = card(agents, "Other agents")
+    expect(offer).to_contain_text("Not connected")
+    expect(offer).to_contain_text("It only helps if they read the folder .agents in your home folder.")
+    expect(agents.page.locator("section", has_text="Found on this computer").filter(has=offer)).to_have_count(0)
+    agents.link("Connect: Other agents").click()
+    agents.title("Other agents")
+    expect(agents.page.locator(".plan > li")).to_have_count(2)
+    agents.click("Connect")
+    agents.news("Connected: Other agents")
+    assert agents.asked("agents.connect")["id"] == "general"
+    agents.go("#/agents")
+    connected = agents.page.locator("section").filter(has=agents.page.get_by_role("heading", name="Connected", exact=True))
+    expect(connected.get_by_role("link", name="Other agents")).to_be_visible()
+    expect(card(agents, "Other agents")).to_have_count(1)
+
+
+def test_the_folder_for_other_agents_is_there(open_app):
+    """Only the person knows whether it is of any use, so it is not among the programs that were found."""
+
+    def prepare(app):
+        next(one for one in app.program.agents if one["id"] == "general")["installed"] = True
+
+    app = open_app(path="#/agents", prepare=prepare)
+    found = app.page.locator("section").filter(has=app.page.get_by_role("heading", name="Found on this computer"))
+    expect(found.get_by_role("heading", level=3)).to_have_text(["Antigravity"])
+    expect(app.link("Connect: Other agents")).to_be_visible()
+
+
 def test_connect(agents):
     agents.link("Connect: Antigravity").click()
     agents.title("Antigravity")
@@ -53,7 +83,7 @@ def test_connect(agents):
     expect(plan).to_have_count(3)
     agents.program.connect_notes = ["Start Antigravity again, then it can use your memory."]
     agents.click("Connect")
-    agents.news("Antigravity is ready.")
+    agents.news("Connected: Antigravity")
     agents.sees("Start Antigravity again, then it can use your memory.")
     request = agents.asked("agents.connect")
     assert (request["id"], request["options"]) == ("antigravity", {**ALL, "skills": False})
@@ -74,7 +104,7 @@ def test_nothing_is_written_that_was_not_shown(agents):
     agents.sees("The files of this agent changed in the meantime.", "NEW.md")
     assert not agent["connected"]
     agents.click("Connect")
-    agents.news("Antigravity is ready.")
+    agents.news("Connected: Antigravity")
 
 
 def test_the_button_waits_for_the_new_preview(agents):
@@ -96,7 +126,7 @@ def test_change_what_it_gets(agents):
     expect(agents.button("Make these changes")).to_have_count(0)
     agents.field("Its own extras").uncheck()
     agents.click("Make these changes")
-    agents.news("Codex is ready.")
+    agents.news("Saved: Codex")
     assert agents.asked("agents.connect")["options"] == {**ALL, "extras": False}
 
 
@@ -104,7 +134,7 @@ def test_files_that_are_not_up_to_date(agents):
     open_agent(agents, "Hermes")
     expect(agents.page.locator(".plan > li")).to_have_count(4)
     agents.click("Make these changes")
-    agents.news("Hermes is ready.")
+    agents.news("Saved: Hermes")
     expect(agents.button("Make these changes")).to_have_count(0)
 
 
@@ -137,7 +167,7 @@ def test_disconnect(agents):
     agents.fold("RULES.md").click()
     expect(agents.page.locator(".plan li.gone .line").filter(has_text="mytopus start")).to_be_visible()
     agents.click("Disconnect")
-    agents.news("Codex is disconnected.")
+    agents.news("Disconnected: Codex")
     assert agents.asked("agents.disconnect")["id"] == "codex"
     agents.sees("Choose what it gets and look at what changes. Then connect it.")
 
@@ -187,14 +217,18 @@ def test_no_agents(open_app):
 
     app = open_app("empty", "#/agents", prepare=prepare)
     app.sees("No agents were found on this computer", "Install one, for example Claude Code or Codex. Then it shows up here.")
+    expect(app.link("Connect: Other agents")).to_be_visible()
     expect(app.page.get_by_text("Passwords for your connections")).to_have_count(0)
 
 
 def test_an_unknown_agent(agents):
     agents.go("#/agents/no-such-agent")
-    agents.sees("This agent is not on this computer.")
+    agents.title("This agent is not on this computer.")
     agents.link("Agents").last.click()
     agents.title("Agents")
+    agents.go("#/agents/other-1")  # it was connected by hand and has no page of its own
+    agents.title("Agents")
+    expect(card(agents, "Kitchen helper")).to_be_visible()
 
 
 # ---- agents that Mytopus does not know ----

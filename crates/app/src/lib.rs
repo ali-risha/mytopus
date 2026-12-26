@@ -14,6 +14,7 @@ mod config;
 mod copy;
 mod error;
 mod export;
+mod history;
 mod items;
 mod kit;
 mod place;
@@ -305,6 +306,7 @@ impl Inner {
             "agents.preview" => ask(params, |p| self.agents_preview(p)),
             "agents.connect" => ask(params, |p| self.agents_connect(p)),
             "agents.disconnect" => ask(params, |p| self.agents_disconnect(p)),
+            "agents.disconnect_all" => ask(params, |Empty {}| self.agents_disconnect_all()),
             "agents.look" => ask(params, |p: OneId| self.agents_look(&p.id)),
             "agents.bring_in" => ask(params, |p| self.agents_bring_in(p)),
             "agents.other" => ask(params, |p| self.agents_other(p)),

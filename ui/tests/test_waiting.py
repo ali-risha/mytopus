@@ -122,7 +122,7 @@ def test_until_nothing_is_left(waiting):
         waiting.click("OK, use it")
         waiting.news(f"Now in use: {title}")
     is_shown(waiting, "Opening hours")
-    waiting.click("Use version 1")
+    waiting.click("Use this one: version 1")
     waiting.sees("Nothing is left to decide")
     expect(waiting.page.locator("nav .badge")).to_have_count(0)
     waiting.link("Back to Home").click()
@@ -201,7 +201,7 @@ def test_all_files_are_shown(waiting):
 
 
 def test_something_new_does_not_take_the_place(waiting):
-    waiting.click("Use version 1")
+    waiting.click("Use this one: version 1")
     is_shown(waiting, "Check a page")
     waiting.go("#/waiting")
     is_shown(waiting, "Check a page")
@@ -271,7 +271,7 @@ def test_choose_a_version(waiting):
     cards.nth(0).locator("summary").click()
     expect(cards.nth(0).locator("li.add .line")).to_have_text(["Monday to Friday, 7:00 to 18:30.", "Saturday, 7:00 to 13:00."])
     version = waiting.program.items[waiting.item("Opening hours")]["choice"][0]
-    waiting.click("Use version 1")
+    waiting.click("Use this one: version 1")
     waiting.news("Decided: Opening hours")
     assert waiting.asked("waiting.choose") == {"id": waiting.item("Opening hours"), "version": version}
 
@@ -298,7 +298,7 @@ def test_three_versions(waiting):
     waiting.go(f"#/waiting/{one}")
     is_shown(waiting, "Phone number")
     waiting.sees("This was changed in 3 places at the same time")
-    expect(waiting.button(re.compile("Use version"), exact=False)).to_have_count(3)
+    expect(waiting.button(re.compile("Use this one: version"), exact=False)).to_have_count(3)
 
 
 def test_in_a_narrow_window(open_app):

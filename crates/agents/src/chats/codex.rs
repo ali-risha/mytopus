@@ -78,23 +78,22 @@ impl ChatReader for Codex {
             }
         }
         let titles = titles(&base);
-        let chats = newest.into_values().filter_map(|rollout| {
+        let newest: Vec<_> = newest.into_values().collect();
+        Ok(files::find(&newest, |rollout| {
             let mut chat = files::chat(&rollout.chat, &rollout.path)?;
-            if meta(&base, &rollout.path).is_some_and(|meta| !is_own(&meta)) {
-                return None;
-            }
             if let Some(title) = titles.get(&rollout.chat) {
                 let title = files::fingerprint(title.as_bytes());
                 chat.stamp = format!("{}-{title}", chat.stamp);
             }
-            Some(chat)
-        });
-        Ok(chats.collect())
+            let is_own = meta(&chat.path).is_none_or(|meta| is_own(&meta));
+            is_own.then_some(chat)
+        }))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
         let base = machine.dir("CODEX_HOME", ".codex");
         let path = present_form(&chat.path);
+        files::check(&base, &path)?;
         let mut reading = Reading {
             chat: Builder::new(AGENT, &chat.session),
             line: 0,
@@ -201,9 +200,9 @@ fn present_form(path: &Path) -> PathBuf {
     }
 }
 
-/// What the first line of a file says about the chat.
-fn meta(base: &Path, path: &Path) -> Option<Value> {
-    let line = lines::first(base, path)?;
+/// What the first line of a file says about the chat. The way to the file must have been checked.
+fn meta(path: &Path) -> Option<Value> {
+    let line = lines::first(path)?;
     match text_at(&line, "/type") {
         Some("session_meta") => line.get("payload").cloned(),
         _ => None,
@@ -242,7 +241,7 @@ fn beginnings(base: &Path, path: &Path) -> Vec<Beginning> {
     let mut known = None;
     let mut current = path.to_path_buf();
     while found.len() < MOST_BEGINNINGS
-        && let Some(meta) = meta(base, &current)
+        && let Some(meta) = meta(&current)
         && let Some(id) = text_at(&meta, "/history_base/thread_id")
         && let Some(end) = meta
             .pointer("/history_base/end_ordinal_exclusive")

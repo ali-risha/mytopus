@@ -73,6 +73,13 @@ impl Home {
         connection
     }
 
+    /// Makes it look as if the agent is in the middle of a change to one of its databases. The
+    /// change ends when the returned file is removed.
+    pub fn start_change(&self, database: &str) -> PathBuf {
+        let journal = [0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7];
+        self.write(&format!("{database}-journal"), journal)
+    }
+
     /// Everything in the home folder.
     pub fn files(&self) -> Files {
         let mut files = Files::new();

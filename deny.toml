@@ -1,0 +1,85 @@
+# Rules for the libraries Mytopus is built from. `cargo deny check` reads them,
+# the automatic tests run it, and so does `scripts/check`.
+#
+# The same file counts for the command program (this folder) and for the desktop
+# app (`desktop/`), because cargo-deny looks for it in the folders above, too.
+#
+# Settings: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+
+[graph]
+# Only the systems Mytopus is built for. Libraries that are only needed on other
+# systems never get into a program we hand out.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+# Known security problems, from the database of the Rust community (RustSec).
+[advisories]
+# A version that its author has withdrawn is broken or dangerous more often than not.
+yanked = "deny"
+# Memory errors count wherever they are, not only in the libraries we chose ourselves.
+unsound = "all"
+# "Nobody looks after this any more" counts for the libraries we chose ourselves.
+# What those use in turn can only be changed by their authors.
+unmaintained = "workspace"
+# Each entry needs the number of the notice, a reason and a date on which we look
+# at it again:
+#   { id = "RUSTSEC-0000-0000", reason = "why it can't hurt Mytopus", expiry = "2027-01-31" }
+ignore = []
+
+# Only licences that let everybody use, change and pass on Mytopus freely.
+[licenses]
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+# Other licences only for the libraries that need them, with the reason.
+exceptions = [
+    # The list of the certificate authorities that Mozilla trusts, needed for every
+    # https connection. It is data, not code, and the licence allows any use.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # Tauri, which the desktop app is built with, needs these five. Whoever changes
+    # them has to publish the changes. We use them exactly as they are.
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+]
+# Libraries that are only used for building and testing have to follow the rules, too.
+include-dev = true
+include-build = true
+# The lists above are rules for both workspaces, not an inventory of one: it is no
+# mistake when one of them doesn't need an entry.
+unused-allowed-license = "allow"
+unused-license-exception = "allow"
+
+[bans]
+# Two versions of the same library make the program bigger, but break nothing.
+multiple-versions = "warn"
+# `version = "*"` would take any version, however different it is.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+# Everything has to come from crates.io, nothing straight from somebody's repository.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

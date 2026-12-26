@@ -5,7 +5,9 @@ use std::collections::btree_map::Entry as Place;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Read};
+use std::panic::resume_unwind;
 use std::path::{Component, Path, PathBuf};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -16,6 +18,8 @@ use crate::{AgentError, ChatRef};
 const MOST_ENTRIES: usize = 200_000;
 /// Longest id of a chat, in characters. Real ones have about 40.
 const LONGEST_SESSION: usize = 200;
+/// Most threads that look at files at the same time.
+const MOST_THREADS: usize = 8;
 
 /// Something in a folder.
 #[derive(Debug)]
@@ -123,6 +127,32 @@ pub fn newest(chats: Vec<ChatRef>) -> Vec<ChatRef> {
     newest.into_values().collect()
 }
 
+/// Looks for something in many places, usually one per chat, and returns what is there in the same
+/// order. Each look asks the disk a few times, and a virus scanner may check each file first. With
+/// thousands of chats that would take far too long one after the other, so several threads share
+/// the work.
+pub fn find<T: Sync, R: Send>(places: &[T], look: impl Fn(&T) -> Option<R> + Sync) -> Vec<R> {
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    let share = places.len().div_ceil(threads.min(MOST_THREADS)).max(1);
+    let look = &|share: &[T]| share.iter().filter_map(&look).collect::<Vec<R>>();
+    thread::scope(|scope| {
+        let start = |share| {
+            let thread = thread::Builder::new().spawn_scoped(scope, move || look(share));
+            (share, thread)
+        };
+        // All of them have to be started before the first one is waited for.
+        let threads: Vec<_> = places.chunks(share).map(start).collect();
+        let found = threads
+            .into_iter()
+            .flat_map(|(share, thread)| match thread {
+                Ok(thread) => thread.join().unwrap_or_else(|panic| resume_unwind(panic)),
+                // The computer can't start one more thread.
+                Err(_) => look(share),
+            });
+        found.collect()
+    })
+}
+
 /// A chat that has a file of its own, or nothing if that file is empty or the name can't be right.
 pub fn chat(session: &str, path: &Path) -> Option<ChatRef> {
     if !is_session(session) {
@@ -149,7 +179,8 @@ pub fn changed(path: &Path) -> Option<SystemTime> {
     fs::symlink_metadata(path).ok()?.modified().ok()
 }
 
-fn stamp_of(data: &Metadata) -> String {
+/// The same as [`stamp`] for a file that was just looked at.
+pub fn stamp_of(data: &Metadata) -> String {
     let changed = data
         .modified()
         .ok()
@@ -175,18 +206,29 @@ pub fn open(base: &Path, path: &Path) -> Result<File, AgentError> {
 }
 
 /// Checks a file as [`open`] does, without opening it.
-pub fn check(base: &Path, path: &Path) -> Result<Metadata, AgentError> {
+pub fn check(base: &Path, path: &Path) -> Result<(), AgentError> {
+    check_way(base, path)?;
+    check_file(path).map(|_| ())
+}
+
+/// Checks the way from the agent's folder `base` to a file, but not the file itself.
+pub fn check_way(base: &Path, path: &Path) -> Result<(), AgentError> {
     let outside = || unknown(path, "it is not in the agent's folder");
     let way = path.strip_prefix(base).map_err(|_| outside())?;
-    let mut current = base.to_path_buf();
-    let mut data = look(&current)?;
+    let mut folder = base.to_path_buf();
     for part in way.components() {
         let Component::Normal(name) = part else {
             return Err(outside());
         };
-        current.push(name);
-        data = look(&current)?;
+        look(&folder)?;
+        folder.push(name);
     }
+    Ok(())
+}
+
+/// Checks that something is a normal file, and not a link to one.
+pub fn check_file(path: &Path) -> Result<Metadata, AgentError> {
+    let data = look(path)?;
     if !data.is_file() {
         return Err(unknown(path, "it is not a file"));
     }
@@ -395,6 +437,16 @@ mod tests {
             ];
             let wanted = [made_up("a", &new), made_up("b", &old)];
             assert_eq!(newest(chats), wanted, "{first:?} {second:?}");
+        }
+    }
+
+    #[test]
+    fn everything_is_found_in_the_same_order() {
+        for count in [0, 1, 7, 8, 9, 1_000] {
+            let places: Vec<u32> = (0..count).collect();
+            let look = |place: &u32| (place % 3 > 0).then(|| place * 2);
+            let expected: Vec<u32> = places.iter().filter_map(look).collect();
+            assert_eq!(find(&places, look), expected, "{count}");
         }
     }
 

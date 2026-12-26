@@ -1,0 +1,254 @@
+# The automatic tests. `scripts/check.ps1` and `scripts/check.sh` run the same on your computer.
+#
+# While the repository is private, every started minute of every job costs money (December 2026:
+# Linux 0.6 cents, Windows 1 cent, Mac 6.2 cents), and 12 dollars a month are free. That is why
+# Linux goes first and the others only start if it is fine, and why a Mac is not used for every push.
+# Public repositories don't pay anything.
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    # Texts don't need tests. Only docs/app-api.md does: the tests of the screens compare it with
+    # the program.
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/**'
+      - docs/app-api.md
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: What should be tested?
+        type: choice
+        options:
+          - Mac
+          - Everything
+        default: Mac
+  # release.yml runs all of this before it builds anything.
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push makes the older run pointless. Runs that were started by hand don't stop the others.
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Also on Windows, because this one stops at the first command that fails.
+    shell: bash
+
+env:
+  # Never the keychain of the system.
+  MYTOPUS_KEYSTORE: file
+  CARGO_TERM_COLOR: always
+  # Smaller and faster to build. Nobody looks into these programs with a debugger.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  linux:
+    name: Linux
+    if: inputs.systems != 'Mac'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - &code
+        name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - &rust
+        name: Install the Rust version of rust-toolchain.toml
+        run: |
+          rustup set profile minimal
+          rustup toolchain install --no-self-update
+
+      # The libraries we use, already built. Only runs on main save them (see below), so nothing from
+      # a pull request can get in there. If you change `env` or `runs-on`, raise the number in the key.
+      - &fetch-libraries
+        name: Fetch the built libraries
+        id: libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &built-libraries |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Format of the desktop app
+        if: hashFiles('desktop/Cargo.toml') != ''
+        run: cargo fmt --manifest-path desktop/Cargo.toml --check
+
+      - &clippy
+        name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - &build-tests
+        name: Build the tests
+        id: build
+        run: cargo test --workspace --locked --no-run
+
+      - name: Get rclone, which plays the servers in the tests of the storage
+        env:
+          VERSION: 1.76.1
+          CHECKSUM: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+        run: |
+          scripts/download.sh "https://github.com/rclone/rclone/releases/download/v$VERSION/rclone-v$VERSION-linux-amd64.zip" \
+            "$CHECKSUM" "$RUNNER_TEMP/rclone/rclone.zip"
+          unzip -q -j "$RUNNER_TEMP/rclone/rclone.zip" '*/rclone' -d "$RUNNER_TEMP/rclone"
+
+      - name: Tests, also with real servers
+        env:
+          MYTOPUS_TEST_RCLONE: ${{ runner.temp }}/rclone/rclone
+          MYTOPUS_TEST_SFTP_SERVER: /usr/lib/openssh/sftp-server
+        run: |
+          cargo test --workspace --locked --no-fail-fast -- --show-output | tee "$RUNNER_TEMP/tests.log"
+          if grep 'skipped, because' "$RUNNER_TEMP/tests.log"; then
+            echo '::error::A test was skipped, but here all of them have to run.'
+            exit 1
+          fi
+
+      # Our own crates change with every push, so they would only take up space.
+      - &drop-own-crates
+        name: Remove everything but the libraries
+        id: only-libraries
+        if: >-
+          always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success' &&
+          steps.libraries.outputs.cache-hit != 'true'
+        run: cargo clean --workspace
+
+      - &save-libraries
+        name: Save the built libraries for the next runs
+        if: always() && steps.only-libraries.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *built-libraries
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+
+  windows:
+    name: Windows
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - *code
+      - *rust
+      - *fetch-libraries
+      - *clippy
+      - *build-tests
+      - &tests
+        name: Tests
+        run: cargo test --workspace --locked --no-fail-fast
+      - *drop-own-crates
+      - *save-libraries
+
+  mac:
+    name: Mac
+    needs: linux
+    # By hand, for releases, and for pull requests as soon as the repository is public.
+    if: >-
+      ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)) }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      MYTOPUS_TEST_SFTP_SERVER: /usr/libexec/sftp-server
+    steps:
+      - *code
+      - *rust
+      - *fetch-libraries
+      - *clippy
+      - *build-tests
+      - *tests
+      - *drop-own-crates
+      - *save-libraries
+
+  # Clicks through the screens in a real browser, with a pretend program and with the real one.
+  screens:
+    name: Screens
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    cache-mode: read
+    steps:
+      - *code
+      - *rust
+      - *fetch-libraries
+
+      # The tests that need the program are skipped without it, so make sure that it is there.
+      - name: Build the program for the tests
+        run: |
+          cargo build --workspace --example try_the_screens --locked
+          test -x target/debug/examples/try_the_screens
+
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install the browser and what the tests need
+        run: |
+          python -m pip install --quiet --disable-pip-version-check --only-binary=:all: -r ui/tests/requirements.txt
+          python -m playwright install --only-shell chromium
+
+      - name: Get axe-core, which checks whether everybody can use the screens
+        env:
+          VERSION: 4.14.1
+          CHECKSUM: e6b0ce02b84d892e2e33e403485e7f3d6c29e2be6df65daf44d89ba564139745
+        run: |
+          scripts/download.sh "https://registry.npmjs.org/axe-core/-/axe-core-$VERSION.tgz" "$CHECKSUM" "$RUNNER_TEMP/axe/axe.tgz"
+          tar -xzf "$RUNNER_TEMP/axe/axe.tgz" -C "$RUNNER_TEMP/axe" package/axe.min.js
+
+      - name: Tests of the screens
+        env:
+          MYTOPUS_UI_BROWSER: chromium
+          MYTOPUS_SCREENS: ${{ github.workspace }}/target/debug/examples/try_the_screens
+          MYTOPUS_AXE: ${{ runner.temp }}/axe/package/axe.min.js
+        run: |
+          python -m pytest ui/tests -rs | tee "$RUNNER_TEMP/screens.log"
+          if grep '^SKIPPED' "$RUNNER_TEMP/screens.log"; then
+            echo '::error::A test was skipped, but here all of them have to run.'
+            exit 1
+          fi
+
+  # Known security problems, licences and sources of all libraries. The rules are in deny.toml.
+  libraries:
+    name: Libraries
+    if: inputs.systems != 'Mac'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    cache-mode: none
+    env:
+      # The Rust that is already there can read the lists of libraries just as well.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - *code
+
+      - name: Get cargo-deny
+        env:
+          VERSION: 0.22.3
+          CHECKSUM: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          scripts/download.sh "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/cargo-deny-$VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            "$CHECKSUM" "$RUNNER_TEMP/deny/deny.tar.gz"
+          tar -xzf "$RUNNER_TEMP/deny/deny.tar.gz" -C "$RUNNER_TEMP/deny" --strip-components=1
+
+      - name: Libraries of Mytopus
+        run: '"$RUNNER_TEMP/deny/cargo-deny" --locked check --hide-inclusion-graph'
+
+      - name: Libraries of the desktop app
+        if: hashFiles('desktop/Cargo.toml') != ''
+        run: '"$RUNNER_TEMP/deny/cargo-deny" --locked --manifest-path desktop/Cargo.toml check --hide-inclusion-graph'

@@ -25,7 +25,9 @@ pub enum AgentError {
     #[error("{0} was changed by another program in the meantime. Nothing was changed.")]
     Changed(PathBuf),
     /// A link points out of the agent's folder.
-    #[error("{0} is a link to another place. Mytopus does not write through links.")]
+    #[error(
+        "{0} is a link to another place. Mytopus does not follow links out of the folder of an agent."
+    )]
     Link(PathBuf),
     #[error("{path}: {source}")]
     Io {

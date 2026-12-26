@@ -6,6 +6,9 @@ CLAUDE = ("claude-code", "Claude Code")
 CODEX = ("codex", "Codex")
 ANTIGRAVITY = ("antigravity", "Antigravity")
 HERMES = ("hermes", "Hermes")
+GENERAL = ("general", "Other agents")
+CODEX_NOTES = ["Codex asks once whether you trust the start note. Type /hooks in Codex and allow it. Without that, Codex does not read it."]
+HERMES_NOTES = ["After connecting, close Hermes and start it again.", "Hermes can't show your open tasks when a chat starts. You can ask it for them."]
 
 SKILL = """---
 name: check-a-page
@@ -53,7 +56,8 @@ def lines(new, same=()):
     return [{"t": " ", "s": s} for s in same] + [{"t": "+", "s": s} for s in new]
 
 
-def an_agent(names, folder, connected=True, installed=True, last_used=None, notes=(), outdated=False, problem=None):
+def an_agent(names, folder, connected=True, installed=True, last_used=None, notes=(), left_out=(), outdated=False, problem=None):
+    """`notes` are true for every person. `left_out` says what this person's memory has that the agent can't get."""
     agent_id, name = names
     home = f"C:\\Users\\sam\\{folder}"
     return {
@@ -65,6 +69,7 @@ def an_agent(names, folder, connected=True, installed=True, last_used=None, note
         "last_used": last_used,
         "outdated": outdated,
         "notes": list(notes),
+        "left_out": list(left_out),
         "problem": problem,
         "changes": [
             {
@@ -108,6 +113,14 @@ def an_agent(names, folder, connected=True, installed=True, last_used=None, note
     }
 
 
+def general():
+    """Not a program but a folder that many agents read. It counts as installed when the folder is there."""
+    note = "This is for agents that Mytopus does not know yet. It helps if the agent reads the folder .agents in your home folder. The Mytopus tools have to be added in the agent itself."
+    one = an_agent(GENERAL, ".agents", connected=False, installed=False, notes=[note])
+    one["changes"] = [change for change in one["changes"] if change["part"] in ("text", "skills")]
+    return one
+
+
 def found(key, kind, title, preview, path, known=False, problem=None):
     return {"key": key, "kind": kind, "title": title, "preview": preview, "path": path, "known": known, "problem": problem}
 
@@ -117,8 +130,9 @@ def empty():
     program = Program()
     program.agents = [
         an_agent(CLAUDE, ".claude", connected=False),
-        an_agent(CODEX, ".codex", connected=False),
-        an_agent(HERMES, ".hermes", connected=False, installed=False),
+        an_agent(CODEX, ".codex", connected=False, notes=CODEX_NOTES),
+        an_agent(HERMES, ".hermes", connected=False, installed=False, notes=HERMES_NOTES),
+        general(),
     ]
     program.suggestions = drives()
     return program
@@ -161,10 +175,11 @@ def friendly():
     ]
     program.agents = [
         an_agent(CLAUDE, ".claude", last_used=ago(4 * MINUTE)),
-        an_agent(CODEX, ".codex", last_used=ago(50 * MINUTE)),
-        an_agent(HERMES, ".hermes", last_used=ago(2 * DAY), outdated=True),
+        an_agent(CODEX, ".codex", last_used=ago(50 * MINUTE), notes=CODEX_NOTES),
+        an_agent(HERMES, ".hermes", last_used=ago(2 * DAY), notes=HERMES_NOTES, left_out=["Test shop was left out: its password is not saved on this computer."], outdated=True),
         an_agent(ANTIGRAVITY, ".antigravity", connected=False),
         an_agent(("dsh", "dsh"), ".dsh", connected=False, installed=False),
+        general(),
         program.new_other("other-1", "Kitchen helper", last_used=ago(3 * DAY)),
     ]
     program.secrets = [
@@ -283,6 +298,7 @@ def hostile():
         {
             **an_agent((f"agent-{n}", title), ".claude", connected=n % 2 == 0, last_used=ago(n * HOUR), outdated=n % 3 == 0),
             "notes": [f"{title} {SCRIPT}"],
+            "left_out": [f"{title} was left out: {PICTURE}"],
             "problem": {"code": "agent_file", "message": f"{PICTURE} is not as expected.", "hint": SCRIPT} if n % 4 == 1 else None,
         }
         for n, title in enumerate(TITLES)

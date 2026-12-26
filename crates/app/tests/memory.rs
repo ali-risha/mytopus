@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::process::Command;
 
 use common::Computer;
 use mytopus_app::Code;
@@ -434,4 +435,90 @@ fn everything_can_be_taken_out() {
         pc.fail("export", json!({"path": "out"})).code,
         Code::Invalid
     );
+}
+
+/// What a normal Git program says about the history. `None` if there is no such program.
+fn git(pc: &Computer, args: &[&str]) -> Option<String> {
+    let folder = pc.dir.path().join("home/history.git");
+    let mut command = Command::new("git");
+    // Neither the settings of this computer nor its Git folders may play a part.
+    command.env_clear().envs(
+        std::env::vars_os()
+            .filter(|(name, _)| !name.to_string_lossy().to_uppercase().starts_with("GIT_")),
+    );
+    command.env("GIT_CONFIG_NOSYSTEM", "1");
+    command.env("GIT_CONFIG_GLOBAL", folder.join("none"));
+    let output = command
+        .arg("--git-dir")
+        .arg(&folder)
+        .args(args)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+    let problem = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{args:?}: {problem}");
+    Some(text)
+}
+
+#[test]
+fn every_git_program_can_read_the_history() {
+    let folder = tempfile::tempdir().unwrap();
+    let desk = Computer::ready("Desk");
+    let place = Computer::place(&folder);
+    desk.ask("copy.set", json!({"place": place}));
+    let cake = desk.save("fact", "Cake", "The cake is for Sam.");
+    desk.save("fact", "Tea", "Milk goes in first.");
+    desk.app.work_once();
+    let laptop = desk.invite("Laptop", &place);
+    laptop.app.work_once();
+    if git(&desk, &["--version"]).is_none() {
+        return;
+    }
+
+    let log = |pc: &Computer| git(pc, &["log", "--format=%an: %s"]).unwrap();
+    assert_eq!(log(&desk), "You: 2 changes\n");
+    let show = |pc: &Computer| git(pc, &["show", "HEAD:personal/facts/cake.md"]).unwrap();
+    assert!(show(&desk).contains("The cake is for Sam.") && show(&laptop).contains("Sam."));
+
+    // An agent and the person change something.
+    let chat = helper(&desk, "chat-1");
+    chat.call(
+        "remember",
+        json!({"title": "Bread", "text": "Rye, please."}),
+    )
+    .unwrap();
+    desk.app.work_once();
+    let commits = log(&desk);
+    let first = commits.lines().next().unwrap();
+    assert!(
+        first.contains("New fact: Bread (") && !first.starts_with("You"),
+        "{first}"
+    );
+    desk.app.work_once();
+    assert_eq!(log(&desk), commits, "without news, there is no new commit");
+
+    // What is erased for good disappears from the history, too, on every computer.
+    laptop.app.work_once();
+    assert!(log(&laptop).lines().count() > 1);
+    desk.ask("items.erase", json!({"id": cake}));
+    for pc in [&desk, &laptop] {
+        pc.app.work_once();
+        let commits = log(pc);
+        assert_eq!(commits.lines().count(), 1, "{commits}");
+        assert!(
+            commits.starts_with("Mytopus: Everything until now."),
+            "{commits}"
+        );
+        let files = git(pc, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
+        assert!(
+            files.contains("bread.md") && !files.contains("cake"),
+            "{files}"
+        );
+        let objects = git(pc, &["cat-file", "--batch-all-objects", "--batch"]).unwrap();
+        assert!(objects.contains("Rye, please.") && !objects.contains("Sam."));
+        git(pc, &["fsck", "--strict", "--no-dangling"]).unwrap();
+    }
+    laptop.save("fact", "Jam", "Only strawberry.");
+    laptop.app.work_once();
+    assert_eq!(log(&laptop).lines().count(), 2);
 }

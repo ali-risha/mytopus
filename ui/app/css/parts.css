@@ -448,8 +448,7 @@
   color: var(--muted);
 }
 
-h1 .flag,
-h3 .flag {
+:is(h1, h2, h3) .flag {
   margin-inline-start: var(--s2);
   font-family: var(--font);
   vertical-align: 0.1em;
@@ -552,6 +551,10 @@ label.row-title {
 .cards {
   display: grid;
   gap: var(--s3);
+}
+
+.cards h2 {
+  font-size: var(--title-s);
 }
 
 /* A card that opens a page when it is clicked anywhere */
