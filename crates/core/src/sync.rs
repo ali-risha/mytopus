@@ -976,8 +976,8 @@ impl<'a> Run<'a> {
     /// computers and recovery kits that are out. If that is contested, they stay: perhaps the person
     /// says that it was wrong.
     ///
-    /// Only for keys whose announcement is here. With it came everything that the maker of the key
-    /// knew. So a computer that has not heard yet that another one was removed can't give it the
+    /// Only for keys whose announcement is here. With it came everything that this change has seen.
+    /// So a computer that has not heard yet that another one was removed can't give it the
     /// key that was made because of that.
     fn upload_keys(&mut self) -> Result<(), SyncError> {
         let membership = self.store.state().membership.clone();

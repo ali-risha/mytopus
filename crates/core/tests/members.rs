@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use common::{Computer, Memory};
 use mytopus_core::body::Author;
-use mytopus_core::ids::{ChatId, Digest, ItemId};
+use mytopus_core::ids::{ChatId, DeviceId, Digest, ItemId};
 use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::{Action, FORMAT, Heads, Kind, Op, Signed, recovery_proof};
 use mytopus_core::setup::{self, SetupError};
@@ -245,4 +245,83 @@ fn nothing_is_written_beyond_the_limits() {
     desk.save("two");
     let both = BTreeSet::from(["one".into(), "two".into()]);
     assert_eq!(desk.copied().texts(), both);
+}
+
+/// Every computer goes through all changes about members again and again. So they have a limit of
+/// their own, or a thief could make them as large as everything else.
+#[test]
+fn changes_about_members_cannot_be_huge() {
+    let (mut desk, _) = Computer::first("Desk");
+    let store = &mut desk.opened.store;
+    let vault = store.vault().clone();
+    // Almost a megabyte: a kit that takes the place of thousands of others that nobody knows.
+    let others = (0..27_000_u32).map(|number| DeviceId::of_kit(&number.to_le_bytes()));
+    let old: BTreeMap<_, _> = others.map(|id| (id, Heads::new())).collect();
+    let new_kit = || {
+        let kit = SecretKey::generate();
+        Action::RecoverySet {
+            key: kit.public(),
+            proof: recovery_proof(&vault, &kit),
+            old: old.clone(),
+        }
+    };
+    let result = store.write(|w| (0..16).try_for_each(|_| w.add(new_kit()).map(drop)));
+    result.unwrap();
+    let used = store.used();
+    assert!((95..=100).contains(&used), "{used} percent");
+    let result = store.write(|w| w.add(new_kit()).map(drop));
+    assert!(matches!(result, Err(StoreError::TooMuch)), "{result:?}");
+    desk.save("one");
+    assert_eq!(desk.copied().texts(), BTreeSet::from(["one".into()]));
+}
+
+/// It takes a while to find out whether a vault key is clean, and a stolen computer could announce
+/// thousands. So only the five newest announcements are examined. Whoever belongs still gets to a
+/// clean key, because a new one is always the newest.
+#[test]
+fn only_the_newest_vault_keys_are_clean() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut phone = desk.invite(&remote, "Phone");
+    let clean = |computer: &Computer| {
+        let epochs = &computer.opened.store.state().membership.epochs;
+        let clean = epochs.iter().map(|epoch| epoch.is_clean);
+        clean.collect::<Vec<_>>()
+    };
+    let current = |computer: &Computer| {
+        let membership = &computer.opened.store.state().membership;
+        let key = computer.opened.ring.current(membership);
+        key.map(|key| key.id().clone())
+    };
+    let first = current(&phone);
+    assert!(first.is_some() && first == current(&desk));
+
+    // The phone is stolen, and announces keys that nobody ever gets.
+    let thief = phone.opened.store.me().clone();
+    for _ in 0..20 {
+        let key = VaultKey::generate();
+        let (key, proof) = (key.id().clone(), key.proof(&thief));
+        let store = &mut phone.opened.store;
+        let result = store.write(|w| w.add(Action::Epoch { key, proof }).map(drop));
+        result.unwrap();
+    }
+    assert_eq!(clean(&phone), [vec![false; 16], vec![true; 5]].concat());
+    assert_eq!(current(&phone), None);
+    phone.sync(&remote);
+    let second = current(&phone);
+    assert!(second.is_some() && second != first);
+    desk.sync(&remote);
+    assert_eq!(current(&desk), second);
+
+    setup::remove_computer(&mut desk.opened.store, &thief).unwrap();
+    assert_eq!(current(&desk), None);
+    desk.sync(&remote);
+    let third = current(&desk);
+    assert!(third.is_some() && third != first && third != second);
+    assert_eq!(clean(&desk), [vec![false; 22], vec![true]].concat());
+    desk.save("one");
+    let laptop = desk.invite(&remote, "Laptop");
+    assert_eq!(current(&laptop), third);
+    assert_eq!(laptop.texts(), BTreeSet::from(["one".into()]));
 }
