@@ -473,8 +473,12 @@ impl Recovery {
     }
 
     /// Who would belong to the brain after these answers, and which changes would count. Nothing if
-    /// there is no [`Self::store`].
+    /// there is no [`Self::store`], or if a try with other answers has failed: they are signed here,
+    /// and nobody knows whether they have arrived in the storage.
     pub fn preview(&self, answers: &Answers) -> Option<Membership> {
+        if self.tried.as_ref().is_some_and(|last| last != answers) {
+            return None;
+        }
         let plan = self.shown.plan(self.store()?, &self.kit, answers);
         Some(plan.membership)
     }

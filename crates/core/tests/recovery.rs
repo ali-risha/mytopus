@@ -320,6 +320,10 @@ fn other_answers_after_a_failed_try_are_not_ignored() {
         let one = ids_of(&recovery, &["Desk"]);
         remote.fail_after(calls);
         let is_done = new.try_finish(&remote, &mut recovery, &both).is_ok();
+        // Nobody can say now what the new answers would lead to.
+        let preview = |gone| recovery.preview(&answers(gone, &BTreeSet::new()));
+        assert!(preview(&both).is_some());
+        assert!(preview(&one).is_none());
         // It can fail once more before it goes on.
         remote.fail_after(3);
         assert!(new.try_finish(&remote, &mut recovery, &one).is_err());

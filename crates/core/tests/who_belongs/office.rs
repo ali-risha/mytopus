@@ -624,13 +624,16 @@ impl Office {
         match result {
             Ok(()) => {}
             Err(SetupError::Contradiction) => {
-                let preview = preview.ok_or("a contradiction without a preview")?;
+                self.count("answers that contradict each other");
+                // "Nothing if a try with other answers has failed."
+                let Some(preview) = preview else {
+                    return Ok(());
+                };
                 let is_as_wanted = |(id, signer): (&DeviceId, &Signer)| {
                     self.truth.history.is_kit(*signer)
                         || preview.belongs(id) == wanted.contains(*signer)
                 };
                 let is_possible = self.truth.signers.iter().all(is_as_wanted);
-                self.count("answers that contradict each other");
                 return same("the answers contradict each other", is_possible, false);
             }
             // Somebody would be in whom the person has not seen, for example the new computer from
