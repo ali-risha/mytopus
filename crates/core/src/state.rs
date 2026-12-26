@@ -400,10 +400,21 @@ impl Item {
     /// What agents and people see. `None` if the item is deleted, erased, only waiting, or if its
     /// content has not arrived yet.
     pub fn current(&self, contents: &impl Contents) -> Option<Current> {
+        self.content_of(self.heads(Version::counts), contents)
+    }
+
+    /// The content that some versions stood for together, for example an earlier state.
+    pub fn content_at(&self, versions: &[OpId], contents: &impl Contents) -> Option<Current> {
+        let place = |op: &OpId| self.versions.iter().position(|v| v.op == *op);
+        let mut tips: Vec<usize> = versions.iter().filter_map(place).collect();
+        tips.sort_by_key(|i| (self.versions[*i].at, self.versions[*i].op.clone()));
+        self.content_of(tips, contents)
+    }
+
+    fn content_of(&self, tips: Vec<usize>, contents: &impl Contents) -> Option<Current> {
         if self.forgotten {
             return None;
         }
-        let tips = self.heads(Version::counts);
         // An edit wins over a deletion made at the same time.
         let live: Vec<(usize, Arc<Body>)> = tips
             .iter()
@@ -483,6 +494,17 @@ impl Item {
             .unwrap_or_default()
             .into_iter()
             .map(|i| self.versions[i].op.clone())
+            .collect()
+    }
+
+    /// A waiting version and the older waiting ones that it took the place of. Whoever says no to
+    /// it does not want to be asked about those either.
+    pub fn proposals(&self, op: &OpId) -> Vec<OpId> {
+        let chain = self.before(op);
+        let waiting = self.versions.iter().filter(|v| v.waiting);
+        waiting
+            .filter(|v| chain.contains(&v.op))
+            .map(|v| v.op.clone())
             .collect()
     }
 

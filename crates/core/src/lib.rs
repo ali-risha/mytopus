@@ -6,7 +6,9 @@
 pub mod blobs;
 pub mod body;
 pub mod chat;
+pub mod chats;
 pub mod files;
+pub mod folder;
 pub mod ids;
 pub mod items;
 pub mod keychain;

@@ -935,6 +935,22 @@ fn notes_file(store: &Store) -> PathBuf {
     store.dir().join("vault").join("remote.json")
 }
 
+/// Random id of this storage, if [`sync`] was used with it last and it has this brain.
+pub(crate) fn checked_storage(
+    store: &Store,
+    remote: &dyn Remote,
+) -> Result<Option<String>, RemoteError> {
+    let marker = match read_marker(remote) {
+        Ok(Some(marker)) => marker,
+        Err(SyncError::Remote(e)) => return Err(e),
+        _ => return Ok(None),
+    };
+    let notes = files::read(&notes_file(store), 1 << 30).ok().flatten();
+    let notes = notes.and_then(|data| serde_json::from_slice::<Notes>(&data).ok());
+    let is_same = notes.is_some_and(|n| n.checked && n.storage == marker.id);
+    Ok(is_same.then_some(marker.id))
+}
+
 /// The contents a change points to, as far as they are on this computer.
 fn contents_of(store: &Store, action: &Action) -> Vec<Digest> {
     let Action::Put { body, .. } = action else {

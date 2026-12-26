@@ -138,6 +138,9 @@ pub struct Draft {
     pub fields: BTreeMap<String, Option<String>>,
     /// The versions the writer has seen. If others are current now, nothing is saved.
     pub heads: Option<Vec<OpId>>,
+    /// If others are current now, save it next to them instead. Then both are merged, or the
+    /// person decides, as if they had been written at the same time.
+    pub beside: bool,
     /// The person wants to keep it although it looks like it has a password in it.
     pub even_if_secret: bool,
 }
@@ -154,6 +157,7 @@ impl Draft {
             files: BTreeMap::new(),
             fields: BTreeMap::new(),
             heads: None,
+            beside: false,
             even_if_secret: false,
         }
     }
@@ -561,7 +565,11 @@ impl Store {
                 let store = w.store();
                 let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
                 let (kind, tips) = (item.kind, item.tips());
-                let waiting: Vec<OpId> = item.waiting().iter().map(|v| v.op.clone()).collect();
+                let waiting: BTreeSet<OpId> = item
+                    .waiting()
+                    .iter()
+                    .flat_map(|v| item.proposals(&v.op))
+                    .collect();
                 let view = store.view(who, id);
                 if matches!(who, Who::Agent { .. }) {
                     if view.is_none() {
@@ -710,10 +718,12 @@ impl Store {
             if !item.waiting().iter().any(|v| v.op == *version) {
                 return Err(BrainError::Changed);
             }
-            w.add(Action::Reject {
-                item: id.clone(),
-                op: version.clone(),
-            })?;
+            for op in item.proposals(version) {
+                w.add(Action::Reject {
+                    item: id.clone(),
+                    op,
+                })?;
+            }
             Ok(())
         })
     }
@@ -942,14 +952,25 @@ fn write_draft(
         if view.is_none() && proposed.is_none() {
             return Err(BrainError::NotFound);
         }
-        if let (Some(seen), Some(view)) = (&draft.heads, &view)
-            && *seen != view.heads
-        {
-            return Err(BrainError::Changed);
-        }
+        let outdated = draft
+            .heads
+            .as_ref()
+            .zip(view.as_ref())
+            .filter(|(seen, view)| **seen != view.heads)
+            .map(|(seen, _)| seen);
+        let earlier = match outdated {
+            Some(seen) if draft.beside => {
+                Some(item.content_at(seen, store).ok_or(BrainError::Changed)?)
+            }
+            Some(_) => return Err(BrainError::Changed),
+            None => None,
+        };
         parents = item.tips();
         base = view.map(|v| v.body);
-        if !who.approves() {
+        if let Some(earlier) = earlier {
+            parents = earlier.heads;
+            base = Some(earlier.body);
+        } else if !who.approves() {
             // A new proposal takes the place of an older one.
             parents.extend(waiting.iter().map(|v| v.op.clone()));
             base = proposed.or(base);

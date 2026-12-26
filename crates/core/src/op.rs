@@ -165,7 +165,7 @@ pub struct Signed {
     pub sig: String,
 }
 
-fn message(purpose: &str, vault: &str, payload: &str) -> Vec<u8> {
+pub(crate) fn message(purpose: &str, vault: &str, payload: &str) -> Vec<u8> {
     [purpose.as_bytes(), vault.as_bytes(), payload.as_bytes()].join(&0)
 }
 
