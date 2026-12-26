@@ -59,7 +59,7 @@ hex_id!(
     64
 );
 hex_id!(
-    /// Hash of both public keys of a device or of the recovery kit.
+    /// Hash of both public keys of a device or of a recovery kit.
     DeviceId,
     32
 );
@@ -95,16 +95,20 @@ impl ItemId {
     }
 }
 
+/// SHA-256 with its own prefix, so that hashes for different purposes never mix.
+fn hash(context: &str, data: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(context.as_bytes());
+    hash.update([0]);
+    hash.update(data);
+    hex(&hash.finalize())
+}
+
 macro_rules! hash_id {
     ($name:ident, $context:expr) => {
         impl $name {
-            /// SHA-256 with its own prefix, so that hashes for different purposes never mix.
             pub fn of(data: &[u8]) -> Self {
-                let mut hash = Sha256::new();
-                hash.update($context.as_bytes());
-                hash.update([0]);
-                hash.update(data);
-                Self(hex(&hash.finalize())[..$name::LEN].to_owned())
+                Self(hash($context, data)[..$name::LEN].to_owned())
             }
         }
     };
@@ -114,6 +118,14 @@ hash_id!(VaultId, "mytopus/genesis/v1");
 hash_id!(DeviceId, "mytopus/device-id/v1");
 hash_id!(KeyId, "mytopus/key-id/v1");
 hash_id!(OpId, "mytopus/op-id/v1");
+
+impl DeviceId {
+    /// The id of a recovery kit. It is another one than that of a device with the same key, so
+    /// nobody can be both at once.
+    pub fn of_kit(data: &[u8]) -> Self {
+        Self(hash("mytopus/kit-id/v1", data)[..Self::LEN].to_owned())
+    }
+}
 
 impl Digest {
     /// Plain SHA-256 of the salted content.
@@ -190,5 +202,6 @@ mod tests {
     fn hashes_for_different_purposes_differ() {
         assert_ne!(OpId::of(b"x").as_str(), VaultId::of(b"x").as_str());
         assert_ne!(DeviceId::of(b"x").as_str(), KeyId::of(b"x").as_str());
+        assert_ne!(DeviceId::of(b"x"), DeviceId::of_kit(b"x"));
     }
 }

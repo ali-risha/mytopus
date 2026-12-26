@@ -24,11 +24,11 @@ use thiserror::Error;
 use crate::files;
 use crate::ids::{DeviceId, Digest, KeyId, OpId, hex, random_bytes};
 use crate::keys::{KeyError, VaultKey};
+use crate::membership::Membership;
 use crate::op::{Action, FORMAT, Signed, SignedGenesis};
 use crate::pack::{FULL, MAX_SEALED, Pack, PackError, open_with};
 use crate::remote::{Remote, RemoteError, RemoteFile};
 use crate::ring::{MAX_WRAPPED, Ring, RingError, parse_wrapped_name, wrapped_name};
-use crate::state::Membership;
 use crate::store::{Incoming, Store, StoreError, lock};
 
 /// The only file that is not encrypted: a format number and a random id.
@@ -88,7 +88,8 @@ pub struct Report {
     pub missing: BTreeSet<DeviceId>,
     /// Records in the storage that are not from the person's computers. They were ignored.
     pub refused: usize,
-    /// Computers that exist twice, because their files were copied or restored.
+    /// Computers that exist twice, because their files were copied or restored. Each of the two has
+    /// signed something that the other one had not seen.
     pub forked: BTreeSet<DeviceId>,
     /// Somebody was removed while this run was going on, so there is no key yet that is safe to
     /// send changes with. The next run makes one.
@@ -98,7 +99,7 @@ pub struct Report {
     /// Texts and files of known changes that have not arrived, or that are damaged on this computer
     /// and not in the storage either.
     pub missing_contents: usize,
-    /// This computer was removed from the brain.
+    /// This computer does not belong to the brain any more, see [`Membership::is_out`].
     pub removed: bool,
 }
 
@@ -132,12 +133,6 @@ struct Notes {
     /// Only a newer Mytopus understands some of the changes that wait.
     #[serde(default)]
     is_newer: bool,
-    /// Somebody uses a copy of this computer's files, and the changes of the copy came first. The
-    /// ones that this computer made since then have the same numbers, so nobody can use them.
-    /// Until it is set up again, it only reads. It must not even tidy up in the storage, because
-    /// it believes things that the others will never hear of, such as a new recovery kit.
-    #[serde(default)]
-    is_twin: bool,
 }
 
 /// A pack that was read or sent.
@@ -164,10 +159,6 @@ struct PackNote {
     /// Some of its changes need others that have not arrived. A copy is in `vault/inbox`.
     #[serde(default)]
     waiting: bool,
-    /// Removed computers whose changes in this pack don't count, and the last number that does.
-    /// If that turns out to be different, the pack is read again.
-    #[serde(default)]
-    cut: BTreeMap<DeviceId, u64>,
 }
 
 /// A file that can't be used.
@@ -233,7 +224,6 @@ impl PackNote {
             copy: None,
             mine: false,
             waiting: false,
-            cut: BTreeMap::new(),
         }
     }
 
@@ -345,12 +335,7 @@ pub fn sync(store: &mut Store, ring: &mut Ring, remote: &dyn Remote) -> Result<R
     };
     let mut run = Run::start(store, ring, remote, true)?;
     run.pull()?;
-    let me = run.store.me().clone();
-    if !run.is_member() {
-        run.report.removed = run.store.state().membership.members.contains_key(&me);
-    } else if run.notes.is_twin {
-        run.report.forked.insert(me);
-    } else {
+    if run.is_member() {
         run.share_keys()?;
         match run.current_key() {
             Some(key) => {
@@ -359,9 +344,11 @@ pub fn sync(store: &mut Store, ring: &mut Ring, remote: &dyn Remote) -> Result<R
             }
             None => run.report.no_key = true,
         }
+    } else if run.store.state().membership.is_out(run.store.me()) {
+        run.report.removed = true;
+        run.send_last_news()?;
     }
-    run.report.unreadable = run.notes.bad.len();
-    Ok(run.report)
+    run.finish()
 }
 
 /// Only take in what is in the storage. For a computer that is not part of the brain yet.
@@ -372,26 +359,12 @@ pub(crate) fn pull(
 ) -> Result<Report, SyncError> {
     let mut run = Run::start(store, ring, remote, false)?;
     run.pull()?;
-    run.report.unreadable = run.notes.bad.len();
-    Ok(run.report)
+    run.finish()
 }
 
 /// Whether there is any wrapped vault key in the storage, no matter for whom.
 pub(crate) fn has_keys(remote: &dyn Remote) -> Result<bool, SyncError> {
     Ok(!remote.list(KEYS)?.is_empty())
-}
-
-/// Whether somebody uses a copy of this computer's files, and the others listen to that one. Until
-/// this computer is set up again, nothing that is done here reaches them.
-pub fn is_twin(store: &Store) -> Result<bool, SyncError> {
-    #[derive(Deserialize)]
-    struct Twin {
-        #[serde(default)]
-        is_twin: bool,
-    }
-    let notes = files::read(&notes_file(store), 1 << 30)?;
-    let notes = notes.and_then(|data| serde_json::from_slice::<Twin>(&data).ok());
-    Ok(notes.is_some_and(|notes| notes.is_twin))
 }
 
 struct Run<'a> {
@@ -413,6 +386,8 @@ impl<'a> Run<'a> {
         remote: &'a dyn Remote,
         may_write: bool,
     ) -> Result<Self, SyncError> {
+        // A brain that is only looked at can show things that the others must never hear of.
+        store.check_writable()?;
         store.refresh()?;
         ring.refresh(&store.key().clone())?;
         let notes = files::read(&notes_file(store), 1 << 30)?
@@ -537,12 +512,23 @@ impl<'a> Run<'a> {
     }
 
     fn is_member(&self) -> bool {
-        let me = self.store.me();
-        self.store
-            .state()
-            .membership
-            .active()
-            .any(|(id, _)| id == me)
+        self.store.state().membership.belongs(self.store.me())
+    }
+
+    /// What there is to say at the end.
+    fn finish(mut self) -> Result<Report, SyncError> {
+        if let Some(file) = self.store.incomplete_file()? {
+            // Nobody has sent what is missing here either.
+            return Err(StoreError::Damaged(file).into());
+        }
+        let membership = &self.store.state().membership;
+        let heads = self.store.heads().into_iter();
+        let twins = heads.filter(|(id, heads)| {
+            heads.len() > 1 && membership.members.contains_key(id) && membership.belongs(id)
+        });
+        self.report.forked = twins.map(|(id, _)| id).collect();
+        self.report.unreadable = self.notes.bad.len();
+        Ok(self.report)
     }
 
     /// Fetch vault keys that were wrapped for this computer.
@@ -602,6 +588,10 @@ impl<'a> Run<'a> {
 
     /// Take in everything that is new in the storage.
     fn pull(&mut self) -> Result<(), SyncError> {
+        if self.store.incomplete_file()?.is_some() {
+            // Changes are gone here that were read before.
+            self.notes.packs.retain(|_, note| note.waiting);
+        }
         let listed: BTreeMap<String, RemoteFile> = self
             .remote
             .list(PACKS)?
@@ -616,13 +606,10 @@ impl<'a> Run<'a> {
         let has_gone = self.notes.packs.len() < before;
         self.notes.bad.retain(|name, _| listed.contains_key(name));
 
-        let (now, cuts) = (self.store.now(), self.store.cuts());
-        let keys = self.ring.keys().count();
+        let (now, keys) = (self.store.now(), self.ring.keys().count());
         let is_known = |file: &RemoteFile| {
-            self.notes.packs.get(&file.name).is_some_and(|note| {
-                let mut cut = note.cut.iter();
-                note.listed == file.size && cut.all(|(dev, cut)| cuts.get(dev) == Some(cut))
-            })
+            let note = self.notes.packs.get(&file.name);
+            note.is_some_and(|note| note.listed == file.size)
         };
         let is_later = |file: &RemoteFile| {
             let bad = self.notes.bad.get(&file.name);
@@ -851,31 +838,21 @@ impl<'a> Run<'a> {
     ) -> Result<Incoming, SyncError> {
         let mut read = Vec::new();
         for fetched in packs {
-            let mut last: BTreeMap<DeviceId, u64> = BTreeMap::new();
-            for (device, number) in fetched.pack.ops.iter().filter_map(Signed::author) {
-                let last = last.entry(device).or_default();
-                *last = number.max(*last);
-            }
             incoming.ops.extend(fetched.pack.ops);
             incoming.blobs.extend(fetched.pack.blobs);
-            read.push((fetched.name, fetched.data, fetched.note, last));
+            read.push((fetched.name, fetched.data, fetched.note));
         }
         let result = self.store.ingest(incoming)?;
         self.report.received += result.added;
         self.report.refused += result.refused;
         self.notes.is_newer = result.newer;
-        self.notes.is_twin |= result.forked.contains(self.store.me());
-        self.report.forked.extend(result.forked);
         self.report.missing = result.missing.clone();
         self.notes.missing = result.missing;
         let left = result.left.ops.iter();
         let left: HashSet<String> = left.map(|s| mark_of_change(&s.id(), s)).collect();
         let waits = |note: &PackNote| note.holds.iter().any(|mark| left.contains(mark));
-        for (name, data, mut note, last) in read {
+        for (name, data, mut note) in read {
             note.waiting = waits(&note);
-            note.cut = result.cut.clone();
-            note.cut
-                .retain(|dev, cut| last.get(dev).is_some_and(|last| *last > *cut));
             if note.waiting {
                 files::replace(&self.inbox(&name), &data)?;
             }
@@ -896,7 +873,6 @@ impl<'a> Run<'a> {
                 self.notes.packs.remove(&name);
             } else if let Some(note) = self.notes.packs.get_mut(&name) {
                 note.waiting = false;
-                note.cut.extend(result.cut.clone());
             }
         }
         self.save_notes()?;
@@ -919,17 +895,16 @@ impl<'a> Run<'a> {
         self.notes.bad.insert(file.name.clone(), bad);
     }
 
-    /// Give every computer and the recovery kit all vault keys. Make a new one first if somebody was
-    /// removed since the last one was made.
+    /// Give every computer and the recovery kit all vault keys. Make a new one first if somebody who
+    /// is out could have those that there are.
     fn share_keys(&mut self) -> Result<(), SyncError> {
         let membership = self.store.state().membership.clone();
         if self.ring.current(&membership).is_none() {
             // A new recovery kit has to work before anybody hears that the old one is void.
             self.upload_keys()?;
-            let newest = self.ring.known(&membership).last();
-            if let Some(key) = newest.map(|(key, _)| key.clone()) {
-                self.send_notice(&key)?;
-            }
+            // Let a removed computer, or whoever has a replaced recovery kit, find out what has
+            // happened. They can't read anything that comes later.
+            self.send_with_last_key(|action| action.shuts_out().next().is_some())?;
             let key = VaultKey::generate();
             let announcement = Action::Epoch {
                 key: key.id().clone(),
@@ -942,29 +917,31 @@ impl<'a> Run<'a> {
         self.upload_keys()
     }
 
-    /// Let a removed computer, or whoever has a replaced recovery kit, find out what happened. Use
-    /// the last key that they have. This sends the changes that say so, no matter who signed them,
-    /// and what their authors had seen, because they can't be used without that. Nothing that came
-    /// later, and no contents.
-    fn send_notice(&mut self, key: &VaultKey) -> Result<(), SyncError> {
-        let mut needed: BTreeMap<&DeviceId, u64> = BTreeMap::new();
-        for op in self.store.entries().map(|entry| &entry.op) {
-            let (Action::DeviceRemove { .. } | Action::RecoverySet { .. }) = op.action else {
-                continue;
-            };
-            for (device, number) in op.seen.iter().chain([(&op.dev, &op.seq)]) {
-                let last = needed.entry(device).or_default();
-                *last = (*number).max(*last);
-            }
-        }
+    /// This computer is out. But it can have done something before it knew that, for example removed
+    /// a stolen computer. The others have to hear of it.
+    fn send_last_news(&mut self) -> Result<(), SyncError> {
+        self.send_with_last_key(Action::is_membership)
+    }
+
+    /// Send the changes that do something `wanted`, no matter who signed them, and what their authors
+    /// had seen, because they can't be used without that. Nothing that came later, and no contents.
+    /// Whoever had a key of the brain until now can read it.
+    fn send_with_last_key(&mut self, wanted: impl Fn(&Action) -> bool) -> Result<(), SyncError> {
+        let newest = self.ring.known(&self.store.state().membership).last();
+        let Some(key) = newest.map(|(key, _)| key.clone()) else {
+            return Ok(());
+        };
+        let wanted = self.store.entries().filter(|e| wanted(&e.op.action));
+        let needed = self.store.with_past(wanted.map(|entry| &entry.id));
         let mut changes = self.unsent(&self.there());
-        changes.retain(|(device, number)| needed.get(device).is_some_and(|last| number <= last));
+        changes.retain(|id| needed.contains(id));
         self.report.sent += changes.len();
-        self.send(key, changes, Vec::new())
+        self.send(&key, changes, Vec::new())
     }
 
     /// Put wrapped keys into the storage that are missing or damaged there, and delete those of
-    /// computers and recovery kits that no longer count.
+    /// computers and recovery kits that are out. If that is contested, they stay: perhaps the person
+    /// says that it was wrong.
     ///
     /// Only for keys whose announcement is here. With it came everything that the maker of the key
     /// knew. So a computer that has not heard yet that another one was removed can't give it the
@@ -972,10 +949,18 @@ impl<'a> Run<'a> {
     fn upload_keys(&mut self) -> Result<(), SyncError> {
         let membership = self.store.state().membership.clone();
         self.upload_lost_keys(&membership)?;
+        let members = membership.members.iter().map(|(id, m)| (id, &m.key));
+        let kits = membership.kits.iter().map(|(id, kit)| (id, &kit.key));
+        let is_gone = |id: &DeviceId| membership.is_out(id) && !membership.is_contested(id);
+        let (mut gone, mut kept) = (HashSet::new(), HashSet::new());
+        for (id, key) in members.chain(kits) {
+            let names = if is_gone(id) { &mut gone } else { &mut kept };
+            names.insert(key.id());
+        }
         // Last, so that there is always a recovery kit that works.
-        let gone = membership.gone();
         for name in self.keys.keys().cloned().collect::<Vec<_>>() {
-            if parse_wrapped_name(&name).is_some_and(|(_, holder)| gone.contains(&holder)) {
+            let holder = parse_wrapped_name(&name).map(|(_, holder)| holder);
+            if holder.is_some_and(|id| gone.contains(&id) && !kept.contains(&id)) {
                 self.remote.delete(&format!("{KEYS}{name}"))?;
                 self.keys.remove(&name);
             }
@@ -1061,16 +1046,13 @@ impl<'a> Run<'a> {
     }
 
     /// The changes that are not `there`.
-    fn unsent(&self, there: &HashSet<&str>) -> Vec<(DeviceId, u64)> {
-        let mut changes = Vec::new();
-        for entry in self.store.entries() {
-            let (device, number) = (&entry.op.dev, entry.op.seq);
-            let signed = self.store.signed_after(device, number - 1).first();
-            if signed.is_some_and(|s| !there.contains(mark_of_change(&entry.id, s).as_str())) {
-                changes.push((device.clone(), number));
-            }
-        }
-        changes
+    fn unsent(&self, there: &HashSet<&str>) -> Vec<OpId> {
+        let is_unsent = |id: &&OpId| {
+            let found = self.store.find(id);
+            found.is_some_and(|(signed, _)| !there.contains(mark_of_change(id, signed).as_str()))
+        };
+        let ids = self.store.entries().map(|entry| &entry.id);
+        ids.filter(is_unsent).cloned().collect()
     }
 
     /// Put everything into the storage that is not there yet.
@@ -1094,7 +1076,7 @@ impl<'a> Run<'a> {
     fn send(
         &mut self,
         key: &VaultKey,
-        changes: Vec<(DeviceId, u64)>,
+        changes: Vec<OpId>,
         contents: Vec<Digest>,
     ) -> Result<(), SyncError> {
         let mut pack = Pack::default();
@@ -1111,8 +1093,8 @@ impl<'a> Run<'a> {
                 size = 0;
             }
         }
-        for (device, number) in changes {
-            if let Some(signed) = self.store.signed_after(&device, number - 1).first() {
+        for id in changes {
+            if let Some((signed, _)) = self.store.find(&id) {
                 size += signed.op.len() + 300;
                 pack.ops.push(Signed::clone(signed));
                 if size > FULL {
@@ -1187,10 +1169,9 @@ impl<'a> Run<'a> {
         let is_due = |device: &DeviceId, at: i64| device == me || now - at > ERASE_FOR_OTHERS_MS;
         let mut erased = HashSet::new();
         let mut items = HashSet::new();
-        for op in self.store.entries().map(|entry| &entry.op) {
+        for op in self.store.counted().map(|entry| &entry.op) {
             if let Action::Forget { item, blobs } = &op.action
                 && is_due(&op.dev, op.at)
-                && state.membership.accepts(&op.dev, op.seq)
             {
                 erased.extend(blobs.iter().map(mark));
                 items.insert(item);
@@ -1283,15 +1264,10 @@ impl<'a> Run<'a> {
         pack.ops
             .retain(|signed| known.insert(mark_of_change(&signed.id(), signed)));
         let copy = self.send_pack(key, pack)?;
-        let mut cut = BTreeMap::new();
         for name in &old {
             if let Some(note) = self.notes.packs.get_mut(name) {
                 note.copy = Some(copy.name.clone());
-                cut.extend(note.cut.clone());
             }
-        }
-        if let Some(note) = self.notes.packs.get_mut(&copy.name) {
-            note.cut = cut;
         }
         self.save_notes()?;
         // Deleting is the only thing that can't be taken back. So look first whether the storage

@@ -27,6 +27,7 @@ use crate::files;
 use crate::ids::{ChatId, DeviceId, KeyId, OpId};
 use crate::items::Who;
 use crate::keys::KeyError;
+use crate::membership::Member;
 use crate::op::{Action, FORMAT, message};
 use crate::pack::{open_with, pad};
 use crate::remote::{Remote, RemoteError};
@@ -160,9 +161,10 @@ struct Index {
     /// Files in the storage that can't be used, with their sizes.
     #[serde(default)]
     bad: BTreeMap<String, u64>,
-    /// How many keys and computers were known then. With a further one, a file can be fine.
+    /// The keys of the brain and the computers that belonged to it then. When that changes, such a
+    /// file can be fine.
     #[serde(default)]
-    able: (usize, usize),
+    able: (BTreeSet<KeyId>, BTreeSet<DeviceId>),
     /// The storage that `sent` and `bad` are about.
     #[serde(default)]
     storage: String,
@@ -405,6 +407,7 @@ impl<'a> Chats<'a> {
         &self,
         work: impl FnOnce(&mut Index) -> Result<T, ChatError>,
     ) -> Result<T, ChatError> {
+        self.store.check_writable()?;
         let path = self.store.dir().join("chats.lock");
         let _lock = lock(&path, Duration::from_secs(20))?;
         let mut index = self.load()?;
@@ -439,8 +442,21 @@ impl<'a> Chats<'a> {
     }
 
     fn is_active(&self, device: &DeviceId) -> bool {
-        let members = &self.store.state().membership.members;
-        members.get(device).is_some_and(|m| m.cut.is_none())
+        self.store.state().membership.belongs(device)
+    }
+
+    /// The computer that has signed a chat. It can have been removed since then. But if it was only
+    /// brought in by a change that does not count, for example by a stolen computer after the theft,
+    /// then it never belonged to the brain, and what it says is nothing.
+    fn signer(&self, device: &DeviceId) -> Option<&Member> {
+        let member = self.store.state().membership.members.get(device)?;
+        member.added.counts.then_some(member)
+    }
+
+    /// What is known about a chat, if it comes from a computer that has ever belonged to the brain.
+    fn known<'i>(&self, index: &'i Index, id: &ChatId) -> Option<&'i Known> {
+        let known = index.chats.get(id)?;
+        self.signer(&known.by).map(|_| known)
     }
 
     /// The keys of the brain. Everybody can open what was encrypted with one of them.
@@ -455,6 +471,7 @@ impl<'a> Chats<'a> {
             .chats
             .values()
             .filter(|k| !self.is_erased(&k.info.id) && Self::may_see(who, &spaces, &k.info))
+            .filter(|k| self.signer(&k.by).is_some())
             .cloned()
             .collect();
         let time = |k: &Known| k.info.ended.or(k.info.started);
@@ -602,7 +619,8 @@ impl<'a> Chats<'a> {
         new: &NewChat,
     ) -> Result<bool, ChatError> {
         let chat = &new.chat;
-        let known = index.chats.get(&id);
+        let last = index.chats.get(&id).map_or(0, |known| known.n);
+        let known = self.known(index, &id);
         let first = chat.messages.iter().find(|m| m.role == Role::User);
         let title = chat.title.as_deref().filter(|t| !t.trim().is_empty());
         let title = title.or(first.map(|m| m.text.as_str())).unwrap_or("Chat");
@@ -631,8 +649,7 @@ impl<'a> Chats<'a> {
                 return Ok(false);
             }
         }
-        let n = known.map_or(1, |known| known.n.saturating_add(1));
-        self.write(index, n, info, messages)?;
+        self.write(index, last.saturating_add(1), info, messages)?;
         Ok(true)
     }
 
@@ -772,7 +789,7 @@ impl<'a> Chats<'a> {
         let seal: Seal = serde_json::from_str(&first).ok()?;
         let mut text = String::new();
         reader.read_to_string(&mut text).ok()?;
-        let signer = self.store.state().membership.members.get(&seal.by)?;
+        let signer = self.signer(&seal.by)?;
         let signed = message("mytopus/chat/v1", self.store.vault().as_str(), &text);
         if seal.mytopus > FORMAT || !signer.key.verify(&signed, &seal.sig) {
             return None;
@@ -833,8 +850,9 @@ impl<'a> Chats<'a> {
                     known.sent = false;
                 }
             }
-            let members = self.store.state().membership.members.len();
-            let able = (self.known_keys().len(), members);
+            let keys = self.known_keys().into_iter().cloned().collect();
+            let members = self.store.state().membership.active();
+            let able = (keys, members.map(|(id, _)| id.clone()).collect());
             if index.able != able {
                 index.able = able;
                 index.bad.clear();
@@ -875,17 +893,19 @@ impl<'a> Chats<'a> {
         Ok(report)
     }
 
-    /// Chats signed by a computer that was removed only count if this computer already has them.
-    /// Sign them again, so that they also reach computers that are added later. The same goes for
-    /// own chats with a key that such a computer made, if the key does not count any more.
+    /// Chats signed by a computer that was removed only count if this computer already has them. And
+    /// if the key of a chat does not count any more, for example because a stolen computer had made
+    /// it, then nobody else ever gets that key. Sign and encrypt such chats again, so that they also
+    /// reach computers that are added later. The old files stay until the new ones are there.
     fn sign_again(&self, index: &mut Index) -> Result<(), ChatError> {
         if !self.may_write() {
             return Ok(());
         }
         let keys = self.known_keys();
+        let membership = &self.store.state().membership;
         let is_void = |known: &Known| {
-            let is_mine = known.by == *self.store.me();
-            !self.is_active(&known.by) || (is_mine && !keys.contains(&known.key))
+            let is_gone = membership.is_out(&known.by) && !membership.is_contested(&known.by);
+            is_gone || !keys.contains(&known.key)
         };
         let old: Vec<(ChatId, u32)> = index
             .chats
@@ -938,7 +958,7 @@ impl<'a> Chats<'a> {
         let highest = self.highest();
         let mut wanted: Vec<(&ChatId, Vec<(u32, u64)>)> = Vec::new();
         for (id, versions) in there.iter().filter(|(id, _)| !self.is_erased(id)) {
-            let known = index.chats.get(id);
+            let known = self.known(&index, id);
             let is_new = |n: u32, size: u64| match known {
                 // It is not the file any more that was sent or read.
                 Some(known) if known.n == n => known.sent && known.size != size,
@@ -983,7 +1003,7 @@ impl<'a> Chats<'a> {
                         index.bad.insert(file.name, file.size);
                         continue;
                     };
-                    let known = index.chats.get(&file.id);
+                    let known = self.known(index, &file.id);
                     let is_new =
                         |known: &Known| known.n < new.n || (known.n == new.n && known.sent);
                     if known.is_none_or(is_new) {
@@ -1072,7 +1092,7 @@ impl<'a> Chats<'a> {
             .load()?
             .chats
             .into_iter()
-            .filter(|(_, known)| !known.sent)
+            .filter(|(_, known)| !known.sent && self.signer(&known.by).is_some())
             .map(|(id, known)| (id, known.n))
             .collect();
         for part in batches(new, |_| 0) {
@@ -1099,9 +1119,10 @@ impl<'a> Chats<'a> {
             });
             self.change(|index| {
                 for (id, n, size, other) in results.into_iter().flatten() {
-                    if index.chats.get(&id).is_none_or(|known| known.n != n) {
+                    let own = index.chats.get(&id).filter(|known| known.n == n);
+                    let Some(length) = own.map(|known| known.info.messages) else {
                         continue;
-                    }
+                    };
                     match other.map(|o| (o.known, o.data)) {
                         None => {
                             report.sent += 1;
@@ -1111,12 +1132,13 @@ impl<'a> Chats<'a> {
                             }
                         }
                         // The one that arrived first counts.
-                        Some((Some(first), data)) => {
+                        Some((Some(first), data)) if first.info.messages >= length => {
                             report.received += 1;
                             self.keep(index, first, &data)?;
                         }
-                        // Something unusable has this name. Go on with the next number.
-                        Some((None, _)) => {
+                        // Something unusable has this name, or an older state of this chat, which
+                        // another computer had to encrypt again. Go on with the next number.
+                        Some(_) => {
                             if let Some(own) = self.open_file(&id, n) {
                                 let next = n.saturating_add(1);
                                 self.write(index, next, own.info, &own.messages)?;

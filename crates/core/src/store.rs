@@ -1,9 +1,10 @@
 //! The brain's data on this computer: signed changes and their contents, shared safely by all
 //! Mytopus programs that run at the same time.
 //!
-//! Changes are only ever added at the end of a file, one file per device. Whoever writes holds
-//! the lock. Reading needs no lock.
+//! Changes are only ever added at the end of a file, one file for each device and recovery kit.
+//! Whoever writes holds the lock. Reading needs no lock.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
 use std::io;
@@ -16,10 +17,12 @@ use thiserror::Error;
 use crate::blobs::{Blob, Blobs, read_new_lines};
 use crate::body::Body;
 use crate::files;
+use crate::graph::{Ends, Graph, MAX_ENDS, Set, Waiting, ends_of, left_by_all};
 use crate::ids::{DeviceId, Digest, OpId, VaultId};
-use crate::intake::{Intake, Taken};
+use crate::intake::take_in;
 use crate::keys::SecretKey;
-use crate::op::{Action, FORMAT, Genesis, MAX_TIME, Op, OpError, Signed, SignedGenesis};
+use crate::membership::{Event, Membership, View};
+use crate::op::{Action, Genesis, Heads, MAX_PAYLOAD, MAX_TIME, OpError, Signed, SignedGenesis};
 use crate::state::{Contents, Entry, Logs, State, Trust};
 
 const LOCK_WAIT: Duration = Duration::from_secs(20);
@@ -44,6 +47,10 @@ pub enum StoreError {
     WrongKey,
     #[error("This is too large to be stored.")]
     TooLarge,
+    #[error("There are more changes in this brain than Mytopus can work with.")]
+    TooMuch,
+    #[error("This brain can only be read here.")]
+    ReadOnly,
 }
 
 trait At<T> {
@@ -108,17 +115,35 @@ pub struct Ingested {
     pub added: usize,
     /// Changes that need others which have not arrived yet, and contents that may belong to them.
     pub left: Incoming,
-    /// Devices whose changes have not arrived completely.
+    /// Devices and recovery kits whose changes have not arrived completely.
     pub missing: BTreeSet<DeviceId>,
-    /// Removed devices that went on, and the last number that counts.
-    pub cut: BTreeMap<DeviceId, u64>,
-    /// Changes that were thrown away: unreadable, or with a wrong signature.
+    /// Changes that were thrown away, because they can't be right or have a wrong signature.
     pub refused: usize,
-    /// Devices with two different changes under the same number. This happens when a computer's
-    /// files were copied or restored from an old backup.
-    pub forked: BTreeSet<DeviceId>,
-    /// Only a newer Mytopus understands some of the changes that are left.
+    /// Only a newer Mytopus understands some of the changes that are left, and their author belongs
+    /// to the brain.
     pub newer: bool,
+}
+
+/// What somebody did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Deeds {
+    /// What they did to the members, the first one in front.
+    pub members: Vec<Deed>,
+    /// How often they saved, deleted, erased or approved something.
+    pub others: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deed {
+    pub event: Event,
+    pub what: What,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum What {
+    Added(DeviceId),
+    NewKit(DeviceId),
+    Removed(DeviceId),
 }
 
 /// The brain's data on this computer.
@@ -132,14 +157,17 @@ pub struct Store {
     logs: Logs,
     /// The same changes as signed text, for sending them.
     signed: BTreeMap<DeviceId, Vec<Signed>>,
+    graph: Graph,
+    /// Changes from the files that name others which are not there. Another program may still be
+    /// writing them.
+    waiting: Vec<(Signed, Entry)>,
     /// How many bytes of each file were read.
     read: BTreeMap<DeviceId, u64>,
+    /// Set if this shows the brain as if something had not happened.
+    view: Option<View>,
     blobs: Blobs,
     trust: Trust,
     state: State,
-    /// Removed devices and replaced kits as the computer that let this one in knew them. Without
-    /// this, a stolen computer could show a new one a made-up order of events.
-    limits: BTreeMap<DeviceId, u64>,
     clock: fn() -> i64,
 }
 
@@ -183,23 +211,20 @@ impl Store {
         let blob_dir = vault_dir.join("blobs");
         let blobs = Blobs::open(&blob_dir).at(&blob_dir)?;
         let trust = Trust::default();
-        let path = vault_dir.join("limits.json");
-        let limits = match files::read(&path, 1 << 20).at(&path)? {
-            Some(text) => serde_json::from_slice(&text).map_err(|_| StoreError::Damaged(path))?,
-            None => BTreeMap::new(),
-        };
         let mut store = Self {
-            limits,
             dir: dir.to_owned(),
             vault: signed_genesis.id(),
             me: key.public().id(),
             state: State::compute(&genesis, &Logs::new(), &trust),
+            graph: Graph::new(&genesis),
             signed_genesis,
             genesis,
             key,
             logs: Logs::new(),
             signed: BTreeMap::new(),
+            waiting: Vec::new(),
             read: BTreeMap::new(),
+            view: None,
             blobs,
             trust,
             clock: now_ms,
@@ -241,51 +266,173 @@ impl Store {
         &self.blobs
     }
 
-    /// Signed changes of one device, starting after number `after`.
-    pub fn signed_after(&self, device: &DeviceId, after: u64) -> &[Signed] {
-        let all = self.signed.get(device).map_or(&[][..], Vec::as_slice);
+    /// Signed changes of one device or recovery kit without the first ones. They are in the order in
+    /// which they came in here.
+    pub fn signed_after(&self, signer: &DeviceId, after: u64) -> &[Signed] {
+        let all = self.signed.get(signer).map_or(&[][..], Vec::as_slice);
         let skip = usize::try_from(after).unwrap_or(usize::MAX).min(all.len());
         &all[skip..]
     }
 
-    /// The highest number known from each device.
+    /// How many changes of each device and recovery kit are here.
     pub fn heights(&self) -> BTreeMap<DeviceId, u64> {
-        self.logs
-            .iter()
-            .map(|(dev, log)| (dev.clone(), log.len() as u64))
+        let logs = self.logs.iter();
+        logs.map(|(signer, log)| (signer.clone(), log.len() as u64))
             .collect()
+    }
+
+    /// The last changes of each device and recovery kit that are here.
+    pub fn heads(&self) -> BTreeMap<DeviceId, Heads> {
+        self.graph.ends().heads()
+    }
+
+    /// Changes from which it follows that everything else is here, too.
+    pub(crate) fn newest(&self) -> BTreeMap<DeviceId, Heads> {
+        self.graph.ends().tips()
+    }
+
+    /// Whether these changes are here, and so everything that their authors had seen.
+    pub fn has(&self, heads: &BTreeMap<DeviceId, Heads>) -> bool {
+        let is_here = |signer: &DeviceId, id: &OpId| {
+            let found = self.graph.find(id);
+            found.is_some_and(|(by, _)| by == signer)
+        };
+        let mut heads = heads.iter();
+        heads.all(|(signer, heads)| heads.iter().all(|id| is_here(signer, id)))
+    }
+
+    /// The last changes of somebody up to a time, by their own clock. Whatever comes after a later
+    /// one is left out, even if it says that it is older.
+    pub fn heads_until(&self, signer: &DeviceId, time: i64) -> Heads {
+        self.last_to_count(signer, Some(time), &[])
+    }
+
+    /// The changes of somebody that count if the person makes no choice when `by` removes them:
+    /// everything that has arrived. But if they had shut out `by` themselves, then only what they
+    /// did before that.
+    pub fn heads_for_removal(&self, signer: &DeviceId, by: &DeviceId) -> Heads {
+        self.last_to_count(signer, None, &[by])
+    }
+
+    /// The changes of somebody that count after a removal in which the person chooses: those up to a
+    /// time as in [`Self::heads_until`], or all that have arrived. In both cases, they end before
+    /// the first one that shuts out somebody in `keep`. So these are in again, if nobody else has
+    /// shut them out.
+    pub fn last_to_count(
+        &self,
+        signer: &DeviceId,
+        until: Option<i64>,
+        keep: &[&DeviceId],
+    ) -> Heads {
+        let against = keep.iter().map(|one| self.graph.cuts_against(one));
+        let against: Vec<Set> = against.collect();
+        let log = self.logs.get(signer).map_or(&[][..], Vec::as_slice);
+        let ends = ends_of(log, |entry| {
+            let number = self.graph.number(&entry.id);
+            let is_against = number.is_some_and(|number| against.iter().any(|a| a.has(number)));
+            !is_against && until.is_none_or(|time| entry.op.at <= time)
+        });
+        ends.into_iter().take(MAX_ENDS).cloned().collect()
+    }
+
+    /// What somebody did after these changes, or everything if there are none. New vault keys are
+    /// left out, because they follow from the rest.
+    pub fn deeds(&self, signer: &DeviceId, after: &Heads) -> Deeds {
+        let mut log: Vec<&Entry> = self.logs.get(signer).into_iter().flatten().collect();
+        let before = left_by_all(&log, &[after]);
+        log.retain(|entry| !before.contains(&entry.id));
+        log.sort_by_key(|entry| (entry.op.seq, entry.op.at, &entry.id));
+        let mut deeds = Deeds::default();
+        for Entry { id, op } in log {
+            let what = match &op.action {
+                Action::DeviceAdd { key, .. } => What::Added(key.id()),
+                Action::RecoverySet { key, .. } => What::NewKit(key.kit_id()),
+                Action::DeviceRemove { device, .. } => What::Removed(device.clone()),
+                Action::Epoch { .. } | Action::Unknown => continue,
+                Action::Put { .. }
+                | Action::Delete { .. }
+                | Action::Forget { .. }
+                | Action::ForgetChat { .. }
+                | Action::Approve { .. }
+                | Action::Reject { .. } => {
+                    deeds.others += 1;
+                    continue;
+                }
+            };
+            let event = Event {
+                change: Some(id.clone()),
+                by: op.dev.clone(),
+                at: op.at,
+                counts: self.state.membership.counts(id),
+            };
+            deeds.members.push(Deed { event, what });
+        }
+        deeds
+    }
+
+    /// Who would belong to the brain if this were signed now.
+    pub fn preview(&self, by: &DeviceId, action: &Action) -> Membership {
+        let op = self.graph.ends().next(by, action.clone(), self.now());
+        let id = OpId::of(op.to_text().as_bytes());
+        let entry = Entry { id, op };
+        let mut graph = self.graph.clone();
+        graph.add_entry(&entry);
+        self.members_in(&graph, [&entry].into_iter())
+    }
+
+    /// Look at the brain as if nobody had shut out this device or recovery kit, or somebody through
+    /// whom it was brought in, and as if the logs in `ends` stopped at the given changes. From now
+    /// on it can only be read here.
+    pub fn read_as(&mut self, signer: &DeviceId, ends: BTreeMap<DeviceId, Heads>) {
+        let signer = signer.clone();
+        self.view = Some(View { signer, ends });
+        self.recompute();
+    }
+
+    /// How much is used of what a brain can have at most, in percent. With 100, nothing more can be
+    /// saved. See rule 10 in the part "Who belongs to the brain" of `docs/design.md`.
+    pub fn used(&self) -> usize {
+        self.graph.used_with(&[])
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.logs.values().flatten()
     }
 
+    /// The changes that count.
+    pub fn counted(&self) -> impl Iterator<Item = &Entry> {
+        let membership = &self.state.membership;
+        self.entries().filter(|entry| membership.counts(&entry.id))
+    }
+
+    /// A change as it was signed, and what it says.
+    pub(crate) fn find(&self, id: &OpId) -> Option<(&Signed, &Entry)> {
+        let (signer, index) = self.graph.find(id)?;
+        let signed = self.signed.get(signer)?.get(index)?;
+        Some((signed, self.logs.get(signer)?.get(index)?))
+    }
+
+    /// These changes and everything that their authors had seen.
+    pub(crate) fn with_past<'a>(
+        &'a self,
+        changes: impl Iterator<Item = &'a OpId>,
+    ) -> HashSet<&'a OpId> {
+        let mut found = HashSet::new();
+        let mut open: Vec<&OpId> = changes.collect();
+        while let Some(id) = open.pop() {
+            if let Some((_, entry)) = self.find(id)
+                && found.insert(&entry.id)
+            {
+                open.extend(entry.op.names().map(|(_, id)| id));
+            }
+        }
+        found
+    }
+
     /// Only count approvals that were given on this device.
     pub fn set_strict(&mut self, strict: bool) {
         self.trust.only = strict.then(|| self.me.clone());
         self.recompute();
-    }
-
-    /// Removed devices and replaced recovery kits, with the last of their changes that counts.
-    pub fn cuts(&self) -> BTreeMap<DeviceId, u64> {
-        let membership = &self.state.membership;
-        let mut cuts = self.limits.clone();
-        for id in membership.gone() {
-            if let Some(cut) = membership.cut(&id) {
-                let known = cuts.entry(id).or_insert(cut);
-                *known = cut.min(*known);
-            }
-        }
-        cuts
-    }
-
-    /// Never take in changes beyond these. Called once, before anything is taken in.
-    pub fn set_limits(&mut self, limits: BTreeMap<DeviceId, u64>) -> Result<(), StoreError> {
-        let path = Self::vault_dir(&self.dir).join("limits.json");
-        let text = serde_json::to_vec(&limits).expect("the limits are valid JSON");
-        files::replace(&path, &text).at(&path)?;
-        self.limits = limits;
-        Ok(())
     }
 
     /// Use another clock, for tests.
@@ -298,45 +445,68 @@ impl Store {
     }
 
     fn recompute(&mut self) {
-        self.state = State::compute(&self.genesis, &self.logs, &self.trust);
+        let membership = self.members_in(&self.graph, std::iter::empty());
+        self.state = State::of(membership, &self.logs, &self.trust);
+    }
+
+    /// The members if these changes come in addition. All of them are in the graph.
+    fn members_in<'a>(
+        &'a self,
+        graph: &Graph,
+        more: impl Iterator<Item = &'a Entry>,
+    ) -> Membership {
+        let logs = self.logs.iter();
+        let logs = logs.map(|(signer, log)| (signer, log.iter().collect()));
+        let mut logs: BTreeMap<&DeviceId, Vec<&Entry>> = logs.collect();
+        for entry in more {
+            logs.entry(&entry.op.dev).or_default().push(entry);
+        }
+        Membership::of(&self.genesis, graph, &logs, self.view.as_ref())
     }
 
     fn ops_dir(&self) -> PathBuf {
         Self::vault_dir(&self.dir).join("ops")
     }
 
-    fn log_file(&self, device: &DeviceId) -> PathBuf {
-        self.ops_dir().join(format!("{device}.jsonl"))
+    fn log_file(&self, signer: &DeviceId) -> PathBuf {
+        self.ops_dir().join(format!("{signer}.jsonl"))
     }
 
     /// Read what other running programs added. Returns whether there was anything new.
     pub fn refresh(&mut self) -> Result<bool, StoreError> {
         let dir = self.ops_dir();
-        let mut devices = Vec::new();
+        let mut read = self.read.clone();
+        let mut new = Vec::new();
         for entry in fs::read_dir(&dir).at(&dir)? {
             let name = entry.at(&dir)?.file_name();
-            let id = name
-                .to_str()
-                .and_then(|n| DeviceId::parse(n.strip_suffix(".jsonl")?));
-            devices.extend(id);
-        }
-        let mut changed = false;
-        for device in devices {
-            changed |= self.read_log(&device)?;
+            let name = name.to_str().and_then(|name| name.strip_suffix(".jsonl"));
+            if let Some(signer) = name.and_then(DeviceId::parse) {
+                let from = read.get(&signer).copied().unwrap_or(0);
+                if let Some(end) = self.read_log(&signer, from, &mut new)? {
+                    read.insert(signer, end);
+                }
+            }
         }
         let blob_dir = Self::vault_dir(&self.dir).join("blobs");
         self.blobs.refresh().at(&blob_dir)?;
-        if changed {
+        self.read = read;
+        let has_new = !new.is_empty() && self.put_in_order(new);
+        if has_new {
             self.recompute();
         }
-        Ok(changed)
+        Ok(has_new)
     }
 
-    fn read_log(&mut self, device: &DeviceId) -> Result<bool, StoreError> {
-        let path = self.log_file(device);
-        let from = self.read.get(device).copied().unwrap_or(0);
+    /// Read the changes of one signer from a place in the file on. Returns where they end now.
+    fn read_log(
+        &self,
+        signer: &DeviceId,
+        from: u64,
+        new: &mut Vec<(Signed, Entry)>,
+    ) -> Result<Option<u64>, StoreError> {
+        let path = self.log_file(signer);
         let Some((lines, end)) = read_new_lines(&path, from).at(&path)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let damaged = || StoreError::Damaged(path.clone());
         let text = String::from_utf8(lines).map_err(|_| damaged())?;
@@ -346,21 +516,54 @@ impl Store {
                 OpError::Newer => StoreError::Newer,
                 _ => damaged(),
             })?;
-            let log = self.logs.entry(device.clone()).or_default();
-            if op.dev != *device
-                || op.seq != log.len() as u64 + 1
-                || op.prev.as_ref() != log.last().map(|e| &e.id)
-            {
+            if op.dev != *signer {
                 return Err(damaged());
             }
-            log.push(Entry {
-                id: signed.id(),
-                op,
-            });
-            self.signed.entry(device.clone()).or_default().push(signed);
+            let id = signed.id();
+            new.push((signed, Entry { id, op }));
         }
-        self.read.insert(device.clone(), end);
-        Ok(true)
+        Ok(Some(end))
+    }
+
+    /// Use changes that are in the files, each one after everything that it names. Those that name
+    /// something that is not there have to wait. Returns whether there was anything new to use.
+    fn put_in_order(&mut self, new: Vec<(Signed, Entry)>) -> bool {
+        let all = std::mem::take(&mut self.waiting).into_iter().chain(new);
+        let is_here = |id: &OpId| self.graph.has(id);
+        let mut waiting = Waiting::new(all, |(_, entry)| &entry.op, is_here);
+        let mut has_new = false;
+        while let Some((signed, entry)) = waiting.next() {
+            // After a crash, a change can be in its file twice.
+            if !self.graph.has(&entry.id) {
+                waiting.is_here_now(&entry.id);
+                self.graph.add(&signed, &entry);
+                self.keep(signed, entry);
+                has_new = true;
+            }
+        }
+        let rest = waiting.rest();
+        self.waiting = rest.filter(|(_, e)| !self.graph.has(&e.id)).collect();
+        has_new
+    }
+
+    /// Remember a change that is in the graph now.
+    fn keep(&mut self, signed: Signed, entry: Entry) {
+        let signer = entry.op.dev.clone();
+        self.signed.entry(signer.clone()).or_default().push(signed);
+        self.logs.entry(signer).or_default().push(entry);
+    }
+
+    /// A file with changes that can't be used, because others are missing on this computer. That
+    /// happens if somebody brings back only some of the files from a backup.
+    pub(crate) fn incomplete_file(&mut self) -> Result<Option<PathBuf>, StoreError> {
+        if self.waiting.is_empty() {
+            return Ok(None);
+        }
+        // Not if another program is only in the middle of writing them.
+        let _lock = self.hold()?;
+        self.refresh()?;
+        let first = self.waiting.first();
+        Ok(first.map(|(_, entry)| self.log_file(&entry.op.dev)))
     }
 
     /// Nobody can write as long as the result lives, not even through this store.
@@ -374,66 +577,71 @@ impl Store {
         &mut self,
         work: impl FnOnce(&mut Writer) -> Result<T, E>,
     ) -> Result<T, E> {
-        let _lock = self.hold()?;
-        self.refresh()?;
+        let _lock = self.lock_to_write()?;
         let mut writer = Writer {
+            ends: self.graph.ends().clone(),
             store: self,
             blobs: Vec::new(),
             ops: Vec::new(),
         };
         let result = work(&mut writer)?;
         let (blobs, ops) = (writer.blobs, writer.ops);
-        self.commit(blobs, ops)?;
+        // The other computers would not take it in.
+        if self.graph.used_with(&ops) > 100 {
+            return Err(StoreError::TooMuch.into());
+        }
+        self.keep_on_disk(blobs, &ops)?;
+        if !ops.is_empty() {
+            for (signed, entry) in ops {
+                self.graph.add(&signed, &entry);
+                self.keep(signed, entry);
+            }
+            self.recompute();
+        }
+        self.erase_forgotten()?;
         Ok(result)
     }
 
-    fn commit(&mut self, blobs: Vec<Blob>, ops: Vec<(Signed, Entry)>) -> Result<(), StoreError> {
+    /// Fails after [`Self::read_as`].
+    pub(crate) fn check_writable(&self) -> Result<(), StoreError> {
+        match self.view {
+            Some(_) => Err(StoreError::ReadOnly),
+            None => Ok(()),
+        }
+    }
+
+    /// Everything is up to date afterwards.
+    fn lock_to_write(&mut self) -> Result<Lock, StoreError> {
+        self.check_writable()?;
+        let lock = self.hold()?;
+        self.refresh()?;
+        Ok(lock)
+    }
+
+    /// Put contents and changes on the disk. If one file can't be written, [`Self::refresh`] reads
+    /// the changes that have reached the others.
+    fn keep_on_disk(
+        &mut self,
+        blobs: Vec<Blob>,
+        ops: &[(Signed, Entry)],
+    ) -> Result<(), StoreError> {
         // Contents first: a change must never point to something that is not there.
         let blob_dir = Self::vault_dir(&self.dir).join("blobs");
         self.blobs.add(blobs).at(&blob_dir)?;
-        self.append(ops)?;
-        self.erase_forgotten()
-    }
-
-    /// Write changes that were already checked. If one file can't be written, the changes that
-    /// reached the others still count, because they are on the disk now.
-    fn append(&mut self, ops: Vec<(Signed, Entry)>) -> Result<(), StoreError> {
-        if ops.is_empty() {
-            return Ok(());
+        let mut read = self.read.clone();
+        // Those that follow each other in the same log go into its file together.
+        for part in ops.chunk_by(|(_, a), (_, b)| a.op.dev == b.op.dev) {
+            let signer = &part[0].1.op.dev;
+            let mut lines = String::new();
+            for (signed, _) in part {
+                lines.push_str(&serde_json::to_string(signed).expect("a change is valid JSON"));
+                lines.push('\n');
+            }
+            let path = self.log_file(signer);
+            files::append_lines(&path, &lines).at(&path)?;
+            read.insert(signer.clone(), fs::metadata(&path).at(&path)?.len());
         }
-        let mut by_device: BTreeMap<DeviceId, Vec<(Signed, Entry)>> = BTreeMap::new();
-        for (signed, entry) in ops {
-            let device = by_device.entry(entry.op.dev.clone()).or_default();
-            device.push((signed, entry));
-        }
-        let mut changes = by_device.into_iter();
-        let result = changes.try_for_each(|(device, ops)| self.append_log(device, ops));
-        self.recompute();
-        result
-    }
-
-    /// Write changes of one device. What is known about its file only changes when all of them are
-    /// in it. After an error, [`Self::refresh`] reads what got there.
-    fn append_log(
-        &mut self,
-        device: DeviceId,
-        ops: Vec<(Signed, Entry)>,
-    ) -> Result<(), StoreError> {
-        let mut lines = String::new();
-        for (signed, _) in &ops {
-            lines.push_str(&serde_json::to_string(signed).expect("a change is valid JSON"));
-            lines.push('\n');
-        }
-        let path = self.log_file(&device);
-        files::append_lines(&path, &lines).at(&path)?;
-        let len = fs::metadata(&path).at(&path)?.len();
-        let log = self.logs.entry(device.clone()).or_default();
-        let signed_log = self.signed.entry(device.clone()).or_default();
-        for (signed, entry) in ops {
-            log.push(entry);
-            signed_log.push(signed);
-        }
-        self.read.insert(device, len);
+        self.read = read;
         Ok(())
     }
 
@@ -453,12 +661,12 @@ impl Store {
         Ok(())
     }
 
-    /// The contents that changes point to, each text followed by its files, without what was
-    /// erased. The files of a text that is not here are not known.
+    /// The contents that belong to changes that count, each text followed by its files, without what
+    /// was erased. The files of a text that is not here are not known.
     pub(crate) fn contents(&self) -> Vec<Digest> {
         let mut known = HashSet::new();
         let mut contents = Vec::new();
-        for text in bodies_of(self.entries()) {
+        for text in bodies_of(self.counted()) {
             let body = self.blobs.body(&text);
             let files = body.map(|body| files_of(&body)).unwrap_or_default();
             for digest in std::iter::once(text).chain(files) {
@@ -489,26 +697,47 @@ impl Store {
     }
 
     /// Take in changes from the storage. Every signature is checked, and a change is only used
-    /// when everything it depends on is there.
+    /// when everything it depends on is there. Contents are kept if their change counts, or could
+    /// still count when more has arrived.
     pub fn ingest(&mut self, incoming: Incoming) -> Result<Ingested, StoreError> {
-        let _lock = lock(&self.dir.join("lock"), LOCK_WAIT)?;
-        self.refresh()?;
-        let (logs, membership) = (self.logs.clone(), self.state.membership.clone());
-        let intake = Intake::new(&self.vault, &self.genesis, &self.limits, logs, membership);
-        let Taken {
-            accepted,
-            mut report,
-            wanted_later,
-        } = intake.take_in(incoming.ops, &self.signed);
-        let mut blobs = incoming.blobs;
+        let _lock = self.lock_to_write()?;
+        let Incoming { ops, mut blobs } = incoming;
+        let taken = take_in(&self.vault, &self.graph, &self.signed, ops);
+        let taken = taken.map_err(|_| StoreError::TooMuch)?;
+        let new = taken.accepted.iter().map(|(_, entry)| entry);
+        let membership = match taken.accepted.is_empty() {
+            true => self.state.membership.clone(),
+            false => self.members_in(&taken.graph, new.clone()),
+        };
         blobs.retain(|digest, blob| blob.digest() == *digest);
-        let new = accepted.iter().map(|(_, entry)| entry);
-        let wanted = bodies_of(self.entries().chain(new)).collect();
-        let useful = self.take_out(wanted, &mut blobs);
+        let counted = self.entries().chain(new);
+        let counted = counted.filter(|entry| membership.counts(&entry.id));
+        let useful = self.take_out(bodies_of(counted).collect(), &mut blobs);
         // Nothing else is kept in the memory. What nobody asks for could be very much.
-        let later = self.take_out(wanted_later, &mut blobs);
+        let later = self.take_out(taken.wanted_later(), &mut blobs);
+        let mut report = taken.report(&membership);
         report.left.blobs = later.into_iter().map(|b| (b.digest(), b)).collect();
-        self.commit(useful, accepted)?;
+        let (graph, mut accepted) = (taken.graph, taken.accepted);
+        let graph = match graph {
+            Cow::Owned(graph) => Some(graph),
+            Cow::Borrowed(_) => None,
+        };
+        // So every file is only written once. If that stops in between, the rest comes with the next
+        // run.
+        accepted.sort_by(|(_, a), (_, b)| a.op.dev.cmp(&b.op.dev));
+        self.keep_on_disk(useful, &accepted)?;
+        if let Some(graph) = graph {
+            self.graph = graph;
+            for (signed, entry) in accepted {
+                self.keep(signed, entry);
+            }
+            if !self.waiting.is_empty() && self.put_in_order(Vec::new()) {
+                self.recompute();
+            } else {
+                self.state = State::of(membership, &self.logs, &self.trust);
+            }
+        }
+        self.erase_forgotten()?;
         Ok(report)
     }
 
@@ -559,6 +788,8 @@ fn files_of(body: &Body) -> Vec<Digest> {
 /// Collects changes while the lock is held.
 pub struct Writer<'a> {
     store: &'a mut Store,
+    /// Where the logs end with the changes of this writer.
+    ends: Ends,
     blobs: Vec<Blob>,
     ops: Vec<(Signed, Entry)>,
 }
@@ -588,63 +819,53 @@ impl Writer<'_> {
         self.blobs.push(blob);
     }
 
-    /// Sign and add one change of this device.
+    /// Sign and add one change of this device. Not if it is out, because nobody would listen.
     pub fn add(&mut self, action: Action) -> Result<OpId, StoreError> {
         let now = self.store.now();
         self.add_at(now, action)
     }
 
-    /// Sign and add one change of this device that was really made earlier.
+    /// The same for a change that was really made earlier.
     pub(crate) fn add_at(&mut self, at: i64, action: Action) -> Result<OpId, StoreError> {
-        let key = self.store.key.clone();
-        self.sign(&key, at, action)
-    }
-
-    /// Sign and add one change with another key, which must be the recovery kit's.
-    pub fn add_as(&mut self, key: &SecretKey, action: Action) -> Result<OpId, StoreError> {
-        let now = self.store.now();
-        self.sign(key, now, action)
-    }
-
-    fn sign(&mut self, key: &SecretKey, at: i64, action: Action) -> Result<OpId, StoreError> {
-        let dev = key.public().id();
-        let store = &*self.store;
-        let own = self.ops.iter().filter(|(_, e)| e.op.dev == dev);
-        let last = own
-            .map(|(_, e)| e)
-            .next_back()
-            .or_else(|| store.logs.get(&dev)?.last());
-        let seq = last.map_or(1, |e| e.op.seq + 1);
-        let membership = &store.state.membership;
-        if !membership.accepts(&dev, seq) && dev != membership.recovery_id {
-            return Err(if membership.members.contains_key(&dev) {
-                StoreError::Removed
-            } else {
-                StoreError::WrongKey
+        let (membership, me) = (&self.store.state.membership, &self.store.me);
+        if !membership.belongs(me) {
+            return Err(match membership.is_out(me) {
+                true => StoreError::Removed,
+                false => StoreError::WrongKey,
             });
         }
-        let mut seen = store.heights();
-        for (_, entry) in &self.ops {
-            seen.insert(entry.op.dev.clone(), entry.op.seq);
+        let (key, me) = (self.store.key.clone(), me.clone());
+        self.sign(&key, me, at, action)
+    }
+
+    /// Sign and add one change with a recovery kit that belongs to the brain. That works on every
+    /// computer, also on one that is shut out. A kit can only add and remove computers and make a
+    /// new kit.
+    pub fn add_as(&mut self, kit: &SecretKey, action: Action) -> Result<OpId, StoreError> {
+        let id = kit.public().kit_id();
+        if !self.store.state.membership.belongs(&id) || !action.is_for_kits() {
+            return Err(StoreError::WrongKey);
         }
-        seen.remove(&dev);
-        // Always later than the previous one, even if the clock was set back.
-        let next = last.map_or(0, |e| e.op.at + 1);
-        let op = Op {
-            v: FORMAT,
-            seq,
-            prev: last.map(|e| e.id.clone()),
-            seen,
-            at: next.max(at).min(MAX_TIME),
-            dev,
-            action,
-        };
-        let signed = Signed::new(&store.vault, key, &op);
-        if signed.op.len() > crate::op::MAX_PAYLOAD {
+        let now = self.store.now();
+        self.sign(kit, id, now, action)
+    }
+
+    fn sign(
+        &mut self,
+        key: &SecretKey,
+        signer: DeviceId,
+        at: i64,
+        action: Action,
+    ) -> Result<OpId, StoreError> {
+        let op = self.ends.next(&signer, action, at);
+        let signed = Signed::new(&self.store.vault, key, &op);
+        if signed.op.len() > MAX_PAYLOAD {
             return Err(StoreError::TooLarge);
         }
         let id = signed.id();
-        self.ops.push((signed, Entry { id: id.clone(), op }));
+        let entry = Entry { id: id.clone(), op };
+        self.ends.add(&entry);
+        self.ops.push((signed, entry));
         Ok(id)
     }
 }
