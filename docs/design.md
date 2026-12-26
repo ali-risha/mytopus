@@ -4,32 +4,33 @@ This is the design that the code follows. If the code and this page disagree, th
 
 ## What it is for
 
-People use several AI coding agents. Each one keeps its own memory, skills, instructions and chats, in its own
-format, on one computer. Mytopus gives a person one private store (the *brain*) that all their agents share:
+People use several AI coding agents. Each one keeps its own memory, skills, instructions and chats, in its own format,
+on one computer. Mytopus gives a person one private store (the *brain*) that all their agents share:
 
 - switch from one agent to another without explaining everything again,
 - let several agents work at the same time, also on parts of the same task,
 - see, undo or erase anything an agent saved,
 - keep all of it on several computers, on storage the person chose, encrypted before it leaves the computer.
 
-Mytopus never calls an AI model, never sends usage data, and makes no network connection except to the storage
-the person set up.
+Mytopus never calls an AI model and never sends usage data. It connects only to the storage that the person set up, and
+to tools on the web that the person connected, if they need Mytopus for that (see
+[What an agent gets](#what-an-agent-gets)).
 
 ## Made for everyone
 
 Mytopus is for people who never open a terminal, and also for people who live in one. These are rules, not wishes:
 
 1. **The app comes first.** Everything a person needs can be done in the Mytopus app with buttons: set-up, connecting
-   agents, reading and changing memory, approving, undoing, erasing, adding a computer, recovery. A feature that
-   exists only as a command is not finished. The commands are an extra.
-2. **A normal installer** for Windows, Mac and Linux. No administrator rights where the system allows that, and
-   nothing else to install first.
-3. **A guided set-up** in a few short steps with safe choices already selected. It finds the person's agents and
-   cloud drive folders by itself.
-4. **Plain words.** The app never says vault, repository, MCP, hook, token, epoch or merge conflict. The table below
-   has the plain word for each.
-5. **Helpful problems.** Every message says what happened, whether anything was lost, and what to do next, with a
-   button for it where possible.
+   agents, reading and changing memory, approving, undoing, erasing, adding a computer, recovery. A feature that exists
+   only as a command is not finished. The commands are an extra.
+2. **A normal installer** for Windows, Mac and Linux. No administrator rights where the system allows that, and nothing
+   else to install first.
+3. **A guided set-up** in a few short steps with safe choices already selected. It finds the person's agents and cloud
+   drive folders by itself.
+4. **Plain words.** The app never says vault, repository, MCP, hook, token, epoch or merge conflict. The table below has
+   the plain word for each.
+5. **Helpful problems.** Every message says what happened, whether anything was lost, and what to do next, with a button
+   for it where possible.
 6. **No traps.** Everything can be undone except erasing for good, and that is said before it happens.
 7. **For all abilities and languages.** Keyboard, screen readers, large text, dark mode and right-to-left layout work.
    All texts of the app are in one file, so that it can be translated.
@@ -83,8 +84,11 @@ Mytopus is for people who never open a terminal, and also for people who live in
 | `desktop` | the Mytopus app: a window and a tray icon around `ui`, made with Tauri, and the installers. A separate workspace, so its many libraries stay out of the program that agents start. |
 
 There is no service that must always run. Each process works on the same local store and takes a file lock while it
-writes. Agents start `mytopus mcp` themselves, and that process also syncs in the background while the agent is open.
-The app does the same while it is open.
+writes. Agents start `mytopus mcp` themselves.
+
+**The work in the background** is done by one process at a time: the app, or a program that an agent has started. It
+looks at the brain folder every 10 seconds, at the storage every minute and at the chats of the agents every two
+minutes, writes the git history and brings the files of the agents up to date. When it ends, another one goes on.
 
 ## Files on the computer
 
@@ -95,57 +99,81 @@ The app does the same while it is open.
   START-HERE.md
   personal/facts/<title>.md
   personal/instructions/<title>.md
+  personal/tasks/<title>.md
+  personal/handoffs/<title>.md
   personal/skills/<name>/SKILL.md
   personal/tools/<name>.json
+  personal/agent-files/<agent>/<path>
   work/...
-  projects/<name>/facts/... tasks/... handoffs/...
+  projects/<name>/...    the same folders again
 ```
 
-A person can edit these files with any editor. Mytopus notices the edit the next time it runs and records it as a
-change made by the person. If most files vanish at once (for example an unplugged drive), it stops and asks
-instead of recording deletions.
+A person can edit these files with any editor. Other programs can, too, and Mytopus can't tell who it was. So it records
+the edit as a change from the *folder*, with the same rules as for an agent (see [Approval](#approval)):
+
+- Facts, tasks and handoff notes count at once. Everything else waits for the person.
+- If the file of a fact, a task or a handoff note is deleted, the item is deleted. This can be undone. Files of all
+  other kinds are written again.
+- If more than half of all files (and more than five) vanish at once, Mytopus writes them again and tells the person,
+  instead of recording deletions. If the drive with the folder is missing, it says so and changes nothing.
+- Links are never followed.
 
 `~/.mytopus` holds the machine's side. `MYTOPUS_HOME` and `MYTOPUS_BRAIN` override both places.
 
 ```
 ~/.mytopus/
+  device.json            the name of this device's key in the keychain
+  keychain               whether keys are in the system's keychain or in files
+  secrets/               the keys, only on a system without a keychain
   config.json            settings of this device, no secrets
-  lock                   lock file shared by all mytopus processes
+  status.json            what the work in the background did last, and its problems
   vault/genesis.json     first signed record, its hash is the vault id
   vault/ops/<device>.jsonl
-  vault/blobs/ab/cdef... contents, each with its own random salt
+  vault/limits.json      where the changes of removed devices ended when this device was added
+  vault/blobs/           contents, each with its own random salt: ab/cdef..., small texts together in small-<n>.jsonl
   vault/keys/            wrapped vault keys
-  vault/chats/*.age      chats, always encrypted
+  vault/chats/*.age      chats and the list of their titles, always encrypted
   vault/remote.json      which storage files were already handled
+  vault/inbox/           packs whose changes still wait for others
   checkout.json          what was last written to the brain folder
   history.git/           normal git repository, open it with any git program
-  connections/<agent>.json, backups/<agent>/...
+  connections/<agent>.json, backups/<agent>/..., used/<agent>
+  bin/                   the program that agents start
+  storage/               what a storage needs itself, for example the known SSH servers
+  removed-<time>/        what was here before this device was added again
+  *.lock, worker, wake   so that several mytopus processes work together
+  desktop.json, webview/ of the desktop app
 ```
+
+Contents and changes are **not encrypted** here. On Mac and Linux, only the person can read them (0600, folders 0700).
+On Windows, they have the permissions of the personal folder.
 
 ## The change log
 
-Every change is one line of JSON: `{"op": "<payload>", "sig": "<Ed25519 signature>"}`. The payload is kept as the
-exact text that was signed, so nothing depends on how JSON is formatted. The signature covers
+Every change is one line of JSON: `{"op": "<payload>", "sig": "<Ed25519 signature>"}`. The payload is kept as the exact
+text that was signed, so nothing depends on how JSON is formatted. The signature covers
 `"mytopus/op/v1" 0x00 <vault id> 0x00 <payload>`, so a change cannot be moved into another vault.
 
-A payload has: format version, device id, sequence number (1, 2, 3... per device), hash of the device's previous
-change, the highest sequence number seen from every other device, the time, and one action:
+A payload has: format version, device id, sequence number (1, 2, 3... per device), hash of the device's previous change,
+the highest sequence number seen from every other device, the time, and one action:
 
 | Action | Meaning |
 |---|---|
-| `put` | new version of an item: item id, kind, parent versions, hash of the content, whether the person approved it |
-| `delete` | item removed, can be undone |
-| `forget` | item or chat erased for good |
+| `put` | new version of an item: item id, kind, parent versions, hash of the content, whether the person approved it, and whether it has to wait because it looks odd |
+| `delete` | item removed, with the one who did it. Can be undone |
+| `forget`, `forget-chat` | item or chat erased for good |
 | `approve`, `reject` | the person's decision about a waiting version |
 | `device-add`, `device-remove` | who belongs to the vault |
-| `epoch` | a new vault key is in use |
+| `recovery-set` | a new recovery key takes the place of the old one |
+| `epoch` | a vault key and who holds it. A later one can add holders to the same key |
 
-**Contents are kept apart from the log.** A change only holds the SHA-256 of its content. Each stored content
-starts with 32 random bytes, so the hash says nothing about it. "Forget" deletes the content on every device and
-in the storage, rewrites the git history, and all signatures stay valid.
+**Contents are kept apart from the log.** A change only holds the SHA-256 of its content. Each stored content starts
+with 32 random bytes, so the hash says nothing about it. "Forget" deletes the content on every device and in the
+storage. The git history starts again with one commit, and all signatures stay valid.
 
-**The state is a pure function of the set of changes.** Every device that has the same changes shows the same
-brain, no matter in which order they arrived. No device writes "merge" changes by itself.
+**The state is a pure function of the set of changes.** Every device that has the same changes shows the same brain, no
+matter in which order they arrived. No device writes "merge" changes by itself. A device does not take in what a removed
+device wrote after its removal, so only [a removal](#keys-and-encryption) can make a difference between two devices.
 
 For each item, versions form a graph through their parents. The versions without a successor are the heads:
 
@@ -157,19 +185,30 @@ For each item, versions form a graph through their parents. The versions without
 
 ## Approval
 
-| Kind | Saved by an agent |
+| Kind | Saved by an agent, or changed in the brain folder |
 |---|---|
 | fact, task, handoff note | active at once, with undo |
 | instruction, skill, tool connection, agent file | waits until the person approves a shown difference |
 | space (who may read what) | only the person can change it |
 
-A fact also waits for approval if it looks like an order to an agent, a shell command from the internet, or
-contains hidden characters. Text with a password, key or token is refused.
+What the person saves in the app, and what they bring in from an agent, counts as approved.
 
-Approving, forgetting, adding devices and changing access need the person: the app, or a real terminal.
-These commands refuse to run inside a known agent's environment. This stops over-eager agents. It cannot stop a
-program that already runs with the person's full rights on that computer, because such a program can also change the
-agents' files directly.
+**Every text is checked before it is saved** (`screen.rs`, `guard.rs`, `secrets.rs`):
+
+- Hidden characters are taken out of titles, texts and tags, and the person is told.
+- A text with a password, key, token or card number is refused. Only the person can insist.
+- Facts, tasks and handoff notes also wait for approval if they give orders to an agent, had hidden characters or
+  letters that only look like normal ones, download and start a program, delete whole folders, turn off a safety check,
+  send data away, or ask for passwords. The person sees the reason.
+
+These checks are lists of words and patterns in 19 languages. They do not find everything.
+
+Approving, undoing, erasing, moving items, adding and removing devices and changing access need the person: in the app,
+or on the page of [`mytopus ui`](#the-page-in-the-browser). There is no command and no tool for agents that does any of
+it. This stops over-eager agents. It cannot stop a program that already runs with the person's full rights on that
+computer, because such a program can also change the agents' files directly.
+
+A person can choose that each computer asks for itself. Then an approval from another device does not count there.
 
 ## Keys and encryption
 
@@ -179,75 +218,112 @@ agents' files directly.
 | Vault key | encrypts packs and chats. Stored wrapped, once for each device and once for the recovery key. |
 | Recovery key | on paper or in a password manager. Never stored by Mytopus. |
 
-All encryption uses the [age](https://age-encryption.org) file format with its post-quantum hybrid keys
-(ML-KEM-768 with X25519). Nothing here is home-made cryptography, and a person can open their data with the
-official `age` program and their recovery key, without Mytopus: see [recovery by hand](recovery-by-hand.md).
+All encryption uses the [age](https://age-encryption.org) file format with its post-quantum hybrid keys (ML-KEM-768 with
+X25519). Nothing here is home-made cryptography, and a person can open their data with the official `age` program and
+their recovery key, without Mytopus: see [recovery by hand](recovery-by-hand.md). All libraries and versions are in
+[Security](security.md#all-cryptography-in-mytopus).
 
-A device key is one random age identity. Its Ed25519 signing key is derived from it with HKDF-SHA256. The recovery
-key works the same way, so the printed text is all that is needed.
+A device key is one random age identity. Its Ed25519 signing key is derived from it with HKDF-SHA256. The recovery key
+works the same way, so the printed text is all that is needed.
 
-**Set-up** creates the device key, the recovery key and the vault key, and signs the genesis record with both the
-device and the recovery key. It finishes when the person proves they saved the recovery key by typing part of it.
+**Set-up** creates the device key, the recovery key and the vault key, and signs the genesis record with both the device
+and the recovery key. The person proves that they saved the recovery key by typing part of it. They can leave that for
+later, and then the first page reminds them.
 
-**Adding a device.** The old device shows a one-time code with 125 random bits. The person types it on the new
-device. Both exchange messages through the storage, encrypted with that code, and the old device asks for a final
-yes that shows the new device's name. The storage provider cannot read or fake these messages.
+**Adding a device.** The old device shows a one-time code with 125 random bits. The person types it on the new device.
+Both exchange messages through the storage, encrypted with that code, and the old device asks for a final yes that shows
+the new device's name. The storage provider cannot read or fake these messages. The answer also says where the changes
+of removed devices ended, so nobody can show the new device a time before that.
 
-**Removing a device** records its last valid sequence number, so later changes from it are refused, and creates a
-new vault key for the devices that stay. If two devices remove each other, a change signed with the recovery key
-decides.
+**All devices have the same rights.** Each one can add and remove devices and replace the recovery key.
 
-**Recovery.** With the recovery key and access to the storage, a new computer unwraps the vault keys, checks that
-the genesis record was signed by this recovery key, checks every signature, and adds itself.
+**Removing a device** records its last valid sequence number, so later changes from it are refused, and creates a new
+vault key for the devices that stay. Older packs are not encrypted again.
+
+If two devices remove each other, a removal that is signed with the recovery key decides, but the app can't make one
+yet. Otherwise, every other device stays with the removal that it took in first. If both arrive together, the smaller
+device id goes first, whatever the clocks say. Then the devices don't agree any more, and the person needs a new brain.
+
+**A new recovery key** works in the same way: everything that is signed with the old one after that is refused, and
+there is a new vault key.
+
+**Recovery.** With the recovery key and access to the storage, a new computer unwraps the vault keys and opens
+`brain.age`, the genesis record. It checks every signature, and that this recovery key belongs to the vault and was not
+replaced. Then it adds itself. It has nothing to compare with, so the storage could show it an older state: see
+[Security](security.md#if-somebody-had-your-old-recovery-kit).
 
 ## Storage
 
-A backend only needs four operations: list, get, create a new file, delete. Files are never changed in place, so
-cloud drives cannot damage them with their own conflict handling, and no `.git` folder is ever placed there.
+A backend only needs four operations: list, get, create a new file, delete. Files are never changed in place, so cloud
+drives cannot damage them with their own conflict handling, and no `.git` folder is ever placed there.
 
 ```
 mytopus.json              format number and a random id, nothing personal
-keys/<...>.age            wrapped vault keys
+brain.age                 the genesis record, for recovery
+keys/<key>-<holder>.age   wrapped vault keys
 packs/<random>.age        changes and contents
-chats/<random>-<n>.age    one file per chat version
+chats/<chat>-<n>.age      one file per chat version
 pair/<...>.age            short-lived messages while adding a device
 ```
 
-A pack is gzip-compressed JSON lines, padded to a rounded size, then encrypted. Its name is random.
+A pack is lines of JSON, compressed with gzip, padded to a rounded size, then encrypted. Its name is random. The name of
+a chat is a keyed hash, so that each device finds the same one.
 
-The provider can see: how many files there are, their rounded sizes, and when they change. The provider cannot see
-names, contents, agents, spaces or devices.
+The provider can see: how many files there are, their rounded sizes, when they change, how many devices, recovery keys
+and vault keys there are, and which files belong to the same chat. The provider cannot see names, contents, agents or
+spaces.
 
-The provider could hold back files. Every change says which changes of other devices it had seen, so Mytopus
-notices gaps and says which device's changes are missing. The provider cannot change or invent anything, because
-every change is signed.
+The provider could hold back files. Every change says which changes of other devices it had seen, so Mytopus notices
+gaps and says which device's changes are missing. It cannot notice the newest changes if nobody else has seen them, and
+there is no such check for chats. The provider cannot change or invent anything, because every change is signed.
 
-A change is applied only when everything it depends on has arrived.
+A change is applied only when everything it depends on has arrived. If files are deleted in the storage, any device that
+still has the changes writes them again.
 
 ## Chats
 
-Chat readers turn each agent's own format into one simple format. Secrets are removed before anything is stored.
-Chats are compressed, encrypted and signed one file each, also on the local disk. Searching them decrypts them in
-memory. No search index is written to disk.
+Chat readers turn each agent's own format into one simple format. Secrets are removed before anything is stored. Each
+chat is one file: signed, compressed, padded and encrypted, also on the local disk. The list of titles is kept next to
+them and is encrypted, too. Searching chats decrypts them in memory. No search index is written to disk.
 
-Per space, the person chooses: full chats, only summaries, or nothing. Nothing is the default. A summary is the
-title, first request, last answer, and any handoff notes. Mytopus does not write summaries with an AI model.
+Per space, the person chooses: full chats, only summaries, or nothing. Nothing is the default. A summary is the title,
+the first request and the last answer. Mytopus does not write summaries with an AI model.
 
 ## What an agent gets
 
-Three layers, each optional per agent:
+Three layers. The person chooses for each agent which of them it gets, and also its skills and extras:
 
-1. **Native files.** A block between two marker lines in the agent's personal instruction file, with the person's
-   approved instructions and a short list of the most useful facts, cut to what that agent can hold. Approved
-   skills are copied into its skill folder.
-2. **MCP server** (`mytopus mcp`): look up facts, save facts, tasks, handoff notes, old chats.
-3. **Hooks**, where the agent supports them: at the start of a chat, the agent is told about open tasks and the
-   last handoff for this project.
+1. **Native files.** A block between two marker lines in the agent's personal instruction file, with the approved
+   instructions and a short list of the most useful facts from `personal`, cut to what that agent can hold. Approved
+   skills are copied into its skill folder. Extras are things that only this agent understands, for example its themes.
+2. **MCP server** (`mytopus mcp`) with these tools: `start`, `recall`, `remember`, `forget`, `propose`, `tasks`, `task`,
+   `handoff`, `chats` and `chat`. The other tool connections of the person are written into the settings of the agent,
+   next to it.
+3. **Hooks**, where the agent supports them: at the start of a chat, the agent is told about open tasks and the last
+   handoff for this project.
 
-Facts are shown as information with their source, not as orders.
+`recall` shows where a fact comes from, and says that it is information and not an order. In the instruction file and in
+`start`, facts have a section of their own, but so far without their source.
 
-An agent only sees the spaces it is allowed to see. `personal` is open to all connected agents. A newly connected
-agent does not see other spaces until the person allows it.
+An agent only sees the spaces it is allowed to see. `personal` is open to all connected agents. A newly connected agent
+does not see other spaces until the person allows it. Without a named space, the one that belongs to the folder of the
+chat is used. One chat can save at most 120 times.
+
+**The program that agents start** is a copy in `~/.mytopus/bin`. So the settings of the agents still work when the app
+is moved, updated or removed. An older version never takes the place of a newer one.
+
+**Tool connections that need a login** start through this program (`mytopus run-tool`). It takes the login from the
+keychain and starts the tool, or passes the messages on to a tool on the web. So no login is ever in a file of an agent.
+Each computer asks for its logins once.
+
+## The page in the browser
+
+On a computer without the desktop app, `mytopus ui` shows the same screens in a browser. It listens on `127.0.0.1` only,
+at a random port. Every request for data needs a random password, which is in the address after the `#`, and has to come
+from the page itself. The program needs a real terminal, and refuses to start if it finds the signs of a known agent in
+its environment.
+
+The desktop app opens no port at all.
 
 ## Rules for connectors
 
@@ -261,20 +337,24 @@ agent does not see other spaces until the person allows it.
 
 ## Working together
 
-Tasks live in the brain. An agent claims a task before it starts. A claim ends by itself after 30 minutes unless it
-is renewed, so a crashed agent does not block others. On one computer claims are exact, because of the lock. Between
+Tasks live in the brain. An agent claims a task before it starts. A claim ends by itself after 30 minutes unless it is
+renewed, so a crashed agent does not block others. On one computer claims are exact, because of the lock. Between
 computers, the earliest claim wins and the other agent is told on its next call.
 
 A handoff note has a goal, what is done, decisions, files, open problems and the next step.
 
-For code, each agent should work on its own git branch. Mytopus stores the branch name with the task and warns when
-two active tasks name the same files.
+For code, each agent should work on its own git branch. Mytopus stores the branch name with the task and warns when two
+active tasks name the same files.
 
 ## What Mytopus does not protect against
 
 - A program running with your own rights on your computer. It can read the brain folder like any other file. Turn on
-  disk encryption (BitLocker, FileVault, LUKS).
+  disk encryption (BitLocker, FileVault, LUKS) against people who get hold of the computer.
 - An agent sending what it was allowed to read to its own AI provider. Use spaces to limit what each agent sees.
-- Copies that agents keep in their own memory or chats after you use "forget". Mytopus tells you where it still sees
-  a copy.
+- An agent that reads the brain folder directly. A space is not a lock.
+- Copies that agents keep in their own memory or chats after you use "forget". Mytopus tells you where it still sees a
+  copy.
 - Old encrypted files in a cloud drive's trash. They stay encrypted, and the provider deletes them on its schedule.
+- A storage that shows an older state to a computer that is restored with nothing but the recovery key.
+
+[Security](security.md) has the whole list, also for people who are not experts.
