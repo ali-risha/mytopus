@@ -5,9 +5,13 @@
 //! before them, and single JSON files in the folder `storage` from before there was a database.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use mytopus_core::chat::Chat;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use super::builder::Builder;
@@ -402,24 +406,36 @@ fn answer_part(chat: &mut Builder, part: &Value, at: Option<String>) {
     }
 }
 
-/// Lists chats of the oldest format. Each has a small file with its title and folder.
+/// The only fact that counts for the list: the chat of a subagent has a parent. The others are
+/// skipped, because some versions also kept every change of the person's files among them.
+#[derive(Deserialize)]
+struct Origin {
+    #[serde(rename = "parentID")]
+    parent: Option<IgnoredAny>,
+}
+
+/// Lists chats of the oldest format. Each has a file with facts, such as its title and folder.
 fn list_files(base: &Path) -> Result<Vec<ChatRef>, AgentError> {
     let Some(projects) = files::below(base, &["storage", "session"])? else {
         return Ok(Vec::new());
     };
     let messages = base.join("storage/message");
-    let chats = files::folders(files::entries(&projects))
+    let entries: Vec<_> = files::folders(files::entries(&projects))
         .flat_map(|project| files::entries(&project.path))
-        .filter_map(|entry| {
-            let session = entry.name.strip_suffix(".json")?;
-            let mut chat = files::chat(session, &entry.path)?;
-            let facts = json_file(base, &entry.path)?;
-            // The folder with the messages changes with every new one.
-            let changed = files::changed(&messages.join(session))?;
-            chat.stamp = format!("{}-{changed:?}", chat.stamp);
-            text_at(&facts, "/parentID").is_none().then_some(chat)
-        });
-    Ok(chats.collect())
+        .collect();
+    Ok(files::find(&entries, |entry| {
+        let session = entry.name.strip_suffix(".json")?;
+        let mut chat = files::chat(session, &entry.path)?;
+        // Every message has a file, which is written again when the answer is complete.
+        let messages = files::entries(&messages.join(session));
+        let newest = files::stamp(&messages.last()?.path);
+        chat.stamp = format!("{}-{}-{newest:?}", chat.stamp, messages.len());
+        // As in `lines::first`, the way to the file is not checked a second time.
+        let facts = File::open(&chat.path).ok()?;
+        let facts = BufReader::new(facts.take(LARGEST_FILE));
+        let origin: Origin = serde_json::from_reader(facts).ok()?;
+        origin.parent.is_none().then_some(chat)
+    }))
 }
 
 fn read_files(base: &Path, chat: &ChatRef) -> Result<Chat, AgentError> {

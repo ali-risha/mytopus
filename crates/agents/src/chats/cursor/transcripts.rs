@@ -22,16 +22,30 @@ pub fn list(base: &Path) -> Result<Found, AgentError> {
     let Some(projects) = files::below(base, &["projects"])? else {
         return Ok(found);
     };
-    for project in files::folders(files::entries(&projects)) {
-        for entry in files::entries(&project.path.join("agent-transcripts")) {
-            if !entry.is_folder {
-                found.chats.extend(chat(&entry));
-                continue;
-            }
-            let own = files::entries(&entry.path).into_iter();
-            let own = own.filter(|file| !file.is_folder);
-            found.chats.extend(own.filter_map(|file| chat(&file)));
-            let subagents = files::entries(&entry.path.join("subagents"));
+    let entries: Vec<_> = files::folders(files::entries(&projects))
+        .flat_map(|project| files::entries(&project.path.join("agent-transcripts")))
+        .collect();
+    for place in files::find(&entries, |entry| Some(list_in(entry))) {
+        found.chats.extend(place.chats);
+        found.subagents.extend(place.subagents);
+    }
+    found.chats = files::newest(found.chats);
+    Ok(found)
+}
+
+/// What is in one entry of `agent-transcripts`: a chat, or a folder with a chat and those of its
+/// subagents.
+fn list_in(entry: &files::Entry) -> Found {
+    let mut found = Found::default();
+    if !entry.is_folder {
+        found.chats.extend(chat(entry));
+        return found;
+    }
+    for entry in files::entries(&entry.path) {
+        if !entry.is_folder {
+            found.chats.extend(chat(&entry));
+        } else if entry.name == "subagents" {
+            let subagents = files::entries(&entry.path);
             let ids = subagents.iter().filter_map(|subagent| {
                 let name = subagent.name.as_str();
                 subagent.is_folder.then_some(name).or(session_of(name))
@@ -39,8 +53,7 @@ pub fn list(base: &Path) -> Result<Found, AgentError> {
             found.subagents.extend(ids.map(ToString::to_string));
         }
     }
-    found.chats = files::newest(found.chats);
-    Ok(found)
+    found
 }
 
 fn chat(file: &files::Entry) -> Option<ChatRef> {

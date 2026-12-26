@@ -1,3 +1,4 @@
+use mytopus_agents::AgentError;
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
 use crate::support::{Home, assert_nothing_hidden, facts, make_older, said, sample};
@@ -52,6 +53,24 @@ fn a_current_chat() {
     let half = &content[..content.len() - 20];
     home.write(&format!("{FOLDER}/s~002f1/session.v4.jsonl.zstd"), half);
     assert!(said(&home.read_one(AGENT)).len() >= 3);
+}
+
+#[test]
+fn a_damaged_file_keeps_its_beginning() {
+    let home = Home::new();
+    let whole = packed(&sample(AGENT, "v4.jsonl"));
+    let path = format!("{FOLDER}/a/session.v4.jsonl.zstd");
+    home.write(&path, &whole);
+    let mut expected = said(&home.read_one(AGENT));
+    home.write(&path, [&whole[..], b"damaged", &whole].concat());
+    let note = "mytopus: Mytopus could not read some messages here, because the file of this chat \
+                is damaged.";
+    expected.push(note.to_string());
+    assert_eq!(said(&home.read_one(AGENT)), expected);
+
+    home.write(&path, "nothing of this is packed");
+    let error = home.read(AGENT, &home.list(AGENT)[0]);
+    assert!(matches!(error, Err(AgentError::Unknown { .. })));
 }
 
 #[test]
