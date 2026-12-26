@@ -33,10 +33,15 @@ for line in sys.stdin:
 """
 
 
+# The program gives the copy a folder of its own inside of a cloud drive.
+ONE_DRIVE = "C:\\Users\\sam\\OneDrive\\Mytopus encrypted copy"
+GOOGLE_DRIVE = "G:\\My Drive\\Mytopus encrypted copy"
+
+
 def drives():
     return [
-        {"label": "OneDrive", "place": {"type": "folder", "path": "C:\\Users\\sam\\OneDrive"}, "has_brain": False},
-        {"label": "Google Drive", "place": {"type": "folder", "path": "G:\\My Drive"}, "has_brain": False},
+        {"label": "OneDrive", "place": {"type": "folder", "path": ONE_DRIVE}, "has_brain": False},
+        {"label": "Google Drive", "place": {"type": "folder", "path": GOOGLE_DRIVE}, "has_brain": False},
     ]
 
 
@@ -124,7 +129,7 @@ def new():
     program = empty()
     program.phase = "new"
     program.kit_saved = False
-    program.brains = {"G:\\My Drive": "other"}
+    program.brains = {GOOGLE_DRIVE: "other"}
     program.suggestions[1]["has_brain"] = True
     program.known = {
         "claude-code": [
@@ -174,7 +179,7 @@ def friendly():
     }
     program.suggestions = drives()
     program.place, program.place_label = program.suggestions[0]["place"], "OneDrive"
-    program.brains = {"C:\\Users\\sam\\OneDrive": "same", "H:\\Other": "other"}
+    program.brains = {ONE_DRIVE: "same", "H:\\Other": "other"}
     program.copied = ago(2 * MINUTE)
     program.computers = [
         {"id": "computer-1", "name": "Laptop", "this": True, "added": ago(90 * DAY), "last_seen": ago(MINUTE), "removed": False},

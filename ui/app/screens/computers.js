@@ -290,7 +290,9 @@ class TestKit extends Part {
       this.works = (await call('recovery.test', { key })).works;
       if (this.works) this.field.set('');
     } catch (error) {
-      this.problem = error;
+      // A typing mistake belongs to the field.
+      if (error.code === 'wrong') this.field.fail(error);
+      else this.problem = error;
     }
     this.update();
   }

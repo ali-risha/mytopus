@@ -12,9 +12,12 @@
 .setup-side,
 .setup-main > h1,
 .kit-page > h1,
+.has-split[data-open] > .head,
+.button,
 .actions,
 .step-foot,
 .back,
+.fold:not([open]),
 #news,
 .kit > :not(.kit-sheet) {
   display: none !important;

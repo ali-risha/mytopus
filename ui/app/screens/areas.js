@@ -9,7 +9,7 @@ import { goInstead, justArrived, linkTo } from '../lib/router.js';
 import { backLink, head, Screen } from '../lib/screen.js';
 import { t, visible } from '../lib/text.js';
 import { askToLeave, keepSafe } from '../lib/textbox.js';
-import { say, theirs, withBoxes } from '../lib/theirs.js';
+import { say, theirs } from '../lib/theirs.js';
 import { button, cardLink, Field, Fold, icon, linkButton, newId, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { agentName, kindCount } from '../lib/words.js';
 
@@ -257,8 +257,8 @@ class AreaForm extends Part {
         goInstead('areas');
         return;
       } catch (error) {
-        if (error.code === 'exists') this.wrong = [withBoxes(error.message), ' ', error.hint && withBoxes(error.hint)];
-        else this.problem = error;
+        // It can be about the name or about one of the folders, so it stands above the button and not at a field.
+        this.problem = error;
       }
     }
     this.update();

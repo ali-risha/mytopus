@@ -49,7 +49,7 @@ class App extends Part {
 
   view() {
     const { state, error } = live;
-    if (!state) return error ? h(Stopped, { error: error.code === 'not_allowed' ? { code: 'closed' } : error }) : h(Starting);
+    if (!state) return error ? h(Stopped, { error }) : h(Starting);
     if (this.settingUp) return h(Setup, { first: this.settingUp, done: () => this.finish() });
     if (state.phase !== 'ready') return h(Stopped, { key: state.phase, phase: state.phase, addAgain: () => this.addAgain() });
     return h(Shell, {

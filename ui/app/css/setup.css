@@ -138,6 +138,19 @@
   padding-block-start: var(--s2);
 }
 
+.fingerprint {
+  display: block;
+  font-weight: 400;
+}
+
+.commands {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--round-s);
+  background: var(--sunken);
+}
+
 .agent-rows,
 .then {
   display: grid;

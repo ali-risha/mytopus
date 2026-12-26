@@ -5,6 +5,7 @@ import { h, Part } from '../lib/dom.js';
 import { t } from '../lib/text.js';
 import { theirs } from '../lib/theirs.js';
 import { button, Field, Fold, newId, note, Tick, toFirstWrong } from '../lib/ui.js';
+import { askForServer } from './server.js';
 
 const NOWHERE = 'nowhere';
 const FOLDER = 'folder';
@@ -215,13 +216,12 @@ export class PlacePicker extends Part {
   }
 
   /**
-   * What was chosen: { place, secret, hasBrain }. `place` is null for "only on this computer". If something is missing,
-   * the answer is null and the page shows what.
+   * What was chosen: { place, secret }. `place` is null for "only on this computer". If something is missing, the answer
+   * is null and the page shows what.
    */
   take() {
-    const { places } = this.props;
     if (this.chosen === NOWHERE) return { place: null };
-    if (typeof this.chosen === 'number') return { place: places[this.chosen].place, hasBrain: places[this.chosen].has_brain };
+    if (typeof this.chosen === 'number') return { place: this.props.places[this.chosen].place };
     const server = SERVERS.get(this.chosen);
     const fields = server?.fields ?? [{ name: 'path' }];
     this.wrong = {};
@@ -252,14 +252,29 @@ export class PlacePicker extends Part {
 export const asRequest = ({ place, secret }) => (secret ? { place, secret } : { place });
 
 /**
- * Look at a place before it is used. Fails if it can't be reached. The answer is 'fine', or 'other' if there is another
- * brain in it.
+ * Look at a place before it is used, and fail if it can't be used. The answer says what is there: 'empty', 'mine' for
+ * this brain, or 'other' for another one. The last one is a problem for the program too, but what to do about it is
+ * different on each screen. The answer is 'unsure' if it is a new server and the person did not say that it is theirs.
  */
 export async function lookAt(choice) {
-  const { ok, has_brain: hasBrain, same_brain: isSame, problem } = await call('copy.check', asRequest(choice));
+  const request = asRequest(choice);
+  let seen = await call('copy.check', request);
+  while (seen.server_keys.length > 0) {
+    const trust = await askForServer({ host: choice.place.host, keys: seen.server_keys, problem: seen.problem });
+    if (trust === null) return 'unsure';
+    seen = await call('copy.check', { ...request, trust });
+  }
+  const { ok, has_brain: hasBrain, same_brain: isMine, problem } = seen;
+  if (hasBrain && !isMine) return 'other';
   if (!ok) throw new Problem(problem?.code ?? 'internal', problem?.message, problem?.hint);
-  return hasBrain && !isSame ? 'other' : 'fine';
+  return hasBrain ? 'mine' : 'empty';
 }
 
+/** Read out at once, because it says why the main button did not go on. */
+const stop = (message, hint, actions) => h('div', { role: 'alert' }, note('warn', message, hint, actions));
+
 /** Says that there is already a brain that is not this one. */
-export const otherBrain = (actions) => note('warn', t('place.other'), t('place.other.hint'), actions);
+export const otherBrain = (actions) => stop(t('place.other'), t('place.other.hint'), actions);
+
+/** Says that there is no brain where one was expected. */
+export const noBrain = () => stop(t('place.empty'), t('place.empty.hint'));

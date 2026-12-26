@@ -126,6 +126,23 @@ def test_decisions():
     assert program.complaints == []
 
 
+def test_a_new_server_has_to_be_confirmed():
+    program = friendly()
+    place = {"type": "sftp", "host": "server.example", "port": 22, "user": "sam", "path": "brain"}
+    first = program.call("copy.check", {"place": place})
+    assert (first["ok"], first["problem"], len(first["server_keys"])) == (False, None, 3)
+    wrong = program.call("copy.check", {"place": place, "trust": "SHA256:something"})
+    assert wrong["server_keys"] == first["server_keys"]
+    second = program.call("copy.check", {"place": place, "trust": first["server_keys"][1]["fingerprint"]})
+    assert (second["ok"], second["server_keys"]) == (True, [])
+    program.servers["server.example"] = [{"kind": "ED25519", "fingerprint": "SHA256:another"}]
+    third = program.call("copy.check", {"place": place})
+    assert (third["ok"], third["problem"]["code"], len(third["server_keys"])) == (False, "changed", 1)
+    assert program.complaints == []
+    program.call("copy.set", {"place": place})
+    assert program.complaints, "The screens may not use a server that nobody confirmed."
+
+
 def test_it_notices_what_is_not_in_the_contract():
     program = friendly()
     for method, params in [("items.rename", {}), ("items.get", {}), ("items.get", {"id": "item-1", "more": True}), ("state", {"x": 1})]:

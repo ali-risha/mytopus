@@ -39,6 +39,10 @@ class Handler(BaseHTTPRequestHandler):
     def answer_json(self, status, value):
         self.answer(status, "application/json", json.dumps(value, ensure_ascii=False).encode())
 
+    def refuse(self, status):
+        """Like the real program: only a number for everybody who has no business here."""
+        self.answer(status, "text/plain", b"")
+
     def do_GET(self):
         path = self.path.split("?")[0]
         path = "/index.html" if path == "/" else path
@@ -46,22 +50,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, TYPES[Path(path).suffix], self.server.extra[path].encode())
         file = (APP / path.lstrip("/")).resolve()
         if APP not in file.parents or not file.is_file() or file.suffix not in TYPES:
-            return self.answer(404, "text/plain", b"not here")
+            return self.refuse(404)
         return self.answer(200, TYPES[file.suffix], file.read_bytes())
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length", "0"))
         if size > MAX_REQUEST:
-            return self.answer_json(413, {"code": "too_large", "message": "This is too large.", "hint": None})
+            self.close_connection = True
+            return self.refuse(413)
         body = self.rfile.read(size)
         if self.server.is_silent:
             self.close_connection = True
             return None
         program = self.server.program
+        if not self.path.startswith("/api/"):
+            return self.refuse(405)
         if not hmac.compare_digest(self.headers.get("X-Mytopus-Token", ""), program.token):
-            return self.answer_json(403, {"code": "not_allowed", "message": "This page may not do that.", "hint": None})
-        if not self.path.startswith("/api/") or self.headers.get("Content-Type") != "application/json":
-            return self.answer_json(400, {"code": "invalid", "message": "The request makes no sense.", "hint": None})
+            return self.refuse(401)
+        if self.headers.get("Content-Type") != "application/json":
+            return self.refuse(415)
         try:
             answer = program.call(self.path.removeprefix("/api/"), json.loads(body))
         except Problem as problem:

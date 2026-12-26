@@ -358,8 +358,14 @@ METHODS = {
     "recovery.test": ({"key": TEXT}, {"works": YES_NO}),
     "copy.get": ({}, {"place": Maybe(PLACE), "suggestions": [SUGGESTION]}),
     "copy.check": (
-        {"place": PLACE, "secret": Optional(TEXT)},
-        {"ok": YES_NO, "has_brain": YES_NO, "same_brain": YES_NO, "problem": Maybe(PROBLEM)},
+        {"place": PLACE, "secret": Optional(TEXT), "trust": Optional(TEXT)},
+        {
+            "ok": YES_NO,
+            "has_brain": YES_NO,
+            "same_brain": YES_NO,
+            "server_keys": [{"kind": TEXT, "fingerprint": TEXT}],
+            "problem": Maybe(PROBLEM),
+        },
     ),
     "copy.set": ({"place": Maybe(PLACE), "secret": Optional(TEXT)}, {}),
     "copy.now": ({}, {}),
