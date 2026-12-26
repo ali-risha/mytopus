@@ -18,7 +18,7 @@ use crate::body::Body;
 use crate::files;
 use crate::ids::{DeviceId, Digest, OpId, VaultId};
 use crate::keys::{PublicKey, SecretKey};
-use crate::op::{Action, FORMAT, Genesis, Op, OpError, Signed, SignedGenesis};
+use crate::op::{Action, FORMAT, Genesis, MAX_TIME, Op, OpError, Signed, SignedGenesis};
 use crate::state::{Contents, Entry, Logs, Membership, State, Trust};
 
 const LOCK_WAIT: Duration = Duration::from_secs(20);
@@ -60,9 +60,9 @@ impl<T> At<T> for io::Result<T> {
 
 /// Milliseconds since 1970.
 pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    let ms = time.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(MAX_TIME));
+    ms.min(MAX_TIME)
 }
 
 /// Held while writing. Other programs wait until it is dropped.
@@ -703,13 +703,14 @@ impl Writer<'_> {
             seen.insert(entry.op.dev.clone(), entry.op.seq);
         }
         seen.remove(&dev);
+        // Always later than the previous one, even if the clock was set back.
+        let next = last.map_or(0, |e| e.op.at + 1);
         let op = Op {
             v: FORMAT,
             seq,
             prev: last.map(|e| e.id.clone()),
             seen,
-            // Always later than the previous one, even if the clock was set back.
-            at: last.map_or(i64::MIN, |e| e.op.at + 1).max(store.now()),
+            at: next.max(store.now()).min(MAX_TIME),
             dev,
             action,
         };

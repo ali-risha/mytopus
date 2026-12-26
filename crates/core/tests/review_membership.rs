@@ -59,6 +59,21 @@ impl Computer {
         self.opened.store.write(|w| w.add(action)).unwrap();
     }
 
+    /// The next change of this computer, as a program could write it that follows no rules.
+    fn next_change(&self, action: Action) -> Signed {
+        let store = &self.opened.store;
+        let mut seen = store.heights();
+        let seq = seen.remove(store.me()).unwrap_or(0) + 1;
+        let last = store.entries().filter(|e| e.op.dev == *store.me()).last();
+        let op = Op {
+            seq,
+            prev: last.map(|e| e.id.clone()),
+            seen,
+            ..first_change(store.key(), action)
+        };
+        self.sign(store.key(), &op)
+    }
+
     /// Put a file into the storage that is encrypted with the first vault key. A computer keeps
     /// that key for good, also after it was removed. The largest file is read last, so there is
     /// something in it that nobody needs.
@@ -452,17 +467,15 @@ fn a_removal_with_a_strange_number_does_not_stop_recovery() {
     });
     stolen.sync(&remote);
     let change = stolen.sign(&ghost, &first_change(&ghost, Action::Unknown));
-    stolen.plant(&remote, vec![change], vec![]);
-    a.sync(&remote);
-    stolen.write(Action::DeviceRemove {
+    let removal = stolen.next_change(Action::DeviceRemove {
         device: ghost.public().id(),
         last: u64::MAX,
     });
-    stolen.sync(&remote);
+    stolen.plant(&remote, vec![change, removal], vec![]);
     a.sync(&remote);
     a.remove(&stolen);
     a.sync(&remote);
-    assert_eq!(a.names(), ["A"]);
+    assert_eq!(a.names(), ["A", "Ghost"]);
 
     let restored = catch_unwind(AssertUnwindSafe(|| {
         Computer::restored(&remote, &kit, "New").map(|c| c.texts())
@@ -471,7 +484,8 @@ fn a_removal_with_a_strange_number_does_not_stop_recovery() {
     assert_eq!(restored.unwrap(), a.texts());
 }
 
-/// A stolen computer adds a second one and "removes" it with a number that is never reached.
+/// A stolen computer adds a second one and "removes" it with a number that is never reached. Such a
+/// removal does not count, so that the person sees the second one and can remove it.
 #[test]
 fn a_computer_that_is_shown_as_removed_can_change_nothing() {
     let remote = Memory::default();
@@ -483,13 +497,17 @@ fn a_computer_that_is_shown_as_removed_can_change_nothing() {
         key: ghost.public(),
         name: "Ghost".into(),
     });
-    stolen.write(Action::DeviceRemove {
-        device: ghost.public().id(),
-        last: u64::MAX - 1,
-    });
     stolen.sync(&remote);
+    let removal = stolen.next_change(Action::DeviceRemove {
+        device: ghost.public().id(),
+        last: 1_000_000,
+    });
+    stolen.plant(&remote, vec![removal], vec![]);
     a.sync(&remote);
     a.remove(&stolen);
+    a.sync(&remote);
+    assert_eq!(a.names(), ["A", "Ghost"]);
+    setup::remove_computer(&mut a.opened.store, &ghost.public().id()).unwrap();
     a.sync(&remote);
     // Only this computer is left, as far as the person can see.
     assert_eq!(a.names(), ["A"]);
