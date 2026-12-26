@@ -33,8 +33,12 @@ mod compare;
 mod details;
 #[path = "who_belongs/histories.rs"]
 mod histories;
+#[path = "who_belongs/library.rs"]
+mod library;
 #[path = "who_belongs/mishaps.rs"]
 mod mishaps;
+#[path = "who_belongs/office.rs"]
+mod office;
 #[path = "who_belongs/program.rs"]
 mod program;
 #[path = "who_belongs/properties.rs"]
@@ -47,10 +51,16 @@ mod reference;
 mod search;
 #[path = "who_belongs/set.rs"]
 mod set;
+#[path = "who_belongs/storage.rs"]
+mod storage;
 #[path = "who_belongs/story.rs"]
 mod story;
 #[path = "who_belongs/syncing.rs"]
 mod syncing;
+#[path = "who_belongs/tidying.rs"]
+mod tidying;
+#[path = "who_belongs/truth.rs"]
+mod truth;
 
 use histories::{Dice, EVERYTHING, Plan, World};
 use story::Story;

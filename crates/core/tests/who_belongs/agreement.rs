@@ -195,6 +195,10 @@ impl Machine {
         let belongs = Brain::of(&real.history, here).belongs(by);
         let mut next = real.clone();
         let act = anything(&mut next.history, here, dice);
+        let has_room = match act {
+            Act::Add(device) => additions(&next.history, here, device) < MOST_ADDITIONS,
+            _ => true,
+        };
         let place = next.sign(by, here, act, NOW);
         let action = next.op(place).action.clone();
         let after = Brain::of(&next.history, here.with(place));
@@ -211,7 +215,8 @@ impl Machine {
             true => w.add_as(secret, action),
             false => w.add(action),
         });
-        same(format!("can sign, {what}"), signed.is_ok(), belongs)?;
+        let is_allowed = belongs && has_room;
+        same(format!("can sign, {what}"), signed.is_ok(), is_allowed)?;
         if let Ok(id) = signed {
             same("the change", id, next.op_id(place))?;
             let result = &self.store.state().membership;
@@ -405,6 +410,15 @@ fn anything(history: &mut History, here: Set, dice: &mut Dice) -> Act {
     }
 }
 
+/// Rule 10: a store takes in no more changes than this that bring in the same one.
+const MOST_ADDITIONS: usize = 10;
+
+fn additions(history: &History, here: Set, signer: Signer) -> usize {
+    let here = here.iter();
+    here.filter(|change| history.brings_in(*change, signer))
+        .count()
+}
+
 fn compare_stores(dice: &mut Dice, real: &mut Real, removals: &mut [usize; 3]) -> Check {
     let devices = real.history.signers().filter(|s| !real.history.is_kit(*s));
     let devices: Set = devices.collect();
@@ -447,13 +461,20 @@ fn stores_say_the_same_whatever_arrives_first() {
     // Files take much longer than everything else here.
     for seed in seeds().step_by(5) {
         let mut dice = Dice::new(seed as u64);
-        let mut world = match dice.chance(25) {
-            true => World::quarrel(&mut dice),
-            false => World::random(&mut dice, &EVERYTHING),
+        let world = loop {
+            let mut world = match dice.chance(25) {
+                true => World::quarrel(&mut dice),
+                false => World::random(&mut dice, &EVERYTHING),
+            };
+            for _ in 0..dice.below(6) {
+                world.evil_change(&mut dice);
+            }
+            let history = &world.history;
+            let mut signers = history.signers();
+            if signers.all(|signer| additions(history, history.all(), signer) <= MOST_ADDITIONS) {
+                break world;
+            }
         };
-        for _ in 0..dice.below(6) {
-            world.evil_change(&mut dice);
-        }
         let mut real = Real::new(&world.history, dice.chance(50));
         if let Err(problem) = compare_stores(&mut dice, &mut real, &mut removals) {
             panic!("seed {seed}: {problem}\n{}", real.history);
