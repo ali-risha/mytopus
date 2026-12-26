@@ -1,22 +1,23 @@
-//! Files in the storage that are wrong, damaged or lost. Each test says what should happen, so each
-//! one fails as long as the problem is there.
+//! Files that are wrong, damaged or lost, in the storage or on a computer.
 
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use common::{Computer, Memory};
 use mytopus_core::blobs::Blob;
 use mytopus_core::ids::random_bytes;
+use mytopus_core::items::{Draft, Who};
 use mytopus_core::keychain::in_file;
 use mytopus_core::keys::SecretKey;
-use mytopus_core::op::{Op, Signed};
+use mytopus_core::op::{Kind, Op, Signed};
 use mytopus_core::pack::Pack;
 use mytopus_core::remote::{Remote, RemoteError, RemoteFile};
 use mytopus_core::setup::{self, SetupError};
+use mytopus_core::spaces::PERSONAL;
 use mytopus_core::sync::sync;
 
 /// A brain with one text, whose storage a removed computer can still write to.
@@ -60,6 +61,36 @@ fn cut_in_half(remote: &Memory, name: &str) {
     let mut files = remote.files.lock().unwrap();
     let data = files.get_mut(name).unwrap();
     data.truncate(data.len() / 2);
+}
+
+/// Change one byte in every file with contents on a computer, and start Mytopus there again.
+fn damage_contents(computer: &mut Computer) {
+    let mut open = vec![computer.dir.path().join("vault/blobs")];
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                damage(&path);
+            }
+        }
+    }
+    computer.opened = setup::open(computer.dir.path(), &*computer.keychain).unwrap();
+}
+
+fn damage(file: &Path) {
+    let mut data = std::fs::read(file).unwrap();
+    let middle = data.len() / 2;
+    data[middle] ^= 0x80;
+    std::fs::write(file, data).unwrap();
+}
+
+/// The files in the storage that were not there before.
+fn new_packs(remote: &Memory, before: &[String]) -> Vec<String> {
+    let mut names = remote.names("packs/");
+    names.retain(|name| !before.contains(name));
+    names
 }
 
 #[test]
@@ -173,6 +204,90 @@ fn a_server_that_lies_about_sizes_does_not_fill_the_memory() {
 }
 
 #[test]
+fn contents_that_are_damaged_here_come_back() {
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    // Its file is so large that it is not kept together with the texts.
+    let mut skill = Draft::new(Kind::Skill, PERSONAL, "skill", "text");
+    let content = random_bytes::<50_000>().to_vec();
+    skill.files.insert("a.bin".into(), Some(content.clone()));
+    let id = a.opened.store.save(&Who::Person, skill).unwrap().id;
+    a.sync(&remote);
+    let file = |a: &Computer| {
+        let view = a.opened.store.view(&Who::Person, &id)?;
+        let blob = &view.body.files["a.bin"].blob;
+        a.opened.store.blobs().get(blob).unwrap()
+    };
+    assert_eq!(file(&a).unwrap().data, content);
+    damage_contents(&mut a);
+    assert!(a.texts().is_empty());
+    a.sync(&remote);
+    // The text is back. Only now can somebody look at the file, and that is how it is noticed.
+    assert!(a.texts().len() == 1 && file(&a).is_none());
+    let report = a.sync(&remote);
+    assert_eq!(file(&a).unwrap().data, content);
+    assert_eq!((report.missing_contents, report.sent), (0, 0));
+
+    // Nobody has them any more. The computer says so, and everything else goes on.
+    damage_contents(&mut a);
+    assert!(a.texts().is_empty());
+    let packs = remote.names("packs/");
+    remote
+        .files
+        .lock()
+        .unwrap()
+        .retain(|n, _| !packs.contains(n));
+    a.save("later");
+    for _ in 0..2 {
+        assert_eq!(a.sync(&remote).missing_contents, 1);
+    }
+    let b = a.invite(&remote, "B");
+    assert_eq!(b.texts(), BTreeSet::from(["later".into()]));
+}
+
+/// One pack has the text and another one the change that belongs to it. They can come in any order.
+#[test]
+fn contents_that_come_before_their_change_are_not_lost() {
+    for contents_first in [true, false] {
+        let remote = Memory::default();
+        let (mut a, _) = Computer::first("A");
+        a.sync(&remote);
+        let mut b = a.invite(&remote, "B");
+        a.sync(&remote);
+        let before = remote.names("packs/");
+        a.save("precious");
+        a.sync(&remote);
+        let [name] = &new_packs(&remote, &before)[..] else {
+            panic!("one new pack");
+        };
+        let data = remote.files.lock().unwrap().remove(name).unwrap();
+        let (store, ring) = (&a.opened.store, &a.opened.ring);
+        let pack = Pack::open(store.vault(), ring.keys(), &data).unwrap();
+        let contents = Pack {
+            ops: Vec::new(),
+            blobs: pack.blobs,
+        };
+        let changes = Pack {
+            ops: pack.ops,
+            blobs: HashMap::new(),
+        };
+        let mut parts = [(contents, 0), (changes, 1)];
+        if !contents_first {
+            parts.reverse();
+        }
+        for (n, (part, missing)) in parts.into_iter().enumerate() {
+            let data = part.seal(store.vault(), ring.keys().next().unwrap());
+            let name = format!("packs/{n:032x}.age");
+            remote.files.lock().unwrap().insert(name, data.unwrap());
+            let report = b.sync(&remote);
+            let missing = if contents_first { 0 } else { missing };
+            assert_eq!(report.missing_contents, missing);
+        }
+        assert_eq!(b.texts(), a.texts());
+    }
+}
+
+#[test]
 fn a_damaged_pack_is_sent_again() {
     let remote = Memory::default();
     let (mut a, kit) = Computer::first("A");
@@ -180,10 +295,9 @@ fn a_damaged_pack_is_sent_again() {
     let before = remote.names("packs/");
     a.save("precious");
     a.sync(&remote);
-    let new = remote.names("packs/");
-    let new: Vec<_> = new.iter().filter(|n| !before.contains(n)).collect();
+    let new = new_packs(&remote, &before);
     assert_eq!(new.len(), 1);
-    cut_in_half(&remote, new[0]);
+    cut_in_half(&remote, &new[0]);
     // The computer that has everything goes on for a long time.
     for i in 0..5 {
         a.save(&format!("later {i}"));

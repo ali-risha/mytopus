@@ -25,7 +25,6 @@ use crate::op::{Action, FORMAT, Signed, SignedGenesis};
 use crate::pack::{FULL, MAX_SEALED, Pack, PackError, open_with};
 use crate::remote::{Remote, RemoteError, RemoteFile};
 use crate::ring::{MAX_WRAPPED, Ring, RingError, parse_wrapped_name, wrapped_name};
-use crate::state::Contents;
 use crate::store::{Incoming, Store, StoreError, lock};
 
 /// The only file that is not encrypted: a format number and a random id.
@@ -89,6 +88,9 @@ pub struct Report {
     pub no_key: bool,
     /// Files that can't be opened.
     pub unreadable: usize,
+    /// Texts and files of known changes that have not arrived, or that are damaged on this computer
+    /// and not in the storage either.
+    pub missing_contents: usize,
     /// This computer was removed from the brain.
     pub removed: bool,
 }
@@ -480,28 +482,79 @@ impl<'a> Run<'a> {
             .collect();
         new.sort_by_key(|f| (claimed_size(f), f.name.clone()));
         self.report.missing = self.notes.missing.clone();
-        if new.is_empty() {
-            self.report.unreadable = self.notes.bad.len();
-            return if gone.is_empty() {
-                Ok(())
-            } else {
-                self.save_notes()
-            };
+        if !new.is_empty() {
+            let mut left = self.read_inbox()?;
+            let mut rest = new.as_slice();
+            while !rest.is_empty() {
+                let mut size = 0_u64;
+                let fitting = rest.iter().take_while(|f| {
+                    size = size.saturating_add(claimed_size(f));
+                    size <= BATCH
+                });
+                let (batch, later) = rest.split_at(fitting.count().max(1));
+                rest = later;
+                left = self.read_batch(batch, left)?;
+            }
+        } else if !gone.is_empty() {
+            self.save_notes()?;
         }
-
-        let mut left = self.read_inbox()?;
-        let mut rest = new.as_slice();
-        while !rest.is_empty() {
-            let mut size = 0_u64;
-            let fitting = rest.iter().take_while(|f| {
-                size = size.saturating_add(claimed_size(f));
-                size <= BATCH
-            });
-            let (batch, later) = rest.split_at(fitting.count().max(1));
-            rest = later;
-            left = self.read_batch(batch, left)?;
-        }
+        self.fetch_missing(&listed)?;
         self.report.unreadable = self.notes.bad.len();
+        Ok(())
+    }
+
+    /// Contents that changes point to and that are not here, or are damaged.
+    fn missing_contents(&self) -> Vec<Digest> {
+        let mut missing = self.store.contents();
+        missing.retain(|digest| !self.store.blobs().has(digest));
+        missing
+    }
+
+    /// Read packs again for contents that are missing here. They are damaged, or they came before
+    /// the change that they belong to.
+    fn fetch_missing(&mut self, listed: &BTreeMap<String, RemoteFile>) -> Result<(), SyncError> {
+        let mut missing = self.missing_contents();
+        // First the texts, then the files that they name.
+        for _ in 0..2 {
+            if missing.is_empty() {
+                break;
+            }
+            let marks: HashMap<String, &Digest> = missing.iter().map(|d| (mark(d), d)).collect();
+            let mut has_read = false;
+            for file in listed.values() {
+                let note = self.notes.packs.get(&file.name);
+                let held = note.into_iter().flat_map(|note| &note.blobs);
+                let wanted: Vec<&Digest> = held
+                    .filter_map(|mark| marks.get(mark).copied())
+                    .filter(|digest| !self.store.blobs().has(digest))
+                    .collect();
+                if wanted.is_empty() {
+                    continue;
+                }
+                has_read = true;
+                let data = self.remote.get(&file.name, claimed_size(file));
+                let Some((_, pack)) = self.open(file, data)? else {
+                    continue;
+                };
+                if let Some(note) = self.notes.packs.get_mut(&file.name) {
+                    // If the pack does not have it, whoever has it sends it again.
+                    let not_there = wanted.into_iter().filter(|d| !pack.blobs.contains_key(*d));
+                    for digest in not_there {
+                        note.blobs.remove(&mark(digest));
+                    }
+                }
+                self.store.ingest(Incoming {
+                    ops: Vec::new(),
+                    blobs: pack.blobs,
+                })?;
+            }
+            if !has_read {
+                break;
+            }
+            self.save_notes()?;
+            missing = self.missing_contents();
+        }
+        self.report.missing_contents = missing.len();
         Ok(())
     }
 
@@ -553,25 +606,9 @@ impl<'a> Run<'a> {
         let mut packs = Vec::new();
         let mut size = 0;
         for (file, data) in batch.iter().zip(fetch(self.remote, &wanted)) {
-            let data = match data {
-                Ok(data) => data,
-                // Its owner merged it with others a moment ago.
-                Err(RemoteError::NotFound(_)) => continue,
-                Err(RemoteError::TooLarge(_)) => {
-                    self.note_bad(file);
-                    continue;
-                }
-                Err(e) => return Err(e.into()),
-            };
-            match Pack::open(self.store.vault(), self.ring.keys(), &data) {
-                Ok(pack) => {
-                    size += pack.size();
-                    packs.push((*file, data, pack));
-                }
-                Err(PackError::Newer) => return Err(SyncError::Newer),
-                Err(PackError::CantOpen | PackError::Damaged | PackError::OtherBrain) => {
-                    self.note_bad(file);
-                }
+            if let Some((data, pack)) = self.open(file, data)? {
+                size += pack.size();
+                packs.push((*file, data, pack));
             }
             // A small file can become very large when it is unpacked.
             if size > UNPACKED {
@@ -584,6 +621,32 @@ impl<'a> Run<'a> {
             return Ok(left);
         }
         self.take_in(packs, left)
+    }
+
+    /// Open a pack that was fetched. `None` if it is gone or can't be used.
+    fn open(
+        &mut self,
+        file: &RemoteFile,
+        data: Result<Vec<u8>, RemoteError>,
+    ) -> Result<Option<(Vec<u8>, Pack)>, SyncError> {
+        let data = match data {
+            Ok(data) => data,
+            // Its owner merged it with others a moment ago.
+            Err(RemoteError::NotFound(_)) => return Ok(None),
+            Err(RemoteError::TooLarge(_)) => {
+                self.note_bad(file);
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        match Pack::open(self.store.vault(), self.ring.keys(), &data) {
+            Ok(pack) => Ok(Some((data, pack))),
+            Err(PackError::Newer) => Err(SyncError::Newer),
+            Err(PackError::CantOpen | PackError::Damaged | PackError::OtherBrain) => {
+                self.note_bad(file);
+                Ok(None)
+            }
+        }
     }
 
     /// Take in opened packs together with what waited so far. Returns what waits now.
@@ -647,7 +710,12 @@ impl<'a> Run<'a> {
         Ok(result.left)
     }
 
+    /// Remember that a pack can't be used, and don't count on it any more. Then whoever has what was
+    /// in it sends it again. If it waits, there is a good copy in the inbox.
     fn note_bad(&mut self, file: &RemoteFile) {
+        if self.notes.packs.get(&file.name).is_some_and(|n| !n.waiting) {
+            self.notes.packs.remove(&file.name);
+        }
         let tries = self.notes.bad.get(&file.name).map_or(0, |b| b.tries) + 1;
         let hours = 1_i64 << tries.min(7);
         self.notes.bad.insert(
@@ -728,7 +796,8 @@ impl<'a> Run<'a> {
             .map(|n| (me.clone(), n))
             .collect();
         self.report.sent += ops.len();
-        self.send(ops, Vec::new())
+        self.send(ops, Vec::new())?;
+        Ok(())
     }
 
     /// Put wrapped keys into the storage that are not there, for example in a new storage, and
@@ -774,8 +843,9 @@ impl<'a> Run<'a> {
     /// Put everything into the storage that is not there yet.
     fn push(&mut self) -> Result<(), SyncError> {
         let there: HashSet<&String> = self.notes.packs.values().flat_map(|n| &n.blobs).collect();
+        let mut contents = self.store.contents();
+        contents.retain(|digest| !there.contains(&mark(digest)));
         let mut wanted = Vec::new();
-        let mut sent = HashSet::new();
         for (device, height) in self.store.heights() {
             for number in 1..=height {
                 let missing = !self
@@ -785,15 +855,6 @@ impl<'a> Run<'a> {
                     .any(|note| note.has(&device, number));
                 if missing {
                     wanted.push((device.clone(), number));
-                }
-            }
-        }
-        let mut contents = Vec::new();
-        for entry in self.store.entries() {
-            for digest in contents_of(self.store, &entry.op.action) {
-                let known = there.contains(&mark(&digest)) || self.is_erased(&digest);
-                if !known && sent.insert(digest.clone()) {
-                    contents.push(digest);
                 }
             }
         }
@@ -810,23 +871,27 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn is_erased(&self, digest: &Digest) -> bool {
-        self.store.state().erased.contains(digest)
-    }
-
-    /// Write packs with these changes and contents.
-    fn send(&mut self, ops: Vec<(DeviceId, u64)>, contents: Vec<Digest>) -> Result<(), SyncError> {
+    /// Write packs with these changes and contents. Returns whether all contents could be read. The
+    /// others are sent when they can be read again.
+    fn send(
+        &mut self,
+        ops: Vec<(DeviceId, u64)>,
+        contents: Vec<Digest>,
+    ) -> Result<bool, SyncError> {
         let mut pack = Pack::default();
         let mut size = 0;
+        let mut is_complete = true;
         // Contents first: whoever reads a change finds its content already there.
         for digest in contents {
-            if let Some(blob) = self.store.blobs().get(&digest)? {
-                size += blob.data.len() * 4 / 3 + 200;
-                pack.blobs.insert(digest, blob);
-                if size > FULL {
-                    self.send_pack(std::mem::take(&mut pack))?;
-                    size = 0;
-                }
+            let Ok(Some(blob)) = self.store.blobs().get(&digest) else {
+                is_complete = false;
+                continue;
+            };
+            size += blob.data.len() * 4 / 3 + 200;
+            pack.blobs.insert(digest, blob);
+            if size > FULL {
+                self.send_pack(std::mem::take(&mut pack))?;
+                size = 0;
             }
         }
         for (device, number) in ops {
@@ -842,7 +907,7 @@ impl<'a> Run<'a> {
         if !pack.is_empty() {
             self.send_pack(pack)?;
         }
-        Ok(())
+        Ok(is_complete)
     }
 
     fn send_pack(&mut self, pack: Pack) -> Result<(), SyncError> {
@@ -896,10 +961,11 @@ impl<'a> Run<'a> {
             let Ok(mut pack) = Pack::open(self.store.vault(), self.ring.keys(), &data) else {
                 continue;
             };
+            let erased = &self.store.state().erased;
             let mut gone: HashSet<Digest> = pack
                 .blobs
                 .keys()
-                .filter(|d| self.is_erased(d))
+                .filter(|digest| erased.contains(*digest))
                 .cloned()
                 .collect();
             for digest in gone.clone() {
@@ -946,15 +1012,13 @@ impl<'a> Run<'a> {
             }
             marks.extend(note.blobs.iter().cloned());
         }
-        let mut contents = BTreeSet::new();
-        for entry in self.store.entries() {
-            for digest in contents_of(self.store, &entry.op.action) {
-                if marks.contains(&mark(&digest)) && !self.is_erased(&digest) {
-                    contents.insert(digest);
-                }
-            }
+        let mut contents = self.store.contents();
+        contents.retain(|digest| marks.contains(&mark(digest)));
+        if !self.send(ops.into_iter().collect(), contents)? {
+            // Something is damaged here, and these packs have a good copy of it. The next run gets
+            // it from there.
+            return Ok(());
         }
-        self.send(ops.into_iter().collect(), contents.into_iter().collect())?;
         for name in small {
             self.remote.delete(&name)?;
             self.notes.packs.remove(&name);
@@ -981,18 +1045,6 @@ pub(crate) fn checked_storage(
     let notes = notes.and_then(|data| serde_json::from_slice::<Notes>(&data).ok());
     let is_same = notes.is_some_and(|n| n.checked && n.storage == marker.id);
     Ok(is_same.then_some(marker.id))
-}
-
-/// The contents a change points to, as far as they are on this computer.
-fn contents_of(store: &Store, action: &Action) -> Vec<Digest> {
-    let Action::Put { body, .. } = action else {
-        return Vec::new();
-    };
-    let mut all = vec![body.clone()];
-    if let Some(content) = store.body(body) {
-        all.extend(content.files.values().map(|f| f.blob.clone()));
-    }
-    all
 }
 
 /// How large a file can be, as far as the storage says. Zero means that it does not say it.

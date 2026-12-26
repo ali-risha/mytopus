@@ -4,7 +4,7 @@
 //! Changes are only ever added at the end of a file, one file per device. Whoever writes holds
 //! the lock. Reading needs no lock.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -334,10 +334,11 @@ impl Store {
     fn read_log(&mut self, device: &DeviceId) -> Result<bool, StoreError> {
         let path = self.log_file(device);
         let from = self.read.get(device).copied().unwrap_or(0);
-        let Some((text, end)) = read_new_lines(&path, from).at(&path)? else {
+        let Some((lines, end)) = read_new_lines(&path, from).at(&path)? else {
             return Ok(false);
         };
         let damaged = || StoreError::Damaged(path.clone());
+        let text = String::from_utf8(lines).map_err(|_| damaged())?;
         for line in text.lines() {
             let signed: Signed = serde_json::from_str(line).map_err(|_| damaged())?;
             let op = signed.read().map_err(|e| match e {
@@ -437,15 +438,30 @@ impl Store {
         for item in self.state.items.values().filter(|i| i.forgotten) {
             for digest in item.versions.iter().filter_map(|v| v.body.as_ref()) {
                 if let Some(body) = self.blobs.body(digest) {
-                    gone.extend(body.files.values().map(|f| f.blob.clone()));
+                    gone.extend(files_of(&body));
                 }
             }
         }
         let blob_dir = Self::vault_dir(&self.dir).join("blobs");
-        if gone.iter().any(|d| self.blobs.has(d)) {
-            self.blobs.erase(&gone).at(&blob_dir)?;
-        }
+        self.blobs.erase(&gone).at(&blob_dir)?;
         Ok(())
+    }
+
+    /// The contents that changes point to, each text followed by its files, without what was
+    /// erased. The files of a text that is not here are not known.
+    pub(crate) fn contents(&self) -> Vec<Digest> {
+        let mut known = HashSet::new();
+        let mut contents = Vec::new();
+        for text in bodies_of(self.entries()) {
+            let body = self.blobs.body(&text);
+            let files = body.map(|body| files_of(&body)).unwrap_or_default();
+            for digest in std::iter::once(text).chain(files) {
+                if !self.state.erased.contains(&digest) && known.insert(digest.clone()) {
+                    contents.push(digest);
+                }
+            }
+        }
+        contents
     }
 
     /// Take in changes from the storage. Every signature is checked, and a change is only used
@@ -614,9 +630,6 @@ impl Store {
             if !done.insert(digest.clone()) {
                 continue;
             }
-            let files_of = |body: &Body| -> Vec<Digest> {
-                body.files.values().map(|f| f.blob.clone()).collect()
-            };
             if let Some(blob) = blobs.remove(&digest) {
                 if let Ok(body) = serde_json::from_slice::<Body>(&blob.data) {
                     wanted.extend(files_of(&body));
@@ -644,6 +657,11 @@ fn bodies_of<'a>(changes: impl Iterator<Item = &'a Entry>) -> impl Iterator<Item
         Action::Put { body, .. } => Some(body.clone()),
         _ => None,
     })
+}
+
+/// The files that belong to a text.
+fn files_of(body: &Body) -> Vec<Digest> {
+    body.files.values().map(|file| file.blob.clone()).collect()
 }
 
 /// Collects changes while the lock is held.
