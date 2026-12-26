@@ -1,7 +1,6 @@
 //! What a thief can do in a few steps, and what never works.
 
 use super::properties;
-use super::reference::Act;
 use super::search::{A_THEFT, Setting, all_histories, parts};
 use super::set::Set;
 use super::steps;
@@ -114,23 +113,4 @@ fn whoever_is_out_can_bring_back_what_was_deleted() {
     story.check("H K0", "A X");
     assert!(story.brain().counting().contains(bad_text));
     assert!(!story.brain().counting().contains(deletion));
-}
-
-/// What a kit may not sign is thrown away, with everything that names it. An action that only a
-/// newer version knows is taken in. So the same change is taken in by an old version and thrown
-/// away by a new one, and all that honest computers with the old version sign from then on, too.
-/// For that, a thief needs no more than a kit that they made themselves on a computer that is out.
-#[test]
-fn a_kit_can_divide_old_and_new_versions() {
-    let what_h_signs_is_taken_in = |act: Act| {
-        let mut story = Story::new();
-        story.removes("A", "X");
-        story.makes_kit("X", "K1");
-        story.signs_whatever_happens("K1", "X", act);
-        story.hears_everything("H");
-        let change = story.signs_whatever_happens("H", "H", Act::Save);
-        !story.history.is_refused(change)
-    };
-    assert!(what_h_signs_is_taken_in(Act::Unknown), "in the old version");
-    assert!(!what_h_signs_is_taken_in(Act::Save), "in one that knows it");
 }

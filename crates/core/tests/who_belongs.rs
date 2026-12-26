@@ -6,6 +6,11 @@
 //! `attacks.rs` is about thieves, `mishaps.rs` about honest people, and `details.rs` about parts of
 //! the rules that the examples in the design don't show.
 //!
+//! Up to here, nothing of that needs the real code, and `reference.rs` was written without a look at it.
+//! `real.rs` writes the same histories with real keys and signatures, `compare.rs` compares what the
+//! real code makes of them, and `agreement.rs` does that for all of the histories. `bytes.rs` is about
+//! changes that are damaged or forged, and about the limits.
+//!
 //! These variables make a run longer:
 //!
 //! - `WHO_BELONGS_HISTORIES`: how many random histories there are. `WHO_BELONGS_SEED` is the first
@@ -13,8 +18,14 @@
 //! - `WHO_BELONGS_MORE_STEPS`: how much longer the short histories are. They have 2 or 3 steps
 //!   otherwise. One step more takes about 50 times as long.
 
+#[path = "who_belongs/agreement.rs"]
+mod agreement;
 #[path = "who_belongs/attacks.rs"]
 mod attacks;
+#[path = "who_belongs/bytes.rs"]
+mod bytes;
+#[path = "who_belongs/compare.rs"]
+mod compare;
 #[path = "who_belongs/details.rs"]
 mod details;
 #[path = "who_belongs/histories.rs"]
@@ -25,6 +36,8 @@ mod mishaps;
 mod program;
 #[path = "who_belongs/properties.rs"]
 mod properties;
+#[path = "who_belongs/real.rs"]
+mod real;
 #[path = "who_belongs/reference.rs"]
 mod reference;
 #[path = "who_belongs/search.rs"]

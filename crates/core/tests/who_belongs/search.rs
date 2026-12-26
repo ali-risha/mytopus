@@ -257,7 +257,7 @@ impl Search<'_> {
                 sign(Act::Remove { who, last });
             }
         }
-        // Everybody would throw it away if a kit did that.
+        // It does nothing if a kit announces one.
         if let Some(act) = self.new_key(history).filter(|_| !history.is_kit(by)) {
             sign(act);
         }

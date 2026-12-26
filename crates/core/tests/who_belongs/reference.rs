@@ -185,15 +185,12 @@ impl History {
         let nobody_brings_the_author_in = !Self::is_from_genesis(change.by)
             && !past.iter().any(|other| self.brings_in(other, change.by));
         let highest = change.prev.iter().map(|other| self.changes[other].number);
-        let kit_may_not =
-            self.is_kit(change.by) && matches!(change.act, Act::Save | Act::NewKey { .. });
         change.broken
             || nobody_brings_the_author_in
             || !is_by(change.prev, change.by)
             || !change.seen.and(self.log(change.by)).is_empty()
             || named_by_others
             || change.number != highest.max().unwrap_or(0) + 1
-            || kit_may_not
             || !past.and(self.refused).is_empty()
     }
 
@@ -261,18 +258,6 @@ impl History {
             })
     }
 
-    // Rule 5. What stands.
-
-    /// Whether a change stands if these cuts are applied.
-    fn stands(&self, change: usize, applied: Set) -> bool {
-        let author = self.changes[change].by;
-        !applied.iter().any(|cut| self.hits(cut, change))
-            && (Self::is_from_genesis(author)
-                || self.pasts[change]
-                    .iter()
-                    .any(|other| self.brings_in(other, author) && self.stands(other, applied)))
-    }
-
     /// The changes through which the author of a change was brought in, those through which their
     /// authors were brought in, and so on. Somebody signs only after they were brought in, so this
     /// looks only at what each change has seen.
@@ -312,7 +297,12 @@ pub struct Brain<'a> {
 
 impl<'a> Brain<'a> {
     pub fn of(history: &'a History, arrived: Set) -> Self {
-        Self::work_out(history, history.taken_in(arrived), Set::EMPTY)
+        Self::without(history, arrived, Set::EMPTY)
+    }
+
+    /// The same as if some of the changes that were taken in did not exist.
+    pub fn without(history: &'a History, arrived: Set, gone: Set) -> Self {
+        Self::work_out(history, history.taken_in(arrived).without(gone), Set::EMPTY)
     }
 
     /// Rules 6 and 7 need each other. "So start with nothing that counts, and use them in turn
@@ -368,6 +358,19 @@ impl<'a> Brain<'a> {
         changes.filter(|c| self.history.is_cut(*c)).collect()
     }
 
+    // Rule 5. What stands.
+
+    /// Whether a change stands if these cuts are applied.
+    fn stands(&self, change: usize, applied: Set) -> bool {
+        let history = self.history;
+        let author = history.change(change).by;
+        let mut past = history.past(change).and(self.here).iter();
+        !applied.iter().any(|cut| history.hits(cut, change))
+            && (History::is_from_genesis(author)
+                || past
+                    .any(|other| history.brings_in(other, author) && self.stands(other, applied)))
+    }
+
     // Rule 6. What is taken back.
 
     fn is_taken_back(&self, cut: usize) -> bool {
@@ -375,7 +378,7 @@ impl<'a> Brain<'a> {
         let applied = self.cuts().and(self.counting).iter().filter(|other| {
             history.has_seen(*other, cut) || history.is_kit(history.change(*other).by)
         });
-        !history.stands(cut, applied.collect())
+        !self.stands(cut, applied.collect())
     }
 
     /// The cuts that hold, "even if they do not count themselves".
@@ -414,7 +417,7 @@ impl<'a> Brain<'a> {
     // Rule 8. Who belongs.
 
     /// The changes that bring somebody in, whether they count or not.
-    fn that_bring_in(&self, signer: Signer) -> Set {
+    pub fn that_bring_in(&self, signer: Signer) -> Set {
         let changes = self.here.iter();
         changes
             .filter(|c| self.history.brings_in(*c, signer))
@@ -481,10 +484,13 @@ impl<'a> Brain<'a> {
 
     // Rule 9. Vault keys.
 
-    /// The changes that count and announce this key with the right proof.
+    /// The changes that count and announce this key with the right proof. A kit only adds and removes
+    /// computers and makes a new kit. Whatever else it signs does nothing.
     pub fn announcements(&self, key: Key) -> Set {
-        let announces =
-            |change: &usize| self.history.change(*change).act == Act::NewKey { key, proof: true };
+        let announces = |place: &usize| {
+            let change = self.history.change(*place);
+            change.act == Act::NewKey { key, proof: true } && !self.history.is_kit(change.by)
+        };
         self.counting.iter().filter(announces).collect()
     }
 

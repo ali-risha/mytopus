@@ -57,22 +57,33 @@ fn a_wrong_change_is_thrown_away_with_all_that_names_it() {
     assert!(!is_thrown_away(h, &replaces(x), &nothing_wrong));
     assert!(is_thrown_away(h, &replaces(k0), &nothing_wrong));
 
-    // Nobody has added this one. And a kit can only sign who belongs.
-    let new_key = Act::NewKey {
-        key: FIRST_KEY + 1,
-        proof: true,
-    };
+    // Nobody has added this one.
     assert!(is_thrown_away(nobody, &Act::Save, &nothing_wrong));
-    assert!(is_thrown_away(k0, &Act::Save, &nothing_wrong));
-    assert!(is_thrown_away(k0, &new_key, &nothing_wrong));
-    for act in [
-        Act::Add(nobody),
-        Act::Remove { who: x, last },
-        replaces(x),
-        Act::Unknown,
-    ] {
-        assert!(!is_thrown_away(k0, &act, &nothing_wrong), "{act:?}");
+}
+
+/// Every change that is signed with a kit is taken in, also if it only does something for a device.
+/// Otherwise, old and new versions could disagree about an action that only the new one knows. The
+/// one would throw the change away with all that names it, and the other one would not.
+#[test]
+fn a_kit_can_sign_everything_but_not_everything_does_something() {
+    let mut story = Story::new();
+    let key = FIRST_KEY + 1;
+    let mut signed = vec![story.adds_with("K0", "A", "N")];
+    let new_key = Act::NewKey { key, proof: true };
+    for act in [Act::Save, Act::Unknown, new_key.clone()] {
+        signed.push(story.signs("K0", "A", act));
     }
+    signed.push(story.saves("A"));
+    story.check("A H K0 N X", "");
+    assert!(
+        signed
+            .into_iter()
+            .collect::<Set>()
+            .is_part_of(story.brain().counting())
+    );
+    assert!(!story.brain().is_key(key));
+    story.signs("A", "A", new_key);
+    assert!(story.brain().is_key(key));
 }
 
 /// Rule 4: "And it never hits itself." So a computer can remove itself, and nobody contests that.
@@ -132,6 +143,18 @@ fn a_key_needs_the_right_proof() {
         story.signs("X", "X", Act::NewKey { key, proof });
         assert_eq!(story.brain().is_key(key), proof);
     }
+}
+
+/// Rule 9: A removes X and makes a new key. H has not heard of the removal, and has not got that key
+/// either, so its proof is wrong.
+#[test]
+fn a_wrong_proof_does_not_spoil_a_key() {
+    let mut story = Story::new();
+    story.removes("A", "X");
+    let key = story.makes_key("A");
+    story.signs("H", "H", Act::NewKey { key, proof: false });
+    assert!(story.brain().is_clean(key));
+    story.check("A H K0", "");
 }
 
 /// Rule 9: "If several announcements of a key count, all of them have to pass." A gave this key to

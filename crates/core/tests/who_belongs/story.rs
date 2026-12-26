@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use super::compare::same_result;
+use super::real::Real;
 use super::reference::{Act, Brain, FIRST_KEY, History, Key, Signer};
 use super::set::Set;
 
@@ -53,16 +55,10 @@ impl Story {
 
     /// Something that somebody signs on a computer: with its own key, or with a kit.
     pub fn signs(&mut self, by: &str, on: &str, act: Act) -> usize {
-        let place = self.signs_whatever_happens(by, on, act);
-        assert!(!self.history.is_refused(place), "everybody takes it in");
-        place
-    }
-
-    /// The same for something that others may throw away.
-    pub fn signs_whatever_happens(&mut self, by: &str, on: &str, act: Act) -> usize {
         let by = self.signer(by);
         let change = self.history.as_the_program_signs(by, self.knows[on], act);
         let place = self.history.push(change);
+        assert!(!self.history.is_refused(place), "everybody takes it in");
         let known = self.knows[on].with(place);
         self.knows.insert(on.to_owned(), known);
         place
@@ -186,5 +182,7 @@ impl Story {
         let result = (names(brain.members()), names(brain.contested()));
         let expected = (belong.to_owned(), contested.to_owned());
         assert_eq!(result, expected, "\n{}", self.history);
+        let real = Real::new(&self.history, false);
+        same_result(&real, brain.here()).expect("the real code says the same");
     }
 }
