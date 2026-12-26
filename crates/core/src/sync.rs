@@ -235,7 +235,7 @@ pub(crate) fn read_brain<'a>(
         Err(RemoteError::NotFound(_)) => return Err(SyncError::Incomplete),
         Err(e) => return Err(e.into()),
     };
-    let opened = open_with(keys, &data, MAX_SMALL).map_err(|_| SyncError::OtherBrain)?;
+    let (_, opened) = open_with(keys, &data, MAX_SMALL).map_err(|_| SyncError::OtherBrain)?;
     let genesis: SignedGenesis =
         serde_json::from_slice(&opened).map_err(|_| SyncError::OtherBrain)?;
     genesis.read().map_err(|_| SyncError::OtherBrain)?;

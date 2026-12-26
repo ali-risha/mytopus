@@ -24,7 +24,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::chat::{Chat, Message, Role};
 use crate::files;
-use crate::ids::{ChatId, DeviceId, OpId};
+use crate::ids::{ChatId, DeviceId, KeyId, OpId};
 use crate::items::Who;
 use crate::keys::KeyError;
 use crate::op::{Action, FORMAT, message};
@@ -134,6 +134,8 @@ struct Known {
     n: u32,
     /// Who signed the file.
     by: DeviceId,
+    /// The vault key that opens it.
+    key: KeyId,
     /// Hash of the content, to notice whether there is something new.
     mark: String,
     /// The storage has this file.
@@ -168,6 +170,7 @@ struct Index {
 struct Opened {
     n: u32,
     by: DeviceId,
+    key: KeyId,
     mark: String,
     info: ChatInfo,
     messages: Vec<Message>,
@@ -676,6 +679,7 @@ impl<'a> Chats<'a> {
         let known = Known {
             n,
             by: seal.by,
+            key: key.id().clone(),
             mark,
             sent: false,
             info: head.info,
@@ -703,7 +707,7 @@ impl<'a> Chats<'a> {
 
     /// Decrypt a chat file and check who signed it. `None` if anything is not as it should be.
     fn open_data(&self, id: &ChatId, n: u32, data: &[u8]) -> Option<Opened> {
-        let opened = open_with(self.ring.keys(), data, MAX_SEALED).ok()?;
+        let (key, opened) = open_with(self.ring.keys(), data, MAX_SEALED).ok()?;
         let mut reader = BufReader::new(GzDecoder::new(opened.as_slice()).take(MAX_UNPACKED));
         let mut first = String::new();
         reader.read_line(&mut first).ok()?;
@@ -727,6 +731,7 @@ impl<'a> Chats<'a> {
         Some(Opened {
             n,
             by: seal.by,
+            key: key.id().clone(),
             mark: mark_of(&head.info, &messages),
             info: head.info,
             messages,
@@ -920,6 +925,34 @@ impl<'a> Chats<'a> {
         }))
     }
 
+    /// Encrypt chats again that were saved with an older key. Somebody who was removed since then
+    /// still has that one. Returns those that can be sent.
+    fn seal_again(&self, part: Vec<(ChatId, u32)>) -> Result<Vec<(ChatId, u32)>, ChatError> {
+        let membership = &self.store.state().membership;
+        let current = self.ring.current(membership).ok_or(ChatError::NoKey)?.id();
+        let is_ready = |index: &Index, id: &ChatId, n: u32| {
+            let known = index.chats.get(id).filter(|known| known.n == n);
+            known.is_some_and(|known| known.key == *current)
+        };
+        let index = self.load()?;
+        if part.iter().all(|(id, n)| is_ready(&index, id, *n)) {
+            return Ok(part);
+        }
+        self.change(|index| {
+            for (id, n) in &part {
+                let is_same = index.chats.get(id).is_some_and(|known| known.n == *n);
+                if is_same
+                    && !is_ready(index, id, *n)
+                    && let Some(opened) = self.open_file(id, *n)
+                {
+                    self.write(index, *n, opened.info, &opened.messages)?;
+                }
+            }
+            let part = part.into_iter();
+            Ok(part.filter(|(id, n)| is_ready(index, id, *n)).collect())
+        })
+    }
+
     /// Send what the storage does not have.
     fn push(&self, remote: &dyn Remote, report: &mut ChatReport) -> Result<(), ChatError> {
         let new: Vec<(ChatId, u32)> = self
@@ -930,6 +963,7 @@ impl<'a> Chats<'a> {
             .map(|(id, known)| (id, known.n))
             .collect();
         for part in batches(new, |_| 0) {
+            let part = self.seal_again(part)?;
             let (results, error) = in_parallel(&part, TRANSFERS, |(id, n)| {
                 let Some(data) = files::read(&self.path(id, *n), MAX_SEALED)? else {
                     return Ok(None);
@@ -987,6 +1021,7 @@ impl Known {
         Self {
             n: opened.n,
             by: opened.by.clone(),
+            key: opened.key.clone(),
             mark: opened.mark.clone(),
             sent,
             info: opened.info.clone(),

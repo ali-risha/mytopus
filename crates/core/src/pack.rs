@@ -12,6 +12,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use crate::blobs::Blob;
 use crate::ids::{Digest, VaultId};
@@ -92,7 +93,7 @@ impl Pack {
         keys: impl Iterator<Item = &'a VaultKey>,
         data: &[u8],
     ) -> Result<Self, PackError> {
-        let opened = open_with(keys, data, MAX_SEALED)?;
+        let (_, opened) = open_with(keys, data, MAX_SEALED)?;
         let mut lines = BufReader::new(GzDecoder::new(opened.as_slice()).take(MAX_TEXT)).lines();
         let mut next = || match lines.next() {
             None => Ok(None),
@@ -120,15 +121,15 @@ impl Pack {
     }
 }
 
-/// Decrypt with whichever of the keys fits.
+/// Decrypt with whichever of the keys fits. Returns that key as well.
 pub(crate) fn open_with<'a>(
     keys: impl Iterator<Item = &'a VaultKey>,
     data: &[u8],
     max: u64,
-) -> Result<zeroize::Zeroizing<Vec<u8>>, PackError> {
+) -> Result<(&'a VaultKey, Zeroizing<Vec<u8>>), PackError> {
     for key in keys {
         match key.open(data, max) {
-            Ok(opened) => return Ok(opened),
+            Ok(opened) => return Ok((key, opened)),
             Err(KeyError::TooLarge) => return Err(PackError::Damaged),
             Err(_) => {}
         }
