@@ -7,6 +7,7 @@ Windows. `test_start.py` is for all systems.
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -28,6 +29,11 @@ APP = Path(os.environ.get("MYTOPUS_DESKTOP", TARGET / "debug" / NAME))
 OTHER_HOMES = (
     "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
 )
+# What agents set for the commands that they run. An agent can also be the one who runs these tests, but the made-up
+# person removes the app without one.
+AGENTS = ("CLAUDECODE", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "AI_AGENT")
+# What is only for the real app of the person who runs the tests.
+OWN = ("MYTOPUS", "WEBVIEW2", *AGENTS)
 WINDOW = "Mytopus"
 # So begins an answer, see src/test_door.rs.
 ANSWER = "the page says "
@@ -56,13 +62,19 @@ class Home:
         self.user = folder / "Zoë 触手"
         self.own = self.user / ".mytopus"
         self.elsewhere = folder / "elsewhere"
-        for new in (self.user, self.elsewhere):
+        # The dialogs of Windows complain if there is no desktop.
+        for new in (self.user, self.elsewhere / "Desktop", self.elsewhere / "Documents"):
             new.mkdir(parents=True)
+
+    @property
+    def strays(self):
+        """The files that were written outside of the home of Mytopus."""
+        return [found for found in self.elsewhere.rglob("*") if found.is_file()]
 
     def variables(self):
         # Everything that could lead to the files of the person who runs the tests points into the folder.
         return {
-            **{name: value for name, value in os.environ.items() if not name.upper().startswith(("MYTOPUS", "WEBVIEW2"))},
+            **{name: value for name, value in os.environ.items() if not name.upper().startswith(OWN)},
             "MYTOPUS_USER_HOME": str(self.user),
             "MYTOPUS_HOME": str(self.own),
             "MYTOPUS_BRAIN": str(self.user / "Mytopus"),
@@ -142,14 +154,14 @@ class Page:
         self.app.evaluate(
             f"""{answer} = null;
             (async () => ({source}))().then(
-              (value) => {{ {answer} = {{ value }}; }},
+              (value) => {{ {answer} = {{ value: value ?? null }}; }},
               (error) => {{ {answer} = {{ problem: String(error) }}; }},
             );
             0"""
         )
         said = native.wait_until(lambda: self.app.evaluate(answer), f"an answer to {source}")
         assert "problem" not in said, said["problem"]
-        return said.get("value")
+        return said["value"]
 
     def ask(self, command, **arguments):
         """Ask the app like the screens do. An error comes back as {'error': …}."""
@@ -190,7 +202,10 @@ class Page:
 
 @pytest.fixture
 def home(tmp_path):
-    return Home(tmp_path / "home")
+    made_up = Home(tmp_path / "home")
+    yield made_up
+    # The dialogs of Windows leave something there about the account of the person who runs the tests.
+    shutil.rmtree(made_up.elsewhere, ignore_errors=True)
 
 
 @pytest.fixture

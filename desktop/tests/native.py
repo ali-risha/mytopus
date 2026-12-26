@@ -39,6 +39,14 @@ def text_of(window):
     return text.value
 
 
+def is_dark(window):
+    """Whether the bar of the window is dark."""
+    answer = wintypes.BOOL()
+    # The number stands for the "immersive dark mode".
+    assert ctypes.windll.dwmapi.DwmGetWindowAttribute(window, 20, ctypes.byref(answer), 4) == 0
+    return bool(answer)
+
+
 def class_of(window):
     name = ctypes.create_unicode_buffer(256)
     user32.GetClassNameW(window, name, 256)
@@ -50,13 +58,29 @@ def windows_of(process, kind=None):
     found = []
 
     def look(window, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
-        if owner.value == process and (kind is None or class_of(window) == kind):
+        if process_of(window) == process and (kind is None or class_of(window) == kind):
             found.append(window)
         return True
 
     user32.EnumWindows(Callback(look), 0)
+    return found
+
+
+def process_of(window):
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
+    return process.value
+
+
+def processes_in(window):
+    """The processes that draw something in this window."""
+    found = {process_of(window)}
+
+    def look(child, _):
+        found.add(process_of(child))
+        return True
+
+    user32.EnumChildWindows(window, Callback(look), 0)
     return found
 
 
@@ -140,9 +164,14 @@ def field_of(dialog):
 
 
 def choose_path(dialog, path):
-    """Type a path into a dialog for files or folders, and press its main button."""
-    send_text(field_of(dialog), str(path))
+    """Type a path into a dialog for files or folders, and press its main button until it has it."""
+    field = field_of(dialog)
+    send_text(field, str(path))
     post(dialog, WM_COMMAND, IDOK)
+    # A dialog for folders only goes there at first. Then nothing but the name of the folder stays in the field.
+    wait_until(lambda: is_gone(dialog) or content_of(field) == path.name, "the dialog knows the path")
+    user32.PostMessageW(dialog, WM_COMMAND, IDOK, 0)
+    wait_until(lambda: is_gone(dialog), "the dialog goes away")
 
 
 def name_in(dialog):

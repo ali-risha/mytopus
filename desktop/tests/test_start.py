@@ -26,7 +26,7 @@ def test_it_starts_and_stays_and_is_there_only_once(home):
         assert app.poll() is None
         if IS_WINDOWS:
             # On other systems, the libraries for windows keep something there themselves.
-            assert list(home.elsewhere.iterdir()) == [], "Something was written outside of the home."
+            assert home.strays == [], "Something was written outside of the home."
     finally:
         app.terminate()
         app.wait(30)

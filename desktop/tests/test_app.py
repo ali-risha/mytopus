@@ -12,6 +12,19 @@ import native
 TOLD = "You may see the message about the icon once."
 YES, NO = 1000, 1001
 SCREENS = ("home", "memory", "waiting", "tasks", "chats", "agents", "areas", "computers", "settings")
+SAVED = "Purple elephants like tea"
+IS_OPEN = """(link) => document.querySelector('nav [aria-current=page]')?.hash === link
+  && document.querySelector('main h1')?.innerText && !document.querySelector('.loading')"""
+# From now on, the program seems to be in the state window.phase.
+PRETEND = """() => {
+  const usual = window.fetch;
+  window.fetch = async (address, options) => {
+    const answer = await usual(address, options);
+    if (!String(options?.body).includes('"method":"state"')) return answer;
+    const state = { ...await answer.json(), phase: window.phase };
+    return new Response(JSON.stringify(state), { headers: answer.headers });
+  };
+}"""
 
 
 def notes(home):
@@ -61,10 +74,7 @@ def test_a_person_sets_it_up_and_looks_around(start, home):
     page.says("nav.home")
     for screen in SCREENS:
         page.run(f"location.hash = '#/{screen}'")
-        native.wait_until(lambda: page.run(
-            "(link) => document.querySelector('nav [aria-current=page]')?.hash === link && !document.querySelector('.loading')",
-            f"#/{screen}"), f"{screen} is open")
-        assert page.run("document.querySelector('main h1').innerText")
+        native.wait_until(lambda: page.run(IS_OPEN, f"#/{screen}"), f"{screen} is open")
         assert not page.run("document.querySelector('main .note.problem')?.innerText"), screen
     assert page.problems == []
     native.wait_until(lambda: list(drive.iterdir()), "the encrypted copy is in the folder")
@@ -87,7 +97,7 @@ def test_a_new_person_can_begin(start, home):
     assert "error" not in page.call("agents.list")
     assert page.problems == []
     assert (home.user / "Mytopus").is_dir()
-    assert list(home.elsewhere.iterdir()) == [], "Something was written outside of the home."
+    assert home.strays == [], "Something was written outside of the home."
 
 
 def test_strange_requests_get_a_plain_answer(start):
@@ -136,6 +146,79 @@ def test_nothing_else_can_be_asked_for(start):
         assert "not allowed" in error or "not found" in error, error
 
 
+# ---- when Mytopus can't go on ----
+
+
+def set_up(start):
+    """A person has set it up some time ago, and something is in it."""
+    app = start()
+    page = app.look_inside()
+    page.set_up()
+    page.call("items.save", kind="fact", area="personal", title=SAVED, text="Every day.", tags=[])
+    app.close_window()
+    assert app.ends() == 0
+
+
+def says_why(page):
+    """The page that takes the place of all screens, with a reason and something to do."""
+    parts = ("main.stopped h1", "main.stopped p", "main.stopped button")
+    found = "(parts) => parts.map((part) => document.querySelector(part)?.innerText || null)"
+    return native.wait_until(lambda: all(page.run(found, parts)) and page.run(found, parts), "it says why")
+
+
+def damage(home):
+    (home.own / "vault" / "genesis.json").write_text("{", encoding="utf-8")
+
+
+def lose_the_key(home):
+    (home.own / "device.json").unlink()
+
+
+def use_a_newer_version(home):
+    log = next((home.own / "vault" / "ops").glob("*.jsonl"))
+    line = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    line["op"] = json.dumps({**json.loads(line["op"]), "v": 99})
+    with log.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(line) + "\n")
+
+
+@pytest.mark.parametrize(
+    "phase, happens", [("damaged", damage), ("locked", lose_the_key), ("newer", use_a_newer_version)]
+)
+def test_a_memory_that_cannot_be_opened(start, home, phase, happens):
+    set_up(start)
+    happens(home)
+    app = start()
+    page = app.look_inside()
+    assert page.call("state")["phase"] == phase
+    assert says_why(page)
+    assert page.problems == []
+    app.close_window()
+    assert app.ends() == 0
+
+
+def test_no_state_breaks_the_app(start):
+    """Not the ones that need a second computer, and not one that nobody knows yet."""
+    set_up(start)
+    app = start()
+    page = app.look_inside()
+    page.run("void (window.phase = 'ready')")
+    page.run(PRETEND)
+    ask_now = "void document.dispatchEvent(new Event('visibilitychange'))"
+    for phase in ("removed", "locked", "newer", "damaged", "contested", "something new"):
+        page.run("(phase) => { window.phase = phase; }", phase)
+        page.run(ask_now)
+        assert says_why(page), phase
+        # The window still works, and so does everything behind it.
+        assert len(page.call("items.list")["items"]) == 1
+        page.run("void (window.phase = 'ready')")
+        page.run(ask_now)
+        page.says("nav.home")
+    assert page.problems == []
+    app.close_window()
+    assert app.ends() == 0
+
+
 # ---- the page stays where it is ----
 
 
@@ -146,6 +229,8 @@ def test_nothing_from_outside_comes_in(start):
           const outside = 'https://example.com/';
           const refused = [];
           addEventListener('securitypolicyviolation', (event) => refused.push(event.effectiveDirective));
+          // At first, code from the test may do more than the page. From the next moment on, both are equal.
+          await new Promise((done) => setTimeout(done));
           await fetch(outside).then(() => refused.push('FETCHED'), () => {});
           await fetch('http://127.0.0.1:9/').then(() => refused.push('FETCHED'), () => {});
           const add = (name, values) => document.body.append(Object.assign(document.createElement(name), values));
@@ -190,24 +275,31 @@ def test_nobody_leaves_the_page(start):
         time.sleep(0.4)
         assert page.run("window.isSame === true && location.origin") == "http://tauri.localhost", source
     assert page.call("state")["phase"] == "new"
-    assert [w for w in native.windows_of(app.process.pid) if native.is_visible(w)] == [app.window]
-    assert list(app.home.elsewhere.iterdir()) == []
+    assert seen_windows(app) == [app.window]
+    assert app.home.strays == []
+
+
+def seen_windows(app):
+    """What a person can see of the app, and of the engine that draws the page in a process of its own."""
+    processes = native.processes_in(app.window)
+    assert len(processes) > 1, "The process of the engine was not found."
+    found = [w for process in processes for w in native.windows_of(process) if native.is_visible(w)]
+    # Some libraries have a tiny window, only to get messages.
+    return [w for w in found if min(native.place_of(w)[2:]) > 50]
 
 
 def test_the_engine_keeps_nothing(start, home):
+    set_up(start)
     app = start()
-    secret = "Purple elephants " + "like tea"
     page = app.look_inside()
-    page.set_up()
-    page.call("items.save", kind="fact", area="personal", title=secret, text=secret, tags=[])
     page.run("location.hash = '#/memory'")
-    page.shows(secret)
+    page.shows(SAVED)
     app.close_window()
     assert app.ends() == 0
     for file in (home.own / "webview").rglob("*"):
         if file.is_file():
             data = native.wait_until(lambda: readable(file), f"{file} can be read", 10)
-            assert secret.encode() not in data and secret.encode("utf-16-le") not in data, file
+            assert SAVED.encode() not in data and SAVED.encode("utf-16-le") not in data, file
 
 
 def readable(file):
@@ -408,12 +500,18 @@ def test_the_window_comes_back_where_it_was(start):
 
 @pytest.mark.parametrize("wish", ["dark", "light"])
 def test_the_window_has_the_colors_that_the_person_chose(start, wish):
-    is_dark = "matchMedia('(prefers-color-scheme: dark)').matches"
-    app = start()
-    page = app.look_inside()
-    page.set_up()
-    assert "error" not in (page.call("settings.set", theme=wish) or {})
-    assert page.run(is_dark) == (wish == "dark")
-    app.close_window()
-    app.ends()
-    assert start().look_inside().run(is_dark) == (wish == "dark")
+    """The page has its own colors. The bar above it belongs to Windows."""
+    set_up(start)
+
+    def has_changed(page):
+        colors = page.run("getComputedStyle(document.documentElement).colorScheme")
+        return colors == wish and native.is_dark(page.app.window) == (wish == "dark")
+
+    page = start().look_inside()
+    page.run("location.hash = '#/settings'")
+    page.press(f"settings.look.{wish}")
+    native.wait_until(lambda: has_changed(page), f"it is {wish}")
+    page.app.close_window()
+    assert page.app.ends() == 0
+    again = start().look_inside()
+    native.wait_until(lambda: has_changed(again), f"it is still {wish}")
