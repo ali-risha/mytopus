@@ -438,6 +438,14 @@ mod tests {
             let host = format!("Host: localhost:{}", self.port);
             self.raw(format!("GET {path} HTTP/1.1\r\n{host}\r\n\r\n").as_bytes())
         }
+
+        fn wait_for_connections(&self, count: usize) {
+            let end = Instant::now() + Duration::from_secs(8);
+            while self.page.connections.load(Ordering::SeqCst) != count {
+                assert!(Instant::now() < end, "there are never {count} connections");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     fn body(answer: &str) -> Value {
@@ -594,12 +602,13 @@ mod tests {
             assert_eq!(server.raw(request).0, expected, "{text}");
         }
         // Many connections that say nothing: new ones are closed, and later everything works again.
+        server.wait_for_connections(0);
         let connect = || TcpStream::connect(("127.0.0.1", server.port)).unwrap();
         let silent: Vec<_> = (0..MAX_CONNECTIONS + 20).map(|_| connect()).collect();
-        std::thread::sleep(Duration::from_millis(300));
+        server.wait_for_connections(MAX_CONNECTIONS);
         assert_eq!(server.get("/").0, 0);
         drop(silent);
-        std::thread::sleep(Duration::from_millis(300));
+        server.wait_for_connections(0);
         assert_eq!(server.get("/").0, 200);
         assert_eq!(server.ask("state", "{}", &[]).0, 200);
     }
