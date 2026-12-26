@@ -248,8 +248,65 @@ def test_agents(start):
     assert not (desk.folder / "user" / ".agents").exists()
 
 
+def test_chats(start):
+    """An invented chat with Claude Code: saved, found, continued in another agent, moved and erased."""
+    desk = start("desk")
+    chat, other = "7d0f3c52-1111-4222-8333-444455556666", "7d0f3c52-1111-4222-8333-000000000000"
+    token = "ghp_" + "a1B2c3D4e5F6" * 3
+    cover = {"sessionId": chat, "cwd": str(desk.folder / "bakery"), "isSidechain": False, "version": "2.1.0"}
+    said = [("user", f"Bake a marzipan cake. The token is {token}."), ("assistant", "It is in the oven.")]
+    lines = [
+        {
+            **cover,
+            "type": role,
+            "uuid": f"m-{number}",
+            "parentUuid": None if number == 0 else f"m-{number - 1}",
+            "timestamp": f"2026-05-01T08:00:0{number}.000Z",
+            "message": {"role": role, "content": text if role == "user" else [{"type": "text", "text": text}]},
+        }
+        for number, (role, text) in enumerate(said)
+    ]
+    text = "".join(json.dumps(line) + "\n" for line in lines)
+    desk.write(f".claude/projects/bakery/{chat}.jsonl", text)
+    desk.ask("setup.create", computer_name="Desk")
+    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+    stamp = desk.ask("agents.preview", id="claude-code", options=everything)["stamp"]
+    desk.ask("agents.connect", id="claude-code", options=everything, stamp=stamp)
+    assert desk.refused("chats.bring_in") == "invalid"  # nothing is saved before the person has chosen it
+    desk.ask("areas.save", id="personal", title="Personal", chats="full")
+    desk.ask("areas.save", title="Kitchen", chats="summaries")
+    assert desk.ask("chats.list")["total"] == 0
+    assert desk.ask("chats.bring_in") == {"added": 1}
+
+    found = desk.ask("chats.list", query="marzipan")
+    assert found["total"] == 1
+    one = found["chats"][0]["id"]
+    whole = desk.ask("chats.get", id=one)
+    assert [m["role"] for m in whole["messages"]] == ["person", "agent"]
+    assert "marzipan" in whole["messages"][0]["text"] and token not in json.dumps(whole)
+    going_on = desk.ask("chats.continue", id=one)["text"]
+    assert "marzipan" in going_on and "It is in the oven." in going_on and token not in going_on
+    desk.ask("chats.move", ids=[one], area="kitchen")
+    assert desk.ask("chats.list", area="kitchen")["total"] == 1
+
+    # A new chat is saved without asking for it. Its area only keeps a summary.
+    desk.ask("areas.save", id="kitchen", title="Kitchen", chats="summaries", folders=[str(desk.folder / "bakery")])
+    desk.write(f".claude/projects/bakery/{other}.jsonl", text.replace(chat, other).replace("marzipan", "poppy"))
+    assert desk.ask("chats.bring_in") == {"added": 1}
+    summary = desk.ask("chats.list", query="poppy", area="kitchen")["chats"][0]
+    assert summary["only_summary"] is True
+    desk.ask("chats.erase", id=one)
+    assert desk.refused("chats.get", id=one) == "not_found"
+    assert desk.ask("chats.bring_in") == {"added": 0}  # what was erased never comes back
+    assert (desk.folder / "user" / ".claude" / "projects" / "bakery" / f"{chat}.jsonl").is_file()
+    desk.process.kill()  # it keeps some of its files locked
+    desk.process.wait()
+    for file in (desk.folder / "home").rglob("*"):
+        assert not file.is_file() or token.encode() not in file.read_bytes()
+
+
 def test_every_method_was_used():
-    """Without `open`, which shows a folder on the screen, and what needs a chat of an agent."""
+    """Without `open`, which shows a folder on the screen."""
     if len(used) < 5:
         pytest.skip("Only together with the other tests of this file.")
-    assert set(METHODS) - used == {"open", "chats.move"}
+    assert set(METHODS) - used == {"open"}
