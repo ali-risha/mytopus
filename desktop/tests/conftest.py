@@ -7,6 +7,7 @@ Windows. `test_start.py` is for all systems.
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -29,10 +30,11 @@ APP = Path(os.environ.get("MYTOPUS_DESKTOP", TARGET / "debug" / NAME))
 OTHER_HOMES = (
     "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
 )
-# What agents set for the commands that they run. An agent can also be the one who runs these tests, but the made-up
-# person removes the app without one.
-AGENTS = ("CLAUDECODE", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "AI_AGENT")
-# What is only for the real app of the person who runs the tests.
+# What agents set for the commands that they run, as the program knows them.
+AGENTS = re.findall(
+    r'"(\w+)"', re.search(r"const AGENTS.*?;.*?;", (HERE.parents[1] / "crates/cli/src/ui.rs").read_text("utf-8"), re.S)[0]
+)
+# What does not belong to the made-up computer. An agent can be the one who runs these tests.
 OWN = ("MYTOPUS", "WEBVIEW2", *AGENTS)
 WINDOW = "Mytopus"
 # So begins an answer, see src/test_door.rs.

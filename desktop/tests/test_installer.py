@@ -11,13 +11,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import winreg
 from pathlib import Path
 
 import pytest
 
 import native
-from conftest import TARGET
+from conftest import AGENTS, TARGET
 from unpack import parts_of, texts_in
 
 DESKTOP = Path(__file__).resolve().parents[1]
@@ -75,10 +76,11 @@ def test_nobody_can_see_who_built_it(parts):
     files = {file.name: file.read_bytes() for file in (INSTALLER, RELEASE / "mytopus-desktop.exe", PROGRAM)}
     files |= {f"part {number} of the installer": part for number, part in enumerate(parts)}
     words = about_this_computer()
+    found = []
     for name, data in files.items():
         data = plain(data)
-        for word in words:
-            assert word not in data, f"{name} contains {word}"
+        found += [f"{name}: {word}" for word in words if word in data]
+    assert found == []
 
 
 def about_this_computer():
@@ -168,9 +170,9 @@ def with_app(home, folder):
     return {**home.variables(), "MYTOPUS_TEST_APP": str(folder)}
 
 
-def run(program, home, folder, *args):
+def run(program, home, folder, *args, **variables):
     """Without /S, a message would wait for a person."""
-    return subprocess.run([program, "/S", *args], env=with_app(home, folder), timeout=180).returncode
+    return subprocess.run([program, "/S", *args], env={**with_app(home, folder), **variables}, timeout=180).returncode
 
 
 def test_removing_the_app_leaves_the_memory_and_nothing_else(installed, make, home):
@@ -189,6 +191,18 @@ def test_removing_the_app_leaves_the_memory_and_nothing_else(installed, make, ho
     assert (home.own / "desktop.json").is_file()
 
 
+def test_an_agent_can_remove_the_app_for_a_person(installed, make, home):
+    app, folder = installed
+    app.close_window()
+    app.ends()
+    assert len(AGENTS) >= 6
+    signs = {name: "1" for name in AGENTS}
+    refused = subprocess.run([folder / "mytopus.exe", "disconnect", "--all"], env={**home.variables(), **signs}, timeout=60)
+    assert refused.returncode == 1 and traces(home)
+    assert run(make(), home, folder, **signs) == 0
+    assert traces(home) == []
+
+
 def test_the_checkbox_only_forgets_the_window(installed, make, home):
     app, folder = installed
     app.close_window()
@@ -199,22 +213,36 @@ def test_the_checkbox_only_forgets_the_window(installed, make, home):
     assert (home.user / "Mytopus").is_dir()
 
 
-def test_a_program_that_an_agent_still_uses_is_stopped(installed, make, home):
+# An agent talks to the program as long as it is open. Both are in the same console.
+AGENT = """
+import subprocess, sys, time
+order = [sys.argv[1], "mcp", "--agent", "claude-code"]
+program = subprocess.Popen(order, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+print("it runs", flush=True)
+program.wait()
+print("it ended", flush=True)
+time.sleep(60)
+"""
+
+
+def test_only_the_program_that_an_agent_uses_is_stopped(installed, make, home):
     app, folder = installed
     app.close_window()
     app.ends()
-    # The agent talks to it as long as it is open.
-    used = subprocess.Popen(
-        [home.own / "bin" / "mytopus.exe", "mcp", "--agent", "claude-code"],
-        env=home.variables(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    agent = subprocess.Popen(
+        [sys.executable, "-c", AGENT, home.own / "bin" / "mytopus.exe"],
+        env=home.variables(), stdout=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
+        assert agent.stdout.readline() == "it runs\n"
         assert run(make(), home, folder) == 0
         assert not (home.own / "bin").exists()
-        used.wait(10)
+        assert agent.stdout.readline() == "it ended\n"
+        time.sleep(1)
+        assert agent.poll() is None, "The agent was stopped too."
     finally:
-        used.kill()
-        used.wait()
+        agent.kill()
+        agent.wait()
 
 
 def test_a_new_version_keeps_the_agents_connected(installed, make, home):
@@ -286,22 +314,29 @@ OWN_REGISTRY = """
 
 @pytest.fixture
 def twin(tmp_path):
-    """The same installer, but with a made-up registry. It is not packed, because that takes a minute."""
+    """The same installer, but it can't change anything outside of this folder."""
     folder, registry = tmp_path / "twin", tmp_path / "registry"
-    folder.mkdir()
-    for part in PARTS.glob("*.nsh"):
-        shutil.copy2(part, folder)
+    shutil.copytree(PARTS, folder, ignore=shutil.ignore_patterns("*.exe"))
     script = (PARTS / "installer.nsi").read_text(encoding="utf-8")
     for old, new in {
+        # Packing takes a minute.
         'SetCompressor /SOLID "lzma"\n': "SetCompress off\n",
         "Function .onInit\n": "Function .onInit\n" + OWN_REGISTRY.replace("FILE", str(registry)),
         "Function un.onInit\n": "Function un.onInit\n" + OWN_REGISTRY.replace("FILE", str(registry)),
+        # Windows itself keeps the list of files that somebody opened with an app.
+        "!insertmacro DeleteAppUserModelId\n": "\n",
     }.items():
         assert script.count(old) == 1, old
         script = script.replace(old, new)
     (folder / "installer.nsi").write_text(script, encoding="utf-8", newline="\n")
     compiler = next((TARGET / ".tauri").glob("NSIS-3*/makensis.exe"))
     subprocess.run([compiler, "-INPUTCHARSET", "UTF8", "-V2", folder / "installer.nsi"], check=True, stdout=sys.stderr)
+    # Every person has these. In a registry without them, an installer can't write.
+    with opened(registry) as top:
+        for path in ("Uninstall", "Run", r"Explorer\StartupApproved\Run"):
+            steps = rf"{WINDOWS}\{path}".split("\\")
+            for number in range(len(steps)):
+                winreg.CloseKey(winreg.CreateKey(top, "\\".join(steps[: number + 1])))
     return folder / "nsis-output.exe", registry
 
 
@@ -380,7 +415,7 @@ def test_a_whole_life(twin, home, start, tmp_path):
     # What the app writes when it starts with the computer, and what the task manager adds.
     with opened(registry) as top:
         for path in ("Run", r"Explorer\StartupApproved\Run"):
-            with winreg.CreateKey(top, rf"{WINDOWS}\{path}") as key:
+            with winreg.OpenKey(top, rf"{WINDOWS}\{path}", access=winreg.KEY_SET_VALUE) as key:
                 winreg.SetValueEx(key, "Mytopus", 0, winreg.REG_SZ, f'"{folder / "mytopus-desktop.exe"}"')
     app = start(program=folder / "mytopus-desktop.exe")
     app.shows_window()
