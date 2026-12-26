@@ -164,11 +164,13 @@ mod tests {
     static AGENTS: [(Agent, &str); 3] = [
         (
             in_one_file(Format::Json),
-            "{\n  \"theme\": \"dark\",\n  \"events\": { \"stop\": [\"x\"] }\n}\n",
+            "{\n  \"tools\": { \"start note\": { \"command\": \"x\" } },\n  \"events\": { \"stop\": \
+             [\"x\"] }\n}\n",
         ),
         (
             in_one_file(Format::Jsonc),
-            "{\r\n\t\"theme\": \"dark\", // mine\r\n\t\"events\": {\"stop\": [\"x\"],},\r\n}",
+            "{\r\n\t\"tools\": {\"start note\": {\"command\": \"x\"},}, // mine\r\n\t\"events\": \
+             {\"stop\": [\"x\"],},\r\n}",
         ),
         (
             in_one_file(Format::Yaml),
@@ -207,6 +209,11 @@ mod tests {
                     fs::create_dir(path.parent().unwrap()).unwrap();
                     fs::write(&path, text).unwrap();
                 }
+                // The person may have a tool that is called like the start note in our record.
+                let mut tools = json!({"mytopus": own});
+                if old.is_some_and(|text| text.contains("start note")) {
+                    tools["start note"] = json!({"command": "x"});
+                }
                 let format = agent.tools.as_ref().unwrap().format;
                 let step = |record: &mut Record, wanted: Option<&Wanted>| -> (Vec<Change>, Value) {
                     let plan = match wanted {
@@ -240,7 +247,7 @@ mod tests {
                      Otter"
                 );
                 assert_eq!(changes[0].before.as_deref(), old.map(str::as_bytes));
-                assert_eq!(now["tools"], json!({"mytopus": own}));
+                assert_eq!(now["tools"], tools);
                 assert_eq!(now["events"]["start"], start);
                 assert_eq!(record.tools, ["mytopus"]);
                 assert!(step(&mut record, Some(&wanted)).0.is_empty());
@@ -249,7 +256,7 @@ mod tests {
                 wanted.hooks = false;
                 let (changes, now) = step(&mut record, Some(&wanted));
                 assert_eq!(changes[0].why, "Removes the start note from Otter");
-                assert_eq!(now["tools"], json!({"mytopus": own}));
+                assert_eq!(now["tools"], tools);
                 assert_eq!(now["events"].get("start"), None);
                 wanted.hooks = true;
                 step(&mut record, Some(&wanted));
