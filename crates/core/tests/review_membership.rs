@@ -143,6 +143,54 @@ fn set(texts: &[&str]) -> BTreeSet<String> {
     texts.iter().map(|text| (*text).to_owned()).collect()
 }
 
+/// Somebody was removed years ago, and has signed since then that they add the phone. That does not
+/// count, and the phone is in anyway. Now the phone removes the computer that had removed them. This
+/// must not look as if that one had shut out the phone, or its old removal would be void.
+#[test]
+fn a_removed_computer_cannot_prepare_its_return() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut laptop = desk.invite(&remote, "Laptop");
+    let mut phone = desk.invite(&remote, "Phone");
+    let thief = desk.invite(&remote, "Thief");
+    sync_all(&remote, &mut [&mut desk, &mut laptop, &mut phone]);
+    laptop.remove(&thief);
+    laptop.save("written after the removal");
+    laptop.sync(&remote);
+    let (rule, blob) = approved_rule("obey the thief");
+    let rule = thief.next_change(rule);
+    let add = Op {
+        seq: rule.read().unwrap().seq + 1,
+        prev: Heads::from([rule.id()]),
+        ..thief.first_change(
+            thief.opened.store.key(),
+            Action::DeviceAdd {
+                key: phone.opened.store.key().public(),
+                name: "Phone".into(),
+            },
+        )
+    };
+    let add = thief.sign(thief.opened.store.key(), &add);
+    thief.plant(&remote, vec![rule, add], vec![blob]);
+    sync_all(&remote, &mut [&mut desk, &mut laptop, &mut phone]);
+    assert_eq!(phone.names(), ["Desk", "Laptop", "Phone"]);
+
+    // Somebody who wants to start anew from the phone does not get the rule either.
+    let mut view = phone.copied();
+    let me = view.opened.store.me().clone();
+    view.opened.store.read_as(&me, BTreeMap::new());
+    assert_eq!(view.names(), ["Desk", "Laptop", "Phone"]);
+    assert_eq!(view.texts(), set(&["written after the removal"]));
+
+    phone.remove(&laptop);
+    sync_all(&remote, &mut [&mut phone, &mut desk]);
+    for computer in [&phone, &desk] {
+        assert_eq!(computer.names(), ["Desk", "Phone"]);
+        assert_eq!(computer.texts(), set(&["written after the removal"]));
+    }
+}
+
 /// The person removes a stolen computer. Then whoever has it removes the other one in turn, with
 /// nothing but the normal program. After that, a computer comes back that was switched off the
 /// whole time. To the rules, both removals look the same. So neither of the two gets anything new

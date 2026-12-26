@@ -17,7 +17,7 @@ use thiserror::Error;
 use crate::blobs::{Blob, Blobs, read_new_lines};
 use crate::body::Body;
 use crate::files;
-use crate::graph::{Ends, Graph, MAX_ENDS, Waiting, ends_of, left_by_all};
+use crate::graph::{Ends, Graph, MAX_ENDS, Set, Waiting, ends_of, left_by_all};
 use crate::ids::{DeviceId, Digest, OpId, VaultId};
 use crate::intake::take_in;
 use crate::keys::SecretKey;
@@ -307,24 +307,61 @@ impl Store {
     /// The last changes of somebody up to a time, by their own clock. Whatever comes after a later
     /// one is left out, even if it says that it is older.
     pub fn heads_until(&self, signer: &DeviceId, time: i64) -> Heads {
-        self.last_ones(signer, |entry| entry.op.at <= time)
+        self.last_to_count(signer, Some(time), &[])
     }
 
     /// The changes of somebody that count if the person makes no choice when `by` removes them:
     /// everything that has arrived. But if they had shut out `by` themselves, then only what they
     /// did before that.
     pub fn heads_for_removal(&self, signer: &DeviceId, by: &DeviceId) -> Heads {
-        let against = self.graph.cuts_against(by);
-        self.last_ones(signer, |entry| {
-            let number = self.graph.number(&entry.id);
-            number.is_none_or(|number| !against.has(number))
-        })
+        self.last_to_count(signer, None, &[by])
     }
 
-    fn last_ones(&self, signer: &DeviceId, is_in: impl Fn(&Entry) -> bool) -> Heads {
+    /// The changes of somebody that count after a removal in which the person chooses: those up to a
+    /// time as in [`Self::heads_until`], or all that have arrived. In both cases, they end before
+    /// the first one that shuts out somebody in `keep`. So these are in again, if nobody else has
+    /// shut them out.
+    pub fn last_to_count(
+        &self,
+        signer: &DeviceId,
+        until: Option<i64>,
+        keep: &[&DeviceId],
+    ) -> Heads {
+        let against = keep.iter().map(|one| self.graph.cuts_against(one));
+        let against: Vec<Set> = against.collect();
         let log = self.logs.get(signer).map_or(&[][..], Vec::as_slice);
-        let ends = ends_of(log, is_in).into_iter();
-        ends.take(MAX_ENDS).cloned().collect()
+        let ends = ends_of(log, |entry| {
+            let number = self.graph.number(&entry.id);
+            let is_against = number.is_some_and(|number| against.iter().any(|a| a.has(number)));
+            !is_against && until.is_none_or(|time| entry.op.at <= time)
+        });
+        ends.into_iter().take(MAX_ENDS).cloned().collect()
+    }
+
+    /// The same without a time, but only of what counted at an earlier moment. Nothing that has
+    /// arrived since then is in it, and nothing that did not count.
+    pub(crate) fn last_that_counted(
+        &self,
+        signer: &DeviceId,
+        then: &Membership,
+        keep: &[&DeviceId],
+    ) -> Heads {
+        let all = self.last_to_count(signer, None, keep);
+        let log: Vec<&Entry> = self.logs.get(signer).into_iter().flatten().collect();
+        let left = left_by_all(&log, &[&all]);
+        let mut before: HashSet<&OpId> = HashSet::new();
+        let mut last = Vec::new();
+        for Entry { id, op } in log.into_iter().rev() {
+            let is_before = before.contains(id);
+            let has_counted = left.contains(id) && then.counts(id);
+            if has_counted && !is_before {
+                last.push(id);
+            }
+            if has_counted || is_before {
+                before.extend(&op.prev);
+            }
+        }
+        last.into_iter().rev().take(MAX_ENDS).cloned().collect()
     }
 
     /// What somebody did after these changes, or everything if there are none. New vault keys are
@@ -364,12 +401,18 @@ impl Store {
 
     /// Who would belong to the brain if this were signed now.
     pub fn preview(&self, by: &DeviceId, action: &Action) -> Membership {
-        let op = self.graph.ends().next(by, action.clone(), self.now());
-        let id = OpId::of(op.to_text().as_bytes());
-        let entry = Entry { id, op };
-        let mut graph = self.graph.clone();
-        graph.add_entry(&entry);
-        self.members_in(&graph, [&entry].into_iter())
+        let mut trial = self.trial();
+        trial.add(by, action.clone());
+        trial.membership()
+    }
+
+    /// To see what would come of several changes, one after the other.
+    pub(crate) fn trial(&self) -> Trial<'_> {
+        Trial {
+            store: self,
+            graph: self.graph.clone(),
+            changes: Vec::new(),
+        }
     }
 
     /// Look at the brain as if nobody had shut out this device or recovery kit, or somebody through
@@ -772,6 +815,28 @@ pub(crate) fn bodies_of<'a>(
 /// The files that belong to a text.
 fn files_of(body: &Body) -> Vec<Digest> {
     body.files.values().map(|file| file.blob.clone()).collect()
+}
+
+/// Changes that nobody has signed, on top of those in the store.
+pub(crate) struct Trial<'a> {
+    store: &'a Store,
+    graph: Graph,
+    changes: Vec<Entry>,
+}
+
+impl Trial<'_> {
+    pub fn add(&mut self, by: &DeviceId, action: Action) {
+        let op = self.graph.ends().next(by, action, self.store.now());
+        let id = OpId::of(op.to_text().as_bytes());
+        let entry = Entry { id, op };
+        self.graph.add_entry(&entry);
+        self.changes.push(entry);
+    }
+
+    /// Who would belong to the brain then.
+    pub fn membership(&self) -> Membership {
+        self.store.members_in(&self.graph, self.changes.iter())
+    }
 }
 
 /// Collects changes while the lock is held.

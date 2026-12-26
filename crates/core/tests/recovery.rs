@@ -8,7 +8,8 @@ use common::{Computer, Memory};
 use mytopus_core::ids::DeviceId;
 use mytopus_core::keychain::{Keychain, in_file};
 use mytopus_core::keys::SecretKey;
-use mytopus_core::setup::{self, Recovery, SetupError, kit_opens};
+use mytopus_core::op::{Action, Heads};
+use mytopus_core::setup::{self, Answers, Recovery, SetupError, kit_opens};
 use mytopus_core::sync::SyncError;
 use tempfile::TempDir;
 
@@ -41,7 +42,16 @@ impl Newcomer {
         recovery: &mut Recovery,
         gone: &BTreeSet<DeviceId>,
     ) -> Result<(), SetupError> {
-        let result = recovery.finish(&*self.keychain, remote, "New", gone);
+        self.try_answers(remote, recovery, &answers(gone, &BTreeSet::new()))
+    }
+
+    fn try_answers(
+        &self,
+        remote: &Memory,
+        recovery: &mut Recovery,
+        answers: &Answers,
+    ) -> Result<(), SetupError> {
+        let result = recovery.finish(&*self.keychain, remote, answers);
         result.map(|_| ())
     }
 
@@ -58,6 +68,39 @@ impl Newcomer {
             dir: self.dir,
         }
     }
+}
+
+fn answers(gone: &BTreeSet<DeviceId>, back: &BTreeSet<DeviceId>) -> Answers {
+    Answers {
+        computer: "New".into(),
+        gone: gone.clone(),
+        back: back.clone(),
+    }
+}
+
+/// The names of the computers that would be in after these answers.
+fn expected(recovery: &Recovery, answers: &Answers) -> Vec<String> {
+    let membership = recovery.preview(answers).unwrap();
+    let mut names: Vec<_> = membership.active().map(|(_, m)| m.name.clone()).collect();
+    names.sort();
+    names
+}
+
+fn remove(by: &mut Computer, other: &Computer) {
+    setup::remove_computer(&mut by.opened.store, other.opened.store.me()).unwrap();
+}
+
+/// A desk with the kit, and more computers that all know each other.
+fn some_computers<const N: usize>(remote: &Memory, names: [&str; N]) -> ([Computer; N], SecretKey) {
+    let (mut desk, kit) = Computer::first("Desk");
+    desk.save("one");
+    desk.sync(remote);
+    let mut others = names.map(|name| desk.invite(remote, name));
+    desk.sync(remote);
+    for computer in &mut others {
+        computer.sync(remote);
+    }
+    (others, kit)
 }
 
 fn ids_of(recovery: &Recovery, names: &[&str]) -> BTreeSet<DeviceId> {
@@ -580,4 +623,241 @@ fn a_replaced_kit_gets_in_nowhere_but_the_old_copy() {
     assert_eq!(desk.names(), ["Desk"]);
     let both = BTreeSet::from(["one".into(), "two".into()]);
     assert_eq!(desk.texts(), both);
+}
+
+/// A stolen computer has removed one that the person still has, perhaps with the help of a friend.
+/// That one had removed the stolen computer as well, or has not even noticed.
+#[test]
+fn a_computer_that_the_person_still_has_is_in_again() {
+    for (is_quarrel, has_friend) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = format!("quarrel {is_quarrel}, friend {has_friend}");
+        let remote = Memory::default();
+        let ([mut mine, mut stolen], kit) = some_computers(&remote, ["Mine", "Stolen"]);
+        let mut friend = has_friend.then(|| stolen.invite(&remote, "Friend"));
+        remove(&mut stolen, &mine);
+        stolen.sync(&remote);
+        // It has not heard of that yet.
+        mine.save("in the meantime");
+        if is_quarrel {
+            remove(&mut mine, &stolen);
+        }
+        assert!(mine.sync(&remote).removed);
+        assert_eq!(stolen.sync(&remote).removed, is_quarrel);
+
+        let new = Newcomer::new();
+        let mut recovery = new.open(&remote, &kit);
+        let mut lost = vec!["Stolen"];
+        lost.extend(has_friend.then_some("Friend"));
+        let (gone, back) = (ids_of(&recovery, &lost), ids_of(&recovery, &["Mine"]));
+        let mut asked = ids_of(&recovery, &["Desk"]);
+        asked.extend(gone.clone());
+        match is_quarrel {
+            true => asked.extend(back.clone()),
+            false => assert_eq!(*recovery.removed(), back, "{case}"),
+        }
+        assert_eq!(*recovery.computers(), asked, "{case}");
+        // Without an answer to that, nothing changes for it.
+        let without = answers(&gone, &BTreeSet::new());
+        assert_eq!(expected(&recovery, &without), ["Desk", "New"], "{case}");
+        let answers = answers(&gone, &back);
+        let names = ["Desk", "Mine", "New"];
+        assert_eq!(expected(&recovery, &answers), names, "{case}");
+        new.try_answers(&remote, &mut recovery, &answers).unwrap();
+        let mut new = new.computer(recovery);
+        assert_eq!(new.names(), names, "{case}");
+
+        // It gets the new key by itself, and what it had saved arrives.
+        assert!(!mine.sync(&remote).removed, "{case}");
+        let key = current_key(&new);
+        assert_eq!(current_key(&mine), key, "{case}");
+        new.sync(&remote);
+        for computer in [&mine, &new] {
+            assert_eq!(computer.names(), names, "{case}");
+            let both = BTreeSet::from(["one".into(), "in the meantime".into()]);
+            assert_eq!(computer.texts(), both, "{case}");
+        }
+        for computer in [&mut stolen].into_iter().chain(&mut friend) {
+            assert!(computer.sync(&remote).removed, "{case}");
+            assert!(computer.opened.ring.get(&key).is_none(), "{case}");
+        }
+    }
+}
+
+/// The desk had removed the phone by mistake, and a stolen computer later. It breaks, and the person
+/// wants the phone back. The stolen computer must not come back with it, and neither must a friend
+/// of it. Nobody has asked about them, because the answers are only about the phone.
+#[test]
+fn nobody_else_comes_back_with_a_computer_that_is_in_again() {
+    let remote = Memory::default();
+    let ([phone, mut stolen], kit) = some_computers(&remote, ["Phone", "Stolen"]);
+    let mut desk = Computer::restored(&remote, &kit, "Second desk").unwrap();
+    desk.save("before");
+    remove(&mut desk, &phone);
+    remove(&mut desk, &stolen);
+    desk.save("after");
+    let friend = SecretKey::generate().public();
+    let add = Action::DeviceAdd {
+        key: friend.clone(),
+        name: "Friend".into(),
+    };
+    stolen.opened.store.write(|w| w.add(add)).unwrap();
+    desk.sync(&remote);
+    assert!(stolen.sync(&remote).removed);
+
+    let new = Newcomer::new();
+    let mut recovery = new.open(&remote, &kit);
+    let gone = ids_of(&recovery, &["Second desk"]);
+    let back = ids_of(&recovery, &["Phone"]);
+    // Whoever only says that the desk is gone gets nobody back, and loses nothing.
+    let without = answers(&gone, &BTreeSet::new());
+    assert_eq!(expected(&recovery, &without), ["Desk", "New"]);
+    let counts = |answers: &Answers| {
+        let after = recovery.preview(answers).unwrap();
+        let store = recovery.store().unwrap();
+        let mut entries = store.entries();
+        entries.all(|entry| {
+            let is_change_of_it = entry.op.dev == *gone.first().unwrap();
+            !is_change_of_it || after.counts(&entry.id)
+        })
+    };
+    assert!(counts(&without));
+    let answers = answers(&gone, &back);
+    assert!(
+        !counts(&answers),
+        "the person can see that something is lost"
+    );
+    let names = ["Desk", "New", "Phone"];
+    assert_eq!(expected(&recovery, &answers), names);
+    new.try_answers(&remote, &mut recovery, &answers).unwrap();
+    let mut new = new.computer(recovery);
+    assert_eq!(new.names(), names);
+    assert_eq!(new.texts(), BTreeSet::from(["one".into(), "before".into()]));
+    assert!(stolen.sync(&remote).removed);
+    assert!(stolen.opened.ring.get(&current_key(&new)).is_none());
+    new.sync(&remote);
+    let membership = &new.opened.store.state().membership;
+    assert!(membership.is_out(&friend.id()) && membership.is_out(stolen.opened.store.me()));
+}
+
+/// The one who has shut out a computer is out for good itself. A thief could do that on purpose, so
+/// that nobody asks about this computer.
+#[test]
+fn a_computer_cannot_be_hidden_from_the_person() {
+    let remote = Memory::default();
+    let ([mut mine, mut stolen], kit) = some_computers(&remote, ["Mine", "Stolen"]);
+    let mut friend = stolen.invite(&remote, "Friend");
+    remove(&mut friend, &mine);
+    friend.sync(&remote);
+    stolen.sync(&remote);
+    remove(&mut stolen, &friend);
+    stolen.sync(&remote);
+    assert!(mine.sync(&remote).removed);
+
+    let new = Newcomer::new();
+    let mut recovery = new.open(&remote, &kit);
+    let back = ids_of(&recovery, &["Mine"]);
+    assert!(recovery.removed().is_superset(&back));
+    assert_eq!(
+        *recovery.computers(),
+        ids_of(&recovery, &["Desk", "Stolen"])
+    );
+    let answers = answers(&ids_of(&recovery, &["Stolen"]), &back);
+    new.try_answers(&remote, &mut recovery, &answers).unwrap();
+    assert_eq!(new.computer(recovery).names(), ["Desk", "Mine", "New"]);
+    assert!(!mine.sync(&remote).removed);
+}
+
+/// One computer has removed another, and the person wants to keep both. The rules can't do that, so
+/// they hear of it. Nothing was signed, and they can answer something else.
+#[test]
+fn answers_that_do_not_fit_together_change_nothing() {
+    let remote = Memory::default();
+    let ([mut laptop, phone], kit) = some_computers(&remote, ["Laptop", "Phone"]);
+    remove(&mut laptop, &phone);
+    laptop.sync(&remote);
+    let new = Newcomer::new();
+    let mut recovery = new.open(&remote, &kit);
+    let nobody = BTreeSet::new();
+    let back = ids_of(&recovery, &["Phone"]);
+    let before = remote.files.lock().unwrap().clone();
+    let result = new.try_answers(&remote, &mut recovery, &answers(&nobody, &back));
+    assert!(
+        matches!(result, Err(SetupError::Contradiction)),
+        "{result:?}"
+    );
+    assert_eq!(*remote.files.lock().unwrap(), before);
+    let gone = ids_of(&recovery, &["Laptop"]);
+    let answers = answers(&gone, &back);
+    new.try_answers(&remote, &mut recovery, &answers).unwrap();
+    assert_eq!(new.computer(recovery).names(), ["Desk", "New", "Phone"]);
+}
+
+/// A computer was removed by one that was removed itself, by somebody who had not heard of that. It
+/// is contested, and without an answer it stays that way.
+#[test]
+fn a_contested_computer_is_only_in_again_if_the_person_says_so() {
+    for is_mine in [true, false] {
+        let remote = Memory::default();
+        let ([mut laptop, mut tablet, phone], kit) =
+            some_computers(&remote, ["Laptop", "Tablet", "Phone"]);
+        remove(&mut laptop, &phone);
+        remove(&mut tablet, &laptop);
+        laptop.sync(&remote);
+        tablet.sync(&remote);
+        let phone = phone.opened.store.me().clone();
+        if !is_mine {
+            // Nobody asks here, so nothing changes.
+            let new = Computer::restored(&remote, &kit, "New").unwrap();
+            assert_eq!(new.names(), ["Desk", "New", "Tablet"]);
+            assert!(new.opened.store.state().membership.is_contested(&phone));
+            continue;
+        }
+        let new = Newcomer::new();
+        let mut recovery = new.open(&remote, &kit);
+        assert!(recovery.computers().contains(&phone));
+        let answers = answers(&BTreeSet::new(), &BTreeSet::from([phone]));
+        new.try_answers(&remote, &mut recovery, &answers).unwrap();
+        let new = new.computer(recovery);
+        assert_eq!(new.names(), ["Desk", "New", "Phone", "Tablet"]);
+    }
+}
+
+/// A thief has removed the desk "since last week", and so everybody whom the desk had added since
+/// then. The desk is still there.
+#[test]
+fn whoever_was_shut_out_with_somebody_else_comes_back_with_them() {
+    let remote = Memory::default();
+    let (mut desk, kit) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut stolen = desk.invite(&remote, "Stolen");
+    let mut mine = desk.invite(&remote, "Mine");
+    mine.save("mine");
+    for computer in [&mut mine, &mut desk, &mut stolen] {
+        computer.sync(&remote);
+    }
+    let cut = Action::DeviceRemove {
+        device: desk.opened.store.me().clone(),
+        last: Heads::new(),
+    };
+    // The thief needs somebody else who has added them, or they would be out, too.
+    let key = stolen.opened.store.key().public();
+    let name = "Stolen".to_owned();
+    let add = Action::DeviceAdd { key, name };
+    mine.opened.store.write(|w| w.add(add)).unwrap();
+    mine.sync(&remote);
+    stolen.sync(&remote);
+    stolen.opened.store.write(|w| w.add(cut)).unwrap();
+    stolen.sync(&remote);
+
+    let new = Newcomer::new();
+    let mut recovery = new.open(&remote, &kit);
+    let gone = ids_of(&recovery, &["Stolen"]);
+    let back = ids_of(&recovery, &["Desk", "Mine"]);
+    let answers = answers(&gone, &back);
+    new.try_answers(&remote, &mut recovery, &answers).unwrap();
+    let mut new = new.computer(recovery);
+    assert_eq!(new.names(), ["Desk", "Mine", "New"]);
+    assert!(!mine.sync(&remote).removed);
+    new.sync(&remote);
+    assert_eq!(new.texts(), BTreeSet::from(["mine".into()]));
 }
