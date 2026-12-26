@@ -151,7 +151,12 @@ fn check_part(part: &str) -> Result<(), PathProblem> {
 /// Could these two names, or two whole paths, be the same file on a system that ignores upper
 /// and lower case, such as Windows and most Macs? When in doubt, the answer is yes.
 pub fn same_file_name(a: &str, b: &str) -> bool {
-    a == b || a.split('/').map(fold).eq(b.split('/').map(fold))
+    a == b || file_key(a) == file_key(b)
+}
+
+/// The same for names or paths that could be the same file, see [`same_file_name`].
+pub fn file_key(path: &str) -> String {
+    path.split('/').map(fold).collect::<Vec<_>>().join("/")
 }
 
 /// The form in which names are compared. Going through capital letters also joins letters that

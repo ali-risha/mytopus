@@ -1,0 +1,514 @@
+# Guide
+
+This page explains Mytopus by the things that you may want to do. You don't have to read it from beginning to end.
+
+> [!WARNING]
+> **Mytopus is new.** This is version 0.1.0, and nobody from outside has checked its security yet. Please don't rely on
+> it for anything that you could not replace.
+
+**Start**
+
+- [The words in the app](#the-words-in-the-app)
+- [Set up Mytopus](#set-up-mytopus)
+- [Keep your recovery kit safe](#keep-your-recovery-kit-safe)
+- [Keep a copy in another place](#keep-a-copy-in-another-place)
+- [Add another computer](#add-another-computer)
+
+**Your agents**
+
+- [Connect an agent](#connect-an-agent)
+- [Bring in what an agent already knows](#bring-in-what-an-agent-already-knows)
+- [Talk to an agent about your memory](#talk-to-an-agent-about-your-memory)
+- [Passwords for tools](#passwords-for-tools)
+
+**Your memory**
+
+- [Read and change your memory](#read-and-change-your-memory)
+- [Say OK to new things](#say-ok-to-new-things)
+- [Undo something](#undo-something)
+- [Keep things apart with areas](#keep-things-apart-with-areas)
+- [Share tasks](#share-tasks)
+- [Keep chats and go on with them](#keep-chats-and-go-on-with-them)
+
+**When something changes**
+
+- [A computer is lost or broken](#a-computer-is-lost-or-broken)
+- [Take everything with you](#take-everything-with-you)
+- [Remove Mytopus](#remove-mytopus)
+- [When something does not work](#when-something-does-not-work)
+- [Use Mytopus without the app](#use-mytopus-without-the-app)
+
+## The words in the app
+
+| Word | What it means |
+|---|---|
+| Agent | A program that works for you with the help of an AI, for example Claude Code or Codex |
+| Brain | Everything that Mytopus keeps for you |
+| Fact | Something your agents should know, for example an address or a decision |
+| Rule | Something your agents should always do, or never do |
+| Skill | How to do something, step by step. An agent reads it when it needs it. |
+| Connection to a tool | What an agent needs to use another program or a service, for example your calendar |
+| Area | A part of your brain, for example for your work or for one project. You choose which agents can see it. |
+| Task | Something that should be done. All agents see the same list. |
+| Handoff note | What an agent writes down for the next one: the goal, what is done, and what comes next |
+| Copy | Your brain once more in another place. It is encrypted, so nobody can read it without the right key. |
+| Recovery kit | A long key that can open your copy if you lose all your computers |
+
+## Set up Mytopus
+
+When you open Mytopus for the first time, it asks what you want:
+
+- **Start new**, if this is your first computer with Mytopus.
+- **Add this computer**, if you already use Mytopus on another one. See [Add another computer](#add-another-computer).
+- **Use my recovery kit**, if your other computers are lost or broken. See
+  [All your computers are gone](#all-your-computers-are-gone).
+
+If you start new, there are six short steps:
+
+1. **This computer.** Give it a name, so that you can tell your computers apart later.
+2. **Place of the copy.** Mytopus shows the cloud drives that it found. Choose one of them or another place. With
+   **Only on this computer** there is no copy, and you can choose a place later. More about this is in
+   [Keep a copy in another place](#keep-a-copy-in-another-place).
+3. **Recovery kit.** Save it now. The [next part](#keep-your-recovery-kit-safe) explains why and where.
+4. **Agents.** Mytopus has ticked the agents that it found on your computer. Take the tick away where you don't want it.
+   Below each agent you can look at every change in its files before it is made. Then click **Connect**. With
+   **Not now** you go on without them.
+5. **What they know.** Your agents may have rules, skills, connections to tools and notes already. Everything is ticked,
+   and it all goes into the area "Personal", which every connected agent can see. So take the tick away from things that
+   not every agent should know. Then click **Bring in**, or **Skip this**.
+6. **Ready.** If you tick **Start Mytopus with the computer**, your memory is always up to date. Mytopus then also stays
+   on when you close its window. You find its small icon next to the clock, or on a Mac in the bar at the top. This tick
+   is only there in the app, not in a web browser.
+
+**Now close your agents and open them again.** Most of them notice Mytopus only when they start.
+
+## Keep your recovery kit safe
+
+Your recovery kit is one long key. If all your computers are lost or broken, only this key can open your copy. Nobody
+else has it, and nobody can make it again for you then, not even the makers of Mytopus.
+
+**Save it.** Choose **Save as a file**, **Print** or **Copy**. Good places are a drawer with your documents or a
+password manager, and two places are better than one. Two places are *not* good:
+
+- Only on this computer. If the computer is gone, the kit is gone, too.
+- Next to the copy, for example in the same cloud drive. Whoever has both can read everything.
+
+Then click **I have saved it**. Mytopus asks for the last 6 letters. Look for them in the kit that you saved, so that
+you really know that it is there.
+
+If you stop before that, the first page reminds you with the button **Save my recovery kit**.
+
+**Try it.** Go to **Computers** and choose **Test a recovery kit**. This changes nothing.
+
+**Make a new one** if you lost it, or if somebody else could have seen it. Go to **Computers** and choose
+**Make a new recovery kit**. The old one works until the new one is saved and checked. After that, it opens nothing new
+any more. If somebody could really have used the old one, please read
+[what the new kit can't do](security.md#if-somebody-had-your-old-recovery-kit).
+
+## Keep a copy in another place
+
+Without a copy, your brain is only on one computer. If it breaks, everything is lost. The copy also brings your memory
+to your other computers.
+
+It is encrypted before it leaves your computer. Whoever runs the place can't read it.
+
+You choose the place in the set-up, or later in the **Settings** with **Choose a place**.
+
+### A cloud drive
+
+If the program of your cloud drive is on your computer, Mytopus finds it by itself. It knows OneDrive, Dropbox, Google
+Drive, iCloud Drive, Box, Nextcloud and ownCloud, and on a Mac also others, for example Proton Drive. Choose yours, and
+Mytopus makes a folder `Mytopus encrypted copy` in it. Please don't change, rename or move anything in there.
+
+Mytopus only puts the files into this folder. The program of your cloud drive uploads them. So wait until that program
+is done, too, before you turn your computer off.
+
+### Another folder
+
+Choose **Another folder**, for example on a USB drive or on a network drive. If there are other files in it, Mytopus
+makes a folder `Mytopus encrypted copy` between them.
+
+A USB drive has to be plugged in. If it is not there, Mytopus says that the copy needs you. Nothing is lost then.
+Mytopus tries again by itself, and the copy catches up when the drive is back.
+
+### My own server
+
+This part is for people who run a server or rent storage. Open **My own server** and choose what fits.
+
+**Nextcloud or another web folder** (also called WebDAV)
+
+| Field | What to write |
+|---|---|
+| Address | The address of your web folder, and behind it the name of a new folder for the copy, for example `https://cloud.example.org/remote.php/dav/files/anna/Mytopus`. Nextcloud shows its address in the settings of the page "Files". |
+| User name | The one that you use there |
+| Password | The one that you use there. If you normally confirm the login with your phone, make an *app password* in the settings of your account and use that one. |
+
+The address has to start with `https://`. Mytopus takes one with `http://` only in your own network, and only if you
+tick **Use this address although it is not protected**. A server with a certificate that it made itself does not work.
+
+**Online storage with access keys** (also called S3)
+
+| Field | What to write |
+|---|---|
+| Address of the storage | Your provider calls it the *endpoint*. |
+| Region | Your provider names it. If you find nothing about regions there, write `us-east-1`. |
+| Name of the bucket | Make a bucket at your provider first. Mytopus does not make one. |
+| Folder in it | It can stay empty if the bucket is only for Mytopus. |
+| Access key, Secret key | Best is a key of its own that can only use this bucket. It has to be allowed to list, read, write and delete. |
+
+**Server with SSH** (also called SFTP)
+
+| Field | What to write |
+|---|---|
+| Server | Its name or its number, for example `nas.example.org` |
+| Port | Nearly always 22 |
+| User name | The one on the server |
+| Folder on the server | For example `Mytopus`. Mytopus makes it if it is missing. Without a slash at the beginning, it is in the folder of this user. |
+
+Here, Mytopus uses the SSH keys that your computer already has. A password for the server does not work. If your key
+itself has a password, add it with `ssh-add` first.
+
+The first time, Mytopus asks **Is this your server?** and shows its fingerprint. Compare it with the one that your
+provider names. If you set up the server yourself, open **I set up the server myself** to see how to find the right one.
+If they are the same, click **I compared it, it is my server**. If not, don't go on, because another computer could be
+pretending to be your server.
+
+### Look after the copy
+
+- **What is its state?** It always stands below the menu, for example **Up to date** or **The copy needs you**.
+- **How often is it brought up to date?** By itself, as long as Mytopus or one of your agents is open. **Copy now** in
+  the **Settings** does it at once.
+- **Can I move it?** Yes, with **Choose another place** in the **Settings**. Choose the new place on your other
+  computers, too. The old copy stays where it is. Delete it yourself when all your computers use the new place.
+- **Can I stop it?** Yes, with **Stop keeping a copy** in the **Settings**. This computer then gets nothing new from
+  your other ones, and they get nothing new from it.
+
+## Add another computer
+
+Your computers meet in the place of the copy. So [choose a place](#keep-a-copy-in-another-place) first, if there is none
+yet.
+
+1. Install Mytopus on the other computer, open it, and choose **Add this computer**.
+2. Give the computer a name, and choose the same place as on the first one. If it is a cloud drive, install its program
+   first and wait until your files are there.
+3. Now the other computer asks for a code. On your first computer, go to **Computers**, click **Add a computer**, and
+   then **Show the code**.
+4. Type the code in on the other computer. It works only once, and for 30 minutes.
+5. Your first computer asks **Is this your computer?** and shows a name. If it is the name that you just gave, click
+   **Yes, it is mine**. If it is any other name, click **No**.
+
+After that, both have the same memory. These things are different on each computer, so choose them there again: which
+agents are connected, which folders belong to an area, and the [passwords for tools](#passwords-for-tools).
+
+## Connect an agent
+
+Go to **Agents**. Below **Found on this computer** are the agents that you can connect. Click **Connect** next to one of
+them.
+
+**1. Choose what it gets.**
+
+| Tick | What it does |
+|---|---|
+| **Your rules and most useful facts** | Mytopus writes them into the file where the agent keeps its instructions. They are from the area "Personal". |
+| **Your skills** | The agent gets copies of them, from all areas that it can see. |
+| **Connections to tools** | One of them is Mytopus itself: with it, the agent can look things up and save them. The others are your own tools. |
+| **Its own extras** | Things that only this agent understands, such as its commands and themes. They are most useful on a new computer. |
+| **A note at the start of each chat** | It says which tasks are open, and where the last chat stopped. |
+
+Not every agent can take all of this. The README has [a table](../README.md#which-agents-work).
+
+**2. Look at what changes.** Mytopus lists every file that it would change, and you can open each one. It changes only
+what you see there, and it keeps the old files.
+
+**3. Click Connect.** Then close the agent and open it again. In Codex, type `/hooks` once and allow the note from
+Mytopus.
+
+If one of the files was changed in the meantime, Mytopus writes nothing and shows you the changes once more.
+
+You can come back at any time, change the ticks, and click **Make these changes**.
+
+### An agent that is not in the list
+
+This works if your agent can use tools. The standard for that is called *MCP*, so look for this word in its settings.
+
+1. At the end of the page **Agents**, below **Use another agent**, type in its name and click **Get the text**.
+2. Copy the text into the settings of the agent, where its tools are listed.
+3. Start the agent again.
+
+If your agent also reads the folder `.agents` in your personal folder, connect **Other agents** on the same page.
+Mytopus then puts your rules, facts and skills into this folder.
+
+### Disconnect an agent
+
+Click on the agent on the page **Agents**, open **Disconnect this agent**, and click **Disconnect**. Everything that
+Mytopus added to its files is taken away again. Your memory stays, and so does what you changed in these files yourself.
+
+## Bring in what an agent already knows
+
+Most agents keep rules, skills and connections to tools in files. Claude Code, Codex and Hermes also write down what
+they learn about you. Mytopus can copy all of this into your memory, so that your other agents know it, too.
+
+1. On the page **Agents**, click on a connected agent. Below **What it already knows**, click **Look for it**.
+2. Everything new is ticked. Take the tick away from what should not come in.
+3. If you have several areas, choose one below **Into which area?**.
+4. Click **Bring in**.
+
+**What you bring in counts at once**, also rules, skills and connections. The list shows only the beginning of each
+entry, and where its file is. So take the tick away from everything that you don't know, for example a skill that you
+once got from somewhere, or open its file first.
+
+The files of the agent stay as they are. Some entries can't come in, for example because there is a password in them.
+Mytopus lists them with the reason. What is already in your memory does not come in twice.
+
+## Talk to an agent about your memory
+
+You don't need special commands. Just say what you want, in any language that your agent understands:
+
+| What you want | What you can say, for example |
+|---|---|
+| It should remember something | "Remember that the shop is closed on Mondays." |
+| It should look something up | "What do you know about our opening hours?" |
+| All agents should always do something | "Propose a rule: always answer in short sentences." |
+| Several agents should share the work | "Make a task for each of these points." |
+| Another agent should go on | "Write a handoff note." Then, in the other agent: "Go on where the last agent stopped." |
+
+Three things are good to know:
+
+- An agent decides by itself when it looks something up and when it saves something. Mytopus can only explain it to the
+  agent.
+- Mytopus gives your rules to the agents, but it can't make sure that they follow them. A rule that an agent proposes
+  [waits for your OK](#say-ok-to-new-things) first.
+- If an agent works in a folder that [belongs to an area](#keep-things-apart-with-areas), it uses this area. Otherwise
+  it uses "Personal".
+
+## Passwords for tools
+
+Some connections to tools need a password or a key. Mytopus never writes it into the files of an agent, and it is never
+in your brain or in the copy. Each computer keeps its own in its password store.
+
+So when a connection comes in from an agent or from another computer, its password does not come along. Go to
+**Agents**. Below **Passwords for your connections** you see what is missing. Click **Type it in**. Mytopus never shows
+a saved password again, but you can click **Replace it** or delete it.
+
+## Read and change your memory
+
+Go to **Memory**. You can search for a word, or show only one area or one kind of entry.
+
+- **Write something yourself.** Click **New entry**, and choose if it is a fact, a rule or a skill. It counts at once.
+- **Change something.** Open the entry and click **Edit**.
+- **Delete something.** Open the entry and click **Delete**. Your agents can't see it any more. At the end of the list,
+  you find it again with **Show deleted entries**, and there you can **Bring back** everything.
+- **Several at once.** Click **Select** above the list. Then you can move or delete them together.
+- **Erase something for good.** Open the entry, then **More**, and click **Erase for good**. It is gone with its whole
+  history, on all your computers and in the copy. **This can't be undone**, not even with your recovery kit. If an agent
+  still has a copy in its own files, Mytopus tells you where, but it can't erase it there.
+
+**Don't write passwords into your memory.** Mytopus refuses a text if it recognizes a password, a key or the number of a
+payment card in it. But it does not recognize every one. If it is wrong about a text, click **Save it anyway**.
+
+### Your memory as files
+
+Your memory is also a normal folder with the name `Mytopus`. It is in your personal folder: on Windows that is
+`C:\Users\` and your name, on a Mac `/Users/` and your name. In the **Settings**, **Open the folder** takes you there.
+You can read and change the files with any program.
+
+- If you change a fact, a task or a handoff note there, it counts at once. Rules, skills and connections to tools
+  [wait for your OK](#say-ok-to-new-things) first, because other programs could change these files, too.
+- If you delete the file of a fact, a task or a handoff note, the entry is deleted. You can bring it back in the app.
+  All other files come back by themselves. Delete these entries in the app.
+- If more than half of all files are suddenly gone, Mytopus puts them back and tells you.
+- Leave the line that starts with `id:` as it is. Mytopus needs it to recognize the entry.
+- **Don't put this folder into a cloud drive.** It is not encrypted. The copy is there for that.
+
+For people who know Git: the folder `.mytopus/history.git` in your personal folder has the history of your memory as a
+normal Git repository. You can read it with any Git program. It stays on this computer and is not encrypted.
+
+## Say OK to new things
+
+When an agent saves a fact, a task or a handoff note, it counts at once, and you can [undo it](#undo-something).
+
+Rules, skills and connections to tools can do more: they tell all your agents what to do, and some of them start
+programs on your computer. So they wait until you say OK. Go to **Waiting for your OK**. There you see who proposed
+something, why it waits, and what would change.
+
+- **OK, use it**: from now on, your agents use it.
+- **Edit first**: change the text, then click **Use my wording**.
+- **No, don't use it**: nothing changes.
+
+Read everything before you say OK, most of all which program is started and which address a connection has. If you don't
+understand something, say no. You lose nothing by that.
+
+**Sometimes a fact waits, too.** Agents read web pages, e-mails and documents that strangers have written, and somebody
+could hide an order to your agents in there. So Mytopus looks at every text. If something looks like an order to an AI,
+is hidden, or would send data away, it asks you first.
+
+This is a help and not a wall. In a test with made-up orders, Mytopus found about 8 of 10 that were written in usual
+words, but only 2 or 3 of 10 in unusual words. So have a look at **Saved lately** on the first page now and then.
+
+### Two different versions
+
+If the same entry is changed on two computers at the same time, Mytopus puts both changes together. If that is not
+possible, you find both on the page **Waiting for your OK**. Until you decide, your agents use the newest one. Click
+**Use this one** next to the right version, or **Write my own version**.
+
+### Ask on each computer
+
+Normally, your OK counts on all your computers. If you tick **Ask on each computer** in the **Settings**, this computer
+asks you itself, also if you have already said OK on another one. This is safer if other people can use one of your
+computers.
+
+## Undo something
+
+- **One thing:** on the first page, below **Saved lately**, click **Undo** next to it.
+- **Everything from one chat:** click **Undo all** below the things that an agent saved in this chat. What was changed
+  again later stays as it is, and Mytopus tells you.
+- **An older version:** open the entry in the **Memory**. Below **History**, open **What changed** and click
+  **Go back to this version**. For skills with more than one file, you can only look at older versions here.
+- **Something deleted:** see [Read and change your memory](#read-and-change-your-memory).
+
+Only what you erase for good can't be brought back.
+
+## Keep things apart with areas
+
+At first there is only the area "Personal", and every connected agent can see it. To make another one, go to **Areas**
+and click **New area**.
+
+- **Who may see it:** **All connected agents** or **Only these agents**. If you tick no agent, only you can see it.
+- **Chats:** see [Keep chats and go on with them](#keep-chats-and-go-on-with-them).
+- **Folders on this computer:** when an agent works in one of these folders, it uses this area. Each folder can only
+  belong to one area. Choose them again on every computer, because the folders there can be different.
+
+To move entries into the area, click **Select** in the **Memory**, tick them, and click **Move**.
+
+**An area is not a lock.** Mytopus does not give an agent anything from an area that it may not see. But many agents can
+read files on your computer, and your memory is a folder with normal files. If an agent must never see something, don't
+keep it on the same computer.
+
+You can delete an area at the end of its page with **Delete this area**. Mytopus asks if the entries should move to
+another area or be deleted, too.
+
+## Share tasks
+
+Go to **Tasks**. You and your agents write down there what should be done, for example with **New task**.
+
+When an agent starts with a task, it stands below **In progress**, and no other agent can take it. If the agent stops
+without a word, for example because you closed it, the task is free again after half an hour. With
+**Open it for others**, it is free at once.
+
+Click **Mark as done** when it is finished, or **Not needed**. With **Open again** it comes back.
+
+## Keep chats and go on with them
+
+Mytopus keeps no chats, unless you want it. You choose it for each [area](#keep-things-apart-with-areas):
+
+- **Don't keep chats.** They are only in the agent itself.
+- **Keep a summary.** That is the title, your first message and the last answer.
+- **Keep the whole chat.** Passwords and keys that Mytopus recognizes are taken out first.
+
+From then on, the chats of your connected agents come in by themselves. Older ones come in when you click
+**Bring in older chats** on the page **Chats**.
+
+A chat belongs to the area of the folder that it was in. If that folder belongs to no area, it is "Personal". Saved
+chats are always encrypted, also on your computer. Pictures and files from chats are not kept.
+
+On the page **Chats** you can search and read them.
+
+- **Continue in another agent** gives you a text with what is important. Paste it into any agent, and it can go on from
+  there.
+- **Erase** takes the chat away for good, on all your computers and in the copy. The agent may still have it.
+
+Every agent saves its chats in its own way, and that way can change with a new version of the agent. Then it can happen
+that new chats don't come in until Mytopus is updated, too.
+
+## A computer is lost or broken
+
+### You still have another one with Mytopus
+
+1. Open Mytopus there and go to **Computers**. Click **Remove** next to the lost computer, then **Remove it**. From now
+   on it gets nothing new, and nothing that comes from it is used. Open Mytopus on all your other computers soon, too,
+   so that they hear of it.
+2. If somebody else could have the lost computer, change the password of your cloud drive or server, and those of your
+   tools.
+3. If your recovery kit was on it, [make a new one](#keep-your-recovery-kit-safe).
+
+What is already on the lost computer stays there, and Mytopus can't erase it from far away. Whoever can sign in to that
+computer can read it. What helps is to encrypt the whole disk *before* it is lost: with BitLocker or device encryption
+on Windows, FileVault on a Mac, or LUKS on Linux.
+
+### All your computers are gone
+
+You need two things: your copy and your recovery kit.
+
+1. If your copy is in a cloud drive, install its program on the new computer, sign in, and wait until your files are
+   there.
+2. Install Mytopus, open it, and choose **Use my recovery kit**.
+3. Give the computer a name, and choose the place of your copy.
+4. Type in the key from your kit, or open the saved file.
+5. When everything is back, go to **Computers** and remove those that are gone.
+6. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
+
+### You removed a computer, but still have it
+
+Mytopus says on it: **This computer was removed**. If that was a mistake, click **Add this computer again**. If not,
+click **Take Mytopus out of my agents**. Otherwise your agents there still have your rules and facts in their files.
+
+## Take everything with you
+
+Your memory belongs to you, and you can leave at any time. In the **Settings**, go to **Save everything as files**,
+choose a folder, and click **Save the files**. You get a new folder with normal text files, also of your saved chats.
+
+These files are not encrypted, so be careful where you put them.
+
+The encrypted copy can be opened without Mytopus as well, even if Mytopus no longer exists. See
+[Open your brain without Mytopus](recovery-by-hand.md).
+
+## Remove Mytopus
+
+1. **Take it out of your agents.** On Windows, this happens by itself in the next step. On a Mac and on Linux,
+   [disconnect every agent](#disconnect-an-agent), and take the tick away from **Start Mytopus with the computer** in
+   the **Settings**. If you copied a text into the settings of an agent yourself, delete it there, on every system.
+2. **Remove the app** like any other app of your computer. Your memory is still there after that.
+3. If you don't want your memory any more, **delete these folders**. This can't be undone.
+   - `Mytopus` in your personal folder: your memory.
+   - `.mytopus` in your personal folder: what Mytopus itself needs. A Mac and Linux hide folders with a dot. In the
+     Finder, you see them after you press Cmd, Shift and the dot key.
+   - `Mytopus encrypted copy` in your cloud drive, or the folder that you chose on your server. Look into the trash of
+     your cloud drive, too.
+4. **Your keys** are in the password store of your computer, with the word `mytopus` in their names. On Windows it is
+   called *Credential Manager*, on a Mac *Keychain Access*. You can delete them there.
+
+If you use Mytopus on other computers, too, first remove this one there, on the page **Computers**, and keep the copy.
+
+## When something does not work
+
+The first page says when something needs you, and what you can do. These are the most common things:
+
+| What you see | What helps |
+|---|---|
+| An agent does not know Mytopus. | Close it completely and open it again. On the page **Agents** you see if it is connected, and when it was last used. In Codex, type `/hooks` and allow the note from Mytopus. |
+| **Its files are not up to date** | Click on the agent, look at the changes, and click **Make these changes**. |
+| An agent says that it is not allowed to use an area. | Go to **Areas**, open the area, and tick the agent. |
+| **The copy needs you** | The first page says why. Often the place can't be reached for a while. Your memory on this computer is fine, and Mytopus tries again by itself. |
+| **There is no brain in this place** | In a cloud drive, it can take a while until all files are there. Or your other computer uses another place. |
+| **There is already a different brain in this place** | Two brains can't share one place. Choose another one. If it is the brain of your other computer, choose **Use the brain that is there** in the set-up. |
+| *Some changes from … are still on their way.* | The copy is not complete yet. Turn on the computer with this name, and wait until its cloud drive has uploaded everything. |
+| *Somebody put changes into the storage that are not from your computers.* | Somebody else can write into the place of your copy. Mytopus did not use these changes. Change the password of this place. |
+| **Mytopus can't open your brain right now** | Your keys are in the password store of your computer, and it can't be opened. Sign out of the computer and sign in again. |
+| **This computer needs a newer Mytopus** | Install the newest version. |
+
+Did nothing help? [Tell us](../../../issues). Please don't write anything private there, because everybody can read it.
+
+## Use Mytopus without the app
+
+On a server, or if you like to type, you can use the program `mytopus` alone. It is in the files with small letters on
+the [page with the releases](../../../releases), as soon as there is one.
+
+| Command | What it does |
+|---|---|
+| `mytopus ui` | Opens the same screens in your web browser. Only your own computer can open this page, and only with the address that you see. Press Ctrl+C to end it. |
+| `mytopus ui --no-browser` | Only shows the address. That is for a computer that you are connected to through SSH. The program says how you open the page on your own computer. |
+| `mytopus status` | Says if everything works. |
+| `mytopus disconnect --all` | Takes Mytopus out of the files of all agents. |
+
+There is no command to say OK to something. Only you can do that, on the screens. That way, an agent that types commands
+for you does not say OK to its own proposals by accident.

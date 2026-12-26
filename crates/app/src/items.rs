@@ -314,7 +314,7 @@ impl Inner {
             heads.collect::<Answer<Vec<OpId>>>()
         });
         let files = request.files.unwrap_or_default().into_iter();
-        let mut draft = Draft {
+        let draft = Draft {
             item: request.id.as_deref().map(item_id).transpose()?,
             tags: request.tags,
             files: files.map(|f| (f.path, Some(f.text.into_bytes()))).collect(),
@@ -325,10 +325,6 @@ impl Inner {
         let (id, old) = self.change(|brain| {
             let id = draft.item.as_ref();
             let old = id.and_then(|id| brain.store.view(&Who::Person, id));
-            if old.is_none() {
-                // It was deleted or still waits. The versions are only checked against current ones.
-                draft.heads = None;
-            }
             let saved = brain.store.save(&Who::Person, draft)?;
             Ok((saved.id.to_string(), old))
         })?;

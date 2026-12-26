@@ -497,6 +497,20 @@ impl Item {
             .collect()
     }
 
+    /// What was in use just before a version was made. Versions that wait for the person, or that
+    /// the person refused, never were in use.
+    pub fn content_before(&self, version: &Version, contents: &impl Contents) -> Option<Arc<Body>> {
+        let heads = match version.parents[..] {
+            [parent] if self.versions[parent].counts() => vec![parent],
+            _ => {
+                let mut earlier = self.before(&version.op);
+                earlier.remove(&version.op);
+                self.heads(|v| v.counts() && earlier.contains(&v.op))
+            }
+        };
+        self.content_of(heads, contents).map(|c| c.body)
+    }
+
     /// A waiting version and the older waiting ones that it took the place of. Whoever says no to
     /// it does not want to be asked about those either.
     pub fn proposals(&self, op: &OpId) -> Vec<OpId> {

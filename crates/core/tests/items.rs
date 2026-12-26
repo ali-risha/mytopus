@@ -257,7 +257,7 @@ fn rules_and_skills_of_agents_wait() {
 
     // The same agent improves its proposal: one decision, not two.
     let skill = brain
-        .find_named(Kind::Skill, PERSONAL, "always-test")
+        .find_named(Kind::Skill, PERSONAL, "always-test", None)
         .unwrap();
     let again = brain
         .save(
