@@ -122,6 +122,9 @@ pub struct Ingested {
     /// Only a newer Mytopus understands some of the changes that are left, and their author belongs
     /// to the brain.
     pub newer: bool,
+    /// This device has signed some of the new changes itself, but did not know them any more. So its
+    /// files were copied or restored, and perhaps somebody else goes on with its key.
+    pub copied: bool,
 }
 
 /// What somebody did.
@@ -701,6 +704,8 @@ impl Store {
         let later = self.take_out(taken.wanted_later(), &mut blobs);
         let mut report = taken.report(&membership);
         report.left.blobs = later.into_iter().map(|b| (b.digest(), b)).collect();
+        // All that this device has signed here is in its files, and these were read a moment ago.
+        report.copied = taken.accepted.iter().any(|(_, e)| e.op.dev == self.me);
         let (graph, mut accepted) = (taken.graph, taken.accepted);
         let graph = match graph {
             Cow::Owned(graph) => Some(graph),
