@@ -223,6 +223,23 @@
     grid-template-columns: minmax(0, 1fr) 17rem;
     gap: var(--s6);
   }
+
+  /* The buttons stand beside the text, so that several notes don't push everything else far down. */
+  .weather-notes .note-text {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--s5);
+  }
+
+  .weather-notes .note-text > p {
+    grid-column: 1;
+  }
+
+  .weather-notes .actions {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+    align-self: center;
+    margin-block-start: 0;
+  }
 }
 
 /* ---- Memory and waiting ---- */

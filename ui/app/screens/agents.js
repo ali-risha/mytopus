@@ -11,8 +11,8 @@ import { justArrived, linkTo } from '../lib/router.js';
 import { backLink, gone, head, Screen } from '../lib/screen.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { asWrong, button, cardLink, Field, Fold, icon, linkButton, note, nothing, programNote, since, toFirstWrong, trouble } from '../lib/ui.js';
-import { EVERYTHING, GENERAL, goodToKnow, Known, leftOut, optionTicks, Plan } from './connect.js';
+import { asWrong, button, cardLink, Field, Fold, icon, linkButton, nothing, programNote, since, toFirstWrong, trouble } from '../lib/ui.js';
+import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, optionTicks, Plan } from './connect.js';
 import { Secrets } from './secrets.js';
 
 /** Connected by hand. Mytopus does not know the files of such an agent, so there is nothing to choose and to preview. */
@@ -285,7 +285,7 @@ class AgentPage extends Part {
       null,
       h('h2', null, t('known.title')),
       h('p', null, t('known.text')),
-      this.brought && note('ok', t('known.done', { n: this.brought.saved }), leftOut(this.brought.skipped)),
+      this.brought && broughtIn(this.brought, (label) => linkButton(label, linkTo('waiting'))),
       !this.isLooking &&
         button(t('known.look'), () => {
           this.isLooking = true;

@@ -1,6 +1,6 @@
 // What the program says about itself, asked every few seconds. When something changed, the screens load again what they show.
 
-import { call } from '../bridge.js';
+import { call, whenOver } from '../bridge.js';
 
 const OFTEN = 3_000;
 const RARELY = 20_000;
@@ -59,6 +59,7 @@ export async function act(method, params) {
   return answer;
 }
 
+whenOver(look);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && live.state) look();
 });

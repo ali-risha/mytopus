@@ -1,16 +1,18 @@
 // The only file that knows how to reach the Mytopus program. What can be asked is in docs/app-api.md.
 //
-// In the desktop app the requests go through Tauri. In the page that `mytopus ui` opens in a browser, they go to the
-// small server that opened it, with a password that came once in the address.
+// In the desktop app the requests go through Tauri. The page that `mytopus ui` opens in a browser asks the small server
+// that it came from. After the program has ended, somebody else who uses this computer could listen at the same address.
+// So each side proves with everything it says that it knows the key of this page, and the key itself is never sent. The
+// other side of this is crates/cli/src/page.rs.
 
-const PASSWORD = 'mytopus-page';
-const IN_ADDRESS = /^#token=([\w.~+/=-]+)$/;
+const KEY = 'mytopus-page';
+const IN_ADDRESS = /^#code=(\w+)$/;
 
 const desktop = window.__TAURI__?.core ?? null;
 
 /**
- * Something that did not work. `code`, `message` and `hint` are from the program. Two codes are made here: `gone` when
- * the program does not answer, and `closed` when this page has no password. They have no message.
+ * Something that did not work. `code`, `message` and `hint` are from the program. Three codes are made here, and have no
+ * message: `gone` when nobody answers, `closed` when this page has no key, and `over` when somebody else answered.
  */
 export class Problem extends Error {
   constructor(code, message = '', hint = null) {
@@ -27,28 +29,108 @@ function asProblem(error) {
   return new Problem('internal');
 }
 
-/** Take the password out of the address at once, so that nobody can read or copy it there. */
-function takePassword() {
-  const found = IN_ADDRESS.exec(location.hash);
+// ---- proofs ----
+
+const utf8 = new TextEncoder();
+const hex = (data) => Array.from(new Uint8Array(data), (byte) => byte.toString(16).padStart(2, '0')).join('');
+const digest = async (data) => hex(await crypto.subtle.digest('SHA-256', data));
+const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+
+/** What only somebody who knows the secret can say about these lines. */
+async function prove(secret, ...lines) {
+  const key = await crypto.subtle.importKey('raw', utf8.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, utf8.encode(lines.join('\n'))));
+}
+
+// ---- what this page knows ----
+
+let code = ''; // from the address, until it is traded for the key
+let trade = null; // while that happens
+let key = '';
+let isOver = false; // somebody else answered, so nothing is sent any more
+let tellOver = () => {};
+
+/** Without a value: forget it. The key stays when the page is loaded again, and no other page can read it. */
+function keep(value) {
+  key = value;
   try {
-    if (found) {
-      history.replaceState(null, '', location.pathname);
-      sessionStorage.setItem(PASSWORD, found[1]);
-    }
-    return sessionStorage.getItem(PASSWORD) ?? '';
+    if (value) sessionStorage.setItem(KEY, value);
+    else sessionStorage.removeItem(KEY);
   } catch {
     // The browser keeps nothing. Then the page works until it is loaded again.
-    return found?.[1] ?? '';
   }
 }
 
-let password = '';
+/** Take the code out of the address at once, so that nobody can read or copy it there. */
+function takeCode() {
+  const found = IN_ADDRESS.exec(location.hash);
+  if (!found) return;
+  history.replaceState(null, '', location.pathname);
+  code = found[1];
+  isOver = false;
+}
+
 if (!desktop) {
-  password = takePassword();
-  // An address with a new password can also be opened in a page that is already there.
-  window.addEventListener('hashchange', () => {
-    password = takePassword() || password;
-  });
+  try {
+    key = sessionStorage.getItem(KEY) ?? '';
+  } catch {
+    // Then there is no key from before.
+  }
+  takeCode();
+  // A new address can also be opened in the page that is already there.
+  window.addEventListener('hashchange', takeCode);
+}
+
+/** `tell` is called as soon as somebody else answers in place of the program. */
+export function whenOver(tell) {
+  tellOver = tell;
+}
+
+// ---- requests ----
+
+/** Null if the answer has no proof. `value` is new each time, so that nobody can use an old answer again. */
+async function send(secret, path, text, value = random()) {
+  const body = utf8.encode(text);
+  const hash = await digest(body);
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Mytopus-Value': value,
+    'X-Mytopus-Body': hash,
+    'X-Mytopus-Proof': await prove(secret, 'request', value, path, hash),
+  };
+  // Another request can have found out in the meantime.
+  if (isOver) throw new Problem('over');
+  let answer;
+  let data;
+  try {
+    answer = await fetch(path, { method: 'POST', headers, body, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+    data = await answer.arrayBuffer();
+  } catch {
+    throw new Problem('gone');
+  }
+  const proof = await prove(secret, 'answer', value, answer.status, await digest(data));
+  if (answer.headers.get('X-Mytopus-Proof') !== proof) return null;
+  return { isFine: answer.ok, text: new TextDecoder().decode(data) };
+}
+
+/** Each side makes the key out of the code and a random value. After that, the code is worth nothing any more. */
+async function getKey() {
+  const used = code;
+  const value = random();
+  const answer = await send(used, '/key', '', value);
+  if (code === used) code = '';
+  // An address that was used before is no reason to forget a key that works.
+  if (answer) keep(await prove(used, 'key', value));
+}
+
+async function ask(path, text) {
+  if (!key) throw new Problem(isOver ? 'over' : 'closed');
+  const answer = await send(key, path, text);
+  if (answer) return answer;
+  isOver = true;
+  keep('');
+  tellOver();
+  throw new Problem('over');
 }
 
 /** Ask the program. Fails with a Problem. */
@@ -60,24 +142,25 @@ export async function call(method, params = {}) {
       throw asProblem(error);
     }
   }
-  if (!password) throw new Problem('closed');
-  let answer;
-  try {
-    answer = await fetch(`/api/${method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Mytopus-Token': password },
-      body: JSON.stringify(params),
-      cache: 'no-store',
-      credentials: 'omit',
-      redirect: 'error',
+  if (code) {
+    // The screens ask for several things at once, but the code works only once.
+    trade ??= getKey().finally(() => {
+      trade = null;
     });
-  } catch {
-    throw new Problem('gone');
+    await trade;
   }
-  const body = await answer.json().catch(() => null);
-  if (answer.ok) return body;
-  const problem = asProblem(body);
-  throw (answer.status === 401 || answer.status === 403) && !problem.message ? new Problem('closed') : problem;
+  const text = JSON.stringify(params);
+  // The program can have ended a moment ago. What the person typed only goes to somebody who has just given a proof.
+  if (text !== '{}') await ask('/hello', '');
+  const answer = await ask(`/api/${method}`, text);
+  let value = null;
+  try {
+    value = JSON.parse(answer.text);
+  } catch {
+    // Only a number came, for example because the request was much too large.
+  }
+  if (answer.isFine) return value;
+  throw asProblem(value);
 }
 
 /** Some things only the desktop app can do. */

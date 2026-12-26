@@ -153,8 +153,11 @@ export default {
   // ---- when something does not work ----
   'error.gone': 'Mytopus does not answer.',
   'error.gone.hint': 'It may be closed, or it is just starting again. Nothing is lost.',
-  'error.closed': 'This page is not connected to Mytopus any more.',
-  'error.closed.hint': 'Close this page and open Mytopus again. Nothing is lost.',
+  'error.closed': 'This page is not connected to Mytopus.',
+  'error.closed.hint':
+    'Its address works only once, and only for two minutes. Press Enter in the window where you started Mytopus, and you get a new one. Nothing is lost.',
+  'error.over': 'Mytopus is not running any more.',
+  'error.over.hint': 'Close this page and open Mytopus again. What you saved is still there.',
   'error.unknown': 'That did not work.',
   'error.unknown.hint': 'Try it again. If it happens again, close Mytopus and open it again.',
   'broken': 'This page has stopped working',
@@ -177,6 +180,9 @@ export default {
   'stopped.newer': 'This computer needs a newer Mytopus',
   'stopped.newer.text': 'Another one of your computers already has it, and this one can’t read everything from there. Nothing is lost.',
   'stopped.newer.hint': 'Install the newest version here, then try again.',
+  'stopped.new': 'Please open Mytopus again',
+  'stopped.new.text': 'Right now, Mytopus can’t find your memory on this computer. Maybe its folder was moved or deleted.',
+  'stopped.new.hint': 'Put the folder back if you can. Then close Mytopus and open it again.',
 
   // ---- the state of the copy, below the list of screens ----
   'water.fine': 'Up to date',
@@ -204,6 +210,11 @@ export default {
   'home.kit': 'Your recovery kit is not saved yet.',
   'home.kit.hint': 'If all your computers are lost or broken, only this kit can bring your memory back. It takes about two minutes.',
   'home.kit.open': 'Save my recovery kit',
+  'home.look': { one: 'Please look at this', other: 'Please look at these {n} things' },
+  'home.notice.seen': 'Got it',
+  // Below "“New laptop” was added to your brain", for example.
+  'home.notice.me': 'That was me',
+  'home.computers': 'Look at my computers',
   'home.waiting.open': { one: 'Look at it', other: 'Look at all {n}' },
   'home.lately': 'Saved lately',
   'home.lately.none': 'Nothing yet. What your agents save shows up here, and you can undo it.',
@@ -480,6 +491,12 @@ export default {
   'known.none': 'There is nothing new here.',
   'known.tick': 'Tick all',
   'known.untick': 'Take away all ticks',
+  'known.odd': { one: 'One entry looks odd', other: '{n} entries look odd' },
+  'known.odd.text': {
+    one: 'So it has no tick yet. If you bring it in, it waits for your OK first, and there you can read all of it.',
+    other: 'So they have no tick yet. If you bring them in, they wait for your OK first, and there you can read all of them.',
+  },
+  'known.files': { one: 'One more file belongs to it:', other: '{n} more files belong to it:' },
   'known.stay': { one: 'One entry stays where it is', other: '{n} entries stay where they are' },
   'known.already': { one: 'One more is already in your memory.', other: '{n} more are already in your memory.' },
   'known.area': 'Into which area?',
@@ -487,6 +504,9 @@ export default {
   'known.bring_in.any': 'Bring in',
   'known.done': { one: 'One entry was brought in.', other: '{n} entries were brought in.' },
   'known.left': { one: 'One entry was left out', other: '{n} entries were left out' },
+  'known.waits': { one: 'One entry waits for your OK', other: '{n} entries wait for your OK' },
+  'known.waits.text': { one: 'Something in it looks odd, so your agents don’t use it yet.', other: 'Something in them looks odd, so your agents don’t use them yet.' },
+  'known.waits.look': { one: 'Look at it now', other: 'Look at them now' },
   'other.title': 'Use another agent',
   'other.text': 'Your agent is not in the list? If it can use tools, you can still connect it yourself.',
   'other.name': 'Name of the agent',

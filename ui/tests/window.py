@@ -11,6 +11,9 @@ from mock.server import Server
 # `msedge` or `chrome` is the one that is installed on this computer, `chromium` the one that Playwright downloads.
 BROWSER = os.environ.get("MYTOPUS_UI_BROWSER", "msedge" if os.name == "nt" else "chromium")
 
+# The browser works as if the computer was so many times slower. This finds what only holds on a fast one.
+SLOWNESS = float(os.environ.get("MYTOPUS_UI_SLOWNESS", "1"))
+
 # The browser writes these lines itself. Every error of the program is in `problems` too, where check() looks at it.
 FROM_BROWSER = re.compile(r"Failed to load resource: the server responded with a status of (?:400|401|500) ")
 NO_ANSWER = "Failed to load resource: net::ERR_EMPTY_RESPONSE"
@@ -105,6 +108,8 @@ class App:
         self.context.on("requestfinished", self.running.discard)
         self.context.on("requestfailed", self.running.discard)
         self.page = self.context.new_page()
+        if SLOWNESS > 1:
+            self.context.new_cdp_session(self.page).send("Emulation.setCPUThrottlingRate", {"rate": SLOWNESS})
         self.page.on("console", lambda message: self.console.append(message.text))
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.page.on("dialog", self.on_question)
@@ -153,6 +158,12 @@ class App:
     def click(self, name, exact=True):
         self.button(name, exact).click()
 
+    def try_again(self):
+        """Press the button and wait for the answer, so that what the test does next can't get in between."""
+        again = self.button("Try again")
+        again.click()
+        expect(again.and_(self.page.locator("[aria-busy=true]"))).to_have_count(0)
+
     def link(self, name, exact=True):
         return self.page.get_by_role("link", name=self.named(name, exact), exact=exact)
 
@@ -167,7 +178,10 @@ class App:
         self.field(label).check()
 
     def press(self, *keys):
+        """Like click(), Enter waits until the button is ready. A person sees that too."""
         for key in keys:
+            if key == "Enter":
+                self.until("document.activeElement.getAttribute('aria-disabled') !== 'true'")
             self.page.keyboard.press(key)
 
     def look(self):
@@ -181,6 +195,11 @@ class App:
                 return
             self.page.wait_for_timeout(50)
         raise AssertionError(f"It never became true: {source}")
+
+    def hold_the_clock(self):
+        """No time passes in the page any more, only with `page.clock.run_for()`. So a test can look at a short moment."""
+        self.page.clock.install()
+        self.page.clock.pause_at(self.page.evaluate("Date.now()") + 1000)
 
     def settle(self):
         """Wait until the page has all its data."""
@@ -240,8 +259,8 @@ class App:
     # ---- what the program got ----
 
     def expects(self, *methods):
-        """Errors of these methods are part of the test. Two more words: "refused" for requests without the right password,
-        and "places" for foreign texts that look like a text of ours without its value.
+        """Errors of these methods are part of the test. Two more words: "refused" for requests without the right proof, and
+        "places" for foreign texts that look like a text of ours without its value.
         """
         self.expected.update(methods)
 

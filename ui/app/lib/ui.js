@@ -22,6 +22,41 @@ export function button(label, onclick, { kind = 'plain', sign, type = 'button', 
   return h('button', { ...props, type, class: `button ${kind}`, onclick }, sign && icon(sign), h('span', null, label));
 }
 
+const MOMENT = 600;
+
+/** See decide(). */
+class Decide extends Part {
+  isReady = false;
+
+  opened() {
+    this.timer = setTimeout(() => {
+      this.isReady = true;
+      this.update();
+    }, MOMENT);
+  }
+
+  closed() {
+    clearTimeout(this.timer);
+  }
+
+  view({ label, onclick, ...props }) {
+    const act = (event) => {
+      if (this.isReady) return onclick?.(event);
+      // Without this, a button that sends a form would still do that.
+      event.preventDefault();
+      return null;
+    };
+    return button(label, act, { ...props, 'aria-disabled': this.isReady ? null : 'true' });
+  }
+}
+
+/**
+ * A button that decides something, in a place where there was something else a moment ago. At first it does nothing,
+ * because the click can be the second half of a double click on what was there before. But it can take the focus from
+ * the start, or somebody who goes through the page with the keyboard would walk past it.
+ */
+export const decide = (label, onclick, props) => h(Decide, { ...props, key: label, label, onclick });
+
 /** A button that only has a picture. `label` is read out, and shown when pointed at. */
 export const iconButton = (sign, label, onclick) =>
   h('button', { type: 'button', class: 'button quiet only-icon', 'aria-label': label, title: label, onclick }, icon(sign));
@@ -161,6 +196,7 @@ export function note(level, message, hint, actions) {
 export function wordsFor(error) {
   if (error?.code === 'gone') return { message: t('error.gone'), hint: t('error.gone.hint') };
   if (error?.code === 'closed') return { message: t('error.closed'), hint: t('error.closed.hint') };
+  if (error?.code === 'over') return { message: t('error.over'), hint: t('error.over.hint') };
   if (error?.code && error.message) return { message: theirs(error.message), hint: error.hint && theirs(error.hint) };
   return { message: t('error.unknown'), hint: t('error.unknown.hint') };
 }

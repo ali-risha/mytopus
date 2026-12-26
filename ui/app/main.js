@@ -16,14 +16,17 @@ import { Stopped } from './screens/stopped.js';
 class App extends Part {
   /** The set-up goes on until its last step, also after the program says that it is ready. */
   settingUp = null;
+  /** This page has shown the finished app. */
+  wasReady = false;
   known = '';
+  shown = '';
 
   opened() {
     watch(() => this.changed());
     whenLanguageChanges(() => this.update());
     startRouter(() => {
       closeAllDialogs();
-      // Maybe it works again. An address with a new password comes this way too.
+      // Maybe it works again. A new address that is opened in this page comes this way too.
       if (live.error) look();
       if (this.shell?.isOpen) this.shell.arrived();
     });
@@ -31,14 +34,32 @@ class App extends Part {
   }
 
   async changed() {
+    if (live.state?.phase === 'ready' && !this.settingUp) this.wasReady = true;
     const now = JSON.stringify([live.state, live.error?.code]);
     if (now === this.known) return;
     this.known = now;
-    // What a dialog asks makes no sense any more when the brain behind it can't be opened.
-    if (live.state && live.state.phase !== 'ready') closeAllDialogs();
-    if (live.state?.phase === 'new') this.settingUp ??= 'start';
+    // A page that was ready never asks for the recovery key all of a sudden. That is what a trick would look like.
+    if (live.state?.phase === 'new' && !this.wasReady) this.settingUp ??= 'start';
     // Before the set-up, the program can't know the language of the person. The browser does.
     if (live.state && live.state.phase !== 'new' && !this.hasSettings && !this.settingUp) await this.takeSettings();
+    this.show();
+  }
+
+  /** What fills the window: a phase of the program, or one of the pages that take its place. */
+  get page() {
+    const { state, error } = live;
+    if (error?.code === 'over') return 'over';
+    if (!state) return error ? 'error' : 'starting';
+    return this.settingUp ? 'setup' : state.phase;
+  }
+
+  /**
+   * What a dialog asks makes no sense any more when the page behind it is gone, for example because this computer was
+   * removed. But if only something else changed, the person is not disturbed.
+   */
+  show() {
+    if (this.page !== this.shown) closeAllDialogs();
+    this.shown = this.page;
     this.update();
   }
 
@@ -52,27 +73,36 @@ class App extends Part {
   }
 
   view() {
-    const { state, error } = live;
-    if (!state) return error ? h(Stopped, { error }) : h(Starting);
-    if (this.settingUp) return h(Setup, { first: this.settingUp, done: () => this.finish() });
-    if (state.phase !== 'ready') return h(Stopped, { key: state.phase, phase: state.phase, addAgain: () => this.addAgain() });
-    return h(Shell, {
-      ref: (shell) => {
-        this.shell = shell;
-      },
-    });
+    const { page } = this;
+    switch (page) {
+      case 'starting':
+        return h(Starting);
+      case 'over':
+      case 'error':
+        return h(Stopped, { key: page, error: live.error });
+      case 'setup':
+        return h(Setup, { first: this.settingUp, done: () => this.finish() });
+      case 'ready':
+        return h(Shell, {
+          ref: (shell) => {
+            this.shell = shell;
+          },
+        });
+      default:
+        return h(Stopped, { key: page, phase: page, addAgain: () => this.addAgain() });
+    }
   }
 
   addAgain() {
     this.settingUp = 'join';
-    this.update();
+    this.show();
   }
 
   /** The set-up is over. From now on the program keeps the language too. */
   async finish() {
     this.settingUp = null;
     this.hasSettings = true;
-    this.update();
+    this.show();
     look();
     await call('settings.set', { language: languageNow() });
   }

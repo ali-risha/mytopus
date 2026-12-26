@@ -2,10 +2,11 @@
 
 import { call, can, startWithComputer } from '../bridge.js';
 import { focusOn, h, Part } from '../lib/dom.js';
+import { go } from '../lib/router.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
 import { ABOUT_PAGE, Answer, asWrong, brand, button, drawing, Field, Fold, icon, loading, note, startInField, Tick, toFirstWrong, trouble } from '../lib/ui.js';
-import { EVERYTHING, GENERAL, goodToKnow, Known, leftOut, Plan } from './connect.js';
+import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan } from './connect.js';
 import { KeyField, KitSteps } from './kit.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
 
@@ -529,6 +530,7 @@ class AgentsStep extends Part {
 
 class KnownStep extends Part {
   lists = new Map();
+  brought = { saved: 0, waiting: 0, skipped: [] };
   area = 'personal';
   areas = new Answer(this, () => call('areas.list'));
 
@@ -577,14 +579,15 @@ class KnownStep extends Part {
   }
 
   async go() {
-    const all = { saved: 0, skipped: [] };
+    const { brought } = this;
     for (const list of this.lists.values()) {
       if (list.keys.length === 0) continue;
-      const { saved, skipped } = await list.bringIn(this.area);
-      all.saved += saved;
-      all.skipped.push(...skipped);
+      const { saved, waiting, skipped } = await list.bringIn(this.area);
+      brought.saved += saved;
+      brought.waiting += waiting;
+      brought.skipped.push(...skipped);
     }
-    this.props.next(all);
+    this.props.next(brought);
   }
 }
 
@@ -616,7 +619,15 @@ class Done extends Part {
     });
   }
 
-  view({ look, brought, done }) {
+  /** Into the finished app. */
+  leave(screen = 'home') {
+    go(screen);
+    const isDone = this.props.done();
+    focusOn(document.querySelector('main h1'));
+    return isDone;
+  }
+
+  view({ look, brought }) {
     return h(
       'div',
       null,
@@ -628,7 +639,7 @@ class Done extends Part {
         h('li', null, icon('waiting'), h('p', null, t('setup.done.ok'))),
         h('li', null, icon('folder'), h('p', null, t('setup.done.folder'), ' ', theirs(look.brain_folder, 'span', { class: 'path' }))),
       ),
-      brought && note('ok', t('known.done', { n: brought.saved }), leftOut(brought.skipped)),
+      brought && broughtIn(brought, (label) => button(label, () => this.leave('waiting'))),
       this.aboutAgents(),
       this.starts !== null &&
         h(Tick, {
@@ -640,17 +651,7 @@ class Done extends Part {
             this.update();
           },
         }),
-      foot(
-        button(
-          t('setup.open'),
-          () => {
-            const isDone = done();
-            focusOn(document.querySelector('main h1'));
-            return isDone;
-          },
-          { kind: 'main' },
-        ),
-      ),
+      foot(button(t('setup.open'), () => this.leave(), { kind: 'main' })),
     );
   }
 }

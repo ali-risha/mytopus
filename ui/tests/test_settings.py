@@ -93,8 +93,8 @@ def ssh_place(app, host="server.example"):
 
 def test_a_new_ssh_server(settings):
     ssh_place(settings)
-    keys = settings.program.servers["server.example"]
     expect(settings.dialog.get_by_role("heading")).to_have_text("Is this your server?")
+    keys = settings.program.servers["server.example"]
     for key in keys:
         settings.sees(key["fingerprint"])
     # The person has to say which one they compared, because only that one is trusted.
@@ -216,9 +216,29 @@ def test_ask_on_each_computer(settings):
     box.check()
     assert settings.asked("settings.set") == {"approve_on_each_computer": True}
     settings.program.errors["settings.set"] = [Problem("full", "The disk is full.")]
-    box.uncheck()
+    box.click()
     settings.news("The disk is full.")
     expect(box).to_be_checked()  # as the program has it
+    box.click()
+    assert settings.asked("settings.set", times=3) == {"approve_on_each_computer": False}
+    expect(box).not_to_be_checked()
+
+
+def test_quick_choices_arrive_in_their_order(settings):
+    """The last one is what stays, also when the program is slow. And the page does not show the first one again."""
+    settings.program.slow["settings.set"] = 0.5
+    loaded = len(settings.program.called("settings.get"))
+    settings.tick("Dark")
+    settings.tick("Light")
+    assert settings.asked("settings.set") == {"theme": "dark"}
+    settings.page.wait_for_timeout(200)
+    assert settings.program.called("settings.set") == [{"theme": "dark"}]
+    assert settings.asked("settings.set", times=2) == {"theme": "light"}
+    settings.asked("settings.get", times=loaded + 1)
+    settings.settle()
+    assert len(settings.program.called("settings.get")) == loaded + 1
+    assert settings.program.settings["theme"] == "light"
+    expect(settings.field("Light")).to_be_checked()
 
 
 # ---- folders, files, about ----

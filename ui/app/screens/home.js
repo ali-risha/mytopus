@@ -9,13 +9,16 @@ import { justArrived, linkTo } from '../lib/router.js';
 import { Screen } from '../lib/screen.js';
 import { clock, span, t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, drawing, icon, linkButton, note, programNote, since } from '../lib/ui.js';
+import { button, decide, drawing, icon, linkButton, note, programNote, since } from '../lib/ui.js';
 import { areaName, isArea, kindName, kindTag, whatHappened, whoSaved } from '../lib/words.js';
 
 const GROUPS = 6;
 const SHOWN_CHANGES = 5;
 const MORE_CHANGES = 50;
 const SHOWN_WAITING = 3;
+// What the id of a notice starts with. The first two say that something happened which only the person may do.
+const WAS_THAT_YOU = /^(?:computer|kit):/;
+const ABOUT_COMPUTERS = /^(?:computer|kit|twice):/;
 
 export class Home extends Screen {
   pages = 1;
@@ -118,13 +121,16 @@ class Weather extends Part {
     const { state } = live;
     const { copy, notices, kit_saved: kitSaved, waiting } = state;
     const bad = copy.problem || notices.some((notice) => notice.level === 'problem');
+    const unseen = notices.filter((notice) => notice.level === 'warn' && notice.can_close).length;
     const [art, title] = bad
       ? ['worried', t('home.trouble')]
       : !kitSaved
         ? ['asking', t('home.unfinished')]
-        : waiting > 0
-          ? ['asking', t('home.asking', { n: waiting })]
-          : ['calm', t('home.fine')];
+        : unseen > 0
+          ? ['asking', t('home.look', { n: unseen })]
+          : waiting > 0
+            ? ['asking', t('home.asking', { n: waiting })]
+            : ['calm', t('home.fine')];
     return h(
       'section',
       null,
@@ -147,9 +153,21 @@ class Weather extends Part {
           { class: 'weather-notes' },
           !kitSaved && note('warn', t('home.kit'), t('home.kit.hint'), linkButton(t('home.kit.open'), linkTo('computers', 'kit'), { kind: 'main', sign: 'kit' })),
           copy.problem && programNote('problem', copy.problem, [button(t('again'), () => act('copy.now')), linkButton(t('home.copy_settings'), linkTo('settings'))]),
-          notices.map((notice) => h('div', { key: notice.id }, programNote(notice.level, notice))),
+          notices.map((notice, index) => this.notice(notice, `notice-${index}`)),
         ),
     );
+  }
+
+  /** With buttons it is a group with a name, so that a screen reader says what each of them is about. */
+  notice(notice, labelId) {
+    const { id, level, message, hint, can_close: canClose } = notice;
+    const actions = [
+      canClose && decide(t(WAS_THAT_YOU.test(id) ? 'home.notice.me' : 'home.notice.seen'), () => act('notices.close', { id })),
+      ABOUT_COMPUTERS.test(id) && linkButton(t('home.computers'), linkTo('computers')),
+    ].filter(Boolean);
+    if (actions.length === 0) return h('div', { key: id }, programNote(level, notice));
+    const words = h('span', { id: labelId }, theirs(message));
+    return h('div', { key: id, role: 'group', 'aria-labelledby': labelId }, note(level, words, hint && theirs(hint), actions));
   }
 
   copy({ on, busy, last, label, problem }) {

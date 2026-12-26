@@ -62,7 +62,7 @@ def test_forbidden(what, pattern):
         (r"\bfetch\(", {"app/bridge.js"}),
         (r"__TAURI__", {"app/bridge.js"}),
         (r"sessionStorage", {"app/bridge.js"}),
-        (r"X-Mytopus-Token", {"app/bridge.js"}),
+        (r"X-Mytopus-|\bcrypto\b", {"app/bridge.js"}),
         (r"\bhistory\.(\w+State|state|back|forward|go)\b", {"app/bridge.js", "app/lib/router.js"}),
     ],
 )

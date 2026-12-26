@@ -1,5 +1,5 @@
-// When the app can't go on: the keys can't be opened, this computer was removed, a newer Mytopus is needed, or the
-// program does not answer. Says what happened, whether anything is lost, and what to do.
+// When the app can't go on: the keys can't be opened, this computer was removed, a newer Mytopus is needed, the memory is
+// not there any more, or the program does not answer. Says what happened, whether anything is lost, and what to do.
 
 import { askFirst } from '../lib/dialog.js';
 import { h, Part } from '../lib/dom.js';
@@ -12,6 +12,7 @@ const WHY = new Map([
   ['locked', ['stopped.locked', 'stopped.locked.text', 'stopped.locked.hint']],
   ['removed', ['stopped.removed', 'stopped.removed.text', 'stopped.removed.hint']],
   ['newer', ['stopped.newer', 'stopped.newer.text', 'stopped.newer.hint']],
+  ['new', ['stopped.new', 'stopped.new.text', 'stopped.new.hint']],
 ]);
 
 export class Stopped extends Part {
@@ -31,20 +32,23 @@ export class Stopped extends Part {
       'main',
       { class: 'stopped' },
       drawing('worried'),
-      h('h1', { tabindex: -1 }, message),
+      // This page takes the place of everything else, so a screen reader has to hear about it.
+      h('h1', { tabindex: -1, focus: true }, message),
       hint && h('p', null, hint),
       notices.map((notice) => h('div', { key: notice.id }, programNote(notice.level, notice))),
       this.result(),
-      h(
-        'div',
-        { class: 'actions' },
-        phase === 'removed'
-          ? [
-              button(t('stopped.removed.add'), addAgain, { kind: 'main' }),
-              this.problems?.length !== 0 && button(t('stopped.agents'), () => this.leaveAgents()),
-            ]
-          : button(t('again'), () => look(), { kind: 'main' }),
-      ),
+      // Without its key, this page can't try anything again.
+      !['closed', 'over'].includes(error?.code) &&
+        h(
+          'div',
+          { class: 'actions' },
+          phase === 'removed'
+            ? [
+                button(t('stopped.removed.add'), addAgain, { kind: 'main' }),
+                this.problems?.length !== 0 && button(t('stopped.agents'), () => this.leaveAgents()),
+              ]
+            : button(t('again'), () => look(), { kind: 'main' }),
+        ),
     );
   }
 
