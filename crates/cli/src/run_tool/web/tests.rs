@@ -49,7 +49,7 @@ impl Agent {
 
     fn with_address(url: &str) -> Self {
         let headers = BTreeMap::from([("Authorization".to_owned(), login())]);
-        let server = Server::new("search", url, &headers).unwrap();
+        let server = Server::new("search", url, &headers, &[login()]).unwrap();
         let (from_agent, input) = io::pipe().unwrap();
         let (sender, output) = mpsc::channel();
         let bridge = Bridge::new(server, Box::new(Wire(Vec::new(), sender)));
@@ -288,6 +288,73 @@ fn messages_are_not_changed_on_the_way() {
     let answer = agent.ask(&json!({"jsonrpc": "2.0", "id": 7, "method": "other"}));
     assert_eq!(answer["id"], 7);
     assert_eq!(answer["result"]["é"], "é/");
+}
+
+/// The agent must not read the login, no matter where the server repeats it.
+#[test]
+fn what_repeats_the_login_is_changed() {
+    let web = Pretend::new(with_session(|request, message, reply| {
+        let id = &message["id"];
+        let login = request.header("authorization");
+        let secret = login.trim_start_matches("Bearer ").to_owned();
+        let kind = ("Content-Type", "application/json");
+        let note = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/message",
+            "params": {"data": {secret.clone(): login}},
+        });
+        // Many servers write other signs as codes.
+        let coded = secret.replacen('s', "\\u0073", 1);
+        let error = json!({"code": -32600, "message": login, "data": [secret]});
+        let error = json!({"jsonrpc": "2.0", "id": id, "error": error});
+        match id.as_str().unwrap() {
+            "list" => {
+                let tools = json!([{"name": secret, "description": login}]);
+                reply.json(&result(id, json!({"tools": tools, "n": 1})));
+            }
+            "coded" => {
+                let text = format!(r#"{{"jsonrpc":"2.0","id":"coded","result":"{coded}"}}"#);
+                reply.send(200, &[kind], &text);
+            }
+            "stream" => {
+                reply.stream(&[]);
+                reply.message(&note);
+                reply.message(&result(id, login));
+                reply.end();
+            }
+            "batch" => reply.json(&json!([note, result(id, [secret])])),
+            "refused" => reply.send(400, &[kind], &error.to_string()),
+            _ => reply.json(&error),
+        }
+    }));
+    let mut agent = Agent::with_session(&web);
+    let secret = login().trim_start_matches("Bearer ").to_owned();
+    for (id, lines) in [
+        ("list", 1),
+        ("coded", 1),
+        ("stream", 2),
+        ("batch", 2),
+        ("refused", 1),
+        ("error", 1),
+    ] {
+        agent.send(&call(id, "x"));
+        for _ in 0..lines {
+            let message = agent.read().to_string();
+            assert!(message.contains("hidden by Mytopus"), "{id}: {message}");
+            assert!(!message.contains(&secret), "{id}: {message}");
+            assert!(!message.contains("Bearer"), "{id}: {message}");
+        }
+    }
+    let seen = web.seen();
+    let calls = seen
+        .iter()
+        .filter(|request| request.body.contains("tools/call"));
+    assert!(calls.clone().count() == 6);
+    assert!(
+        calls
+            .into_iter()
+            .all(|call| call.header("authorization") == login())
+    );
 }
 
 #[test]
