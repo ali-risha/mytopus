@@ -153,6 +153,10 @@ class App:
             self.page.wait_for_timeout(50)
         raise AssertionError(f"{method} was called {len(self.program.called(method))} times, not {times}.")
 
+    def item(self, title):
+        """The id of the entry with this title."""
+        return next(i for i, one in self.program.items.items() if self.program.shown(one)["title"] == title)
+
     def is_nowhere(self, secret):
         """A key or password is not in the page, not in its fields, not in the address and not stored."""
         found = self.page.evaluate(

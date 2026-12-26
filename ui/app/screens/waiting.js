@@ -79,6 +79,7 @@ const TIME_TO_LOOK = 600;
 class Decision extends Part {
   isReady = false;
   text = null;
+  hasStopped = false;
   error = null;
 
   opened() {
@@ -109,6 +110,7 @@ class Decision extends Part {
     if (this.text !== before && !(await askToLeave())) return;
     keepSafe(false);
     this.text = null;
+    this.hasStopped = true;
     this.update();
   }
 }
@@ -154,6 +156,7 @@ class Proposal extends Decision {
       one.diff.length > 1 && h('p', { class: 'hint' }, t('waiting.edit.files')),
       h(TextBox, {
         label: t('waiting.edit.label'),
+        focus: true,
         initial: one.text,
         rows: 16,
         mono: isCode(one.kind) || one.kind === 'skill',
@@ -218,7 +221,7 @@ class TwoVersions extends Decision {
           button(t('two.write'), () => {
             this.text = newest.text;
             this.update();
-          }, { sign: 'edit' }),
+          }, { sign: 'edit', focus: this.hasStopped }),
         ),
     );
   }
@@ -243,6 +246,7 @@ class TwoVersions extends Decision {
       h(TextBox, {
         label: t('two.write.label'),
         hint: t('two.write.hint'),
+        focus: true,
         initial: newest.text,
         rows: 10,
         mono: isCode(one.kind),

@@ -47,8 +47,7 @@ def test_undo_a_whole_chat(app):
     assert app.program.called("activity.undo_chat") == []
     app.button("Undo all 2 from this chat").first.click()
     # One of them was changed on another computer while the dialog was open.
-    short = next(i for i, item in app.program.items.items() if app.program.shown(item)["title"] == "Short answers")
-    app.program.put(short, person("Desktop"), text="Long answers, please.")
+    app.program.put(app.item("Short answers"), person("Desktop"), text="Long answers, please.")
     app.dialog.get_by_role("button", name="Undo all").click()
     expect(app.dialog.get_by_role("heading")).to_have_text("Some things stayed as they are")
     expect(app.dialog).to_contain_text("Short answers This was changed again since then.")
