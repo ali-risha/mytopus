@@ -20,6 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 similar.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 time.workspace = true
 toml_edit.workspace = true
@@ -30,4 +31,3 @@ winsafe.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tempfile.workspace = true
