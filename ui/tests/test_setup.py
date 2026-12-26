@@ -29,6 +29,7 @@ def order(app, *methods):
 
 def prove(app):
     """Show that the kit is saved."""
+    app.title("Your recovery kit")
     key = app.program.next_key
     app.click("I have saved it")
     app.field("Type the last 6 letters").fill(key[-6:].lower())
@@ -622,6 +623,7 @@ def test_things_that_were_left_out(open_app):
     to_agents(app)
     app.click("Connect 2 agents")
     app.title("What your agents already know")
+    expect(app.button("Bring in 4 entries")).to_be_enabled()
     # In the meantime another computer brought in the same thing.
     app.program.known["claude-code"][0]["known"] = True
     app.click("Bring in 4 entries")

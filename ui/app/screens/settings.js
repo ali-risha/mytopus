@@ -25,6 +25,7 @@ export class Settings extends Screen {
   settings = this.ask(() => call('settings.get'));
   copy = this.ask(() => call('copy.get'));
   starts = null;
+  saved = Promise.resolve();
 
   async opened() {
     super.opened();
@@ -119,12 +120,17 @@ export class Settings extends Screen {
   async set(changes) {
     // At once, so that the page does not wait for the program.
     Object.assign(this.settings.data, changes);
+    // But the program gets one change after the other, so that the last choice is the one that stays.
+    const saving = this.saved.then(() => call('settings.set', changes));
+    const saved = saving.catch(() => {});
+    this.saved = saved;
     await useSettings(this.settings.data);
     this.update();
     try {
-      await call('settings.set', changes);
+      await saving;
     } finally {
-      await this.settings.load();
+      // While another change is on its way, the program still has the choice before it.
+      if (this.saved === saved) await this.settings.load();
     }
   }
 }

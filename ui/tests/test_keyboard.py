@@ -6,7 +6,8 @@ HOME = "4 things wait for your OK"
 
 
 def tab_to(app, name, key="Tab"):
-    """Press the key until the thing with this name has the focus."""
+    """Press the key until the thing with this name has the focus. Like a person, only when everything is there."""
+    app.settle()
     for _ in range(80):
         app.press(key)
         if app.focused().split("\n")[0] == name:
