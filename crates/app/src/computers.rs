@@ -6,16 +6,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mytopus_core::ids::DeviceId;
+use mytopus_core::membership::{Event, Membership};
+use mytopus_core::op::{Action, Heads};
 use mytopus_core::pairing::{Guest, Invitation, Refusal, VALID_MS};
 use mytopus_core::remote::Remote;
-use mytopus_core::setup::{SetupError, remove_computer};
-use mytopus_core::store::{Store, StoreError, now_ms};
+use mytopus_core::setup::{SetupError, kit_fits};
+use mytopus_core::store::{Store, StoreError, What, now_ms};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
-use crate::brain::check_heard;
-use crate::config::{Alarm, Config, Status};
+use crate::brain::{Access, check_member};
+use crate::config::{Alarm, Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
-use crate::kit::qr;
+use crate::kit::{qr, read_key};
 use crate::{Inner, hold};
 
 /// How often the work in the background looks for a no on the new computer, and how long it waits
@@ -36,8 +39,149 @@ pub(crate) struct Computer {
     name: String,
     this: bool,
     added: i64,
+    /// Nothing for the computer that began the brain.
+    added_by: Option<Doer>,
     last_seen: Option<i64>,
+    /// It does not belong to the brain any more.
     pub removed: bool,
+    removed_by: Option<Doer>,
+    /// It is only out because of a computer that is out as well. So the person has to say which of
+    /// them is still theirs.
+    pub contested: bool,
+}
+
+/// A computer or a recovery kit that has done something, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Doer {
+    pub id: String,
+    /// Nothing for a recovery kit.
+    pub name: Option<String>,
+    pub at: i64,
+}
+
+impl Doer {
+    pub fn of(membership: &Membership, event: &Event) -> Self {
+        let member = membership.members.get(&event.by);
+        Self {
+            id: event.by.to_string(),
+            name: member.map(|member| member.name.clone()),
+            at: event.at,
+        }
+    }
+}
+
+/// A question about removing a computer.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LookRequest {
+    id: String,
+    #[serde(default)]
+    since: Option<i64>,
+    #[serde(default)]
+    back: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RemoveRequest {
+    id: String,
+    /// What it did from this time on does not count, by its own clock.
+    #[serde(default)]
+    since: Option<i64>,
+    /// Computers that it has shut out and that still belong to the person.
+    #[serde(default)]
+    back: Vec<String>,
+    /// The recovery kit. If this computer is shut out itself, only the kit can remove another one.
+    #[serde(default)]
+    key: Option<Zeroizing<String>>,
+}
+
+/// What a computer has done to others, and what would follow if it was removed.
+#[derive(Debug, Serialize)]
+pub(crate) struct Deeds {
+    /// Computers that it has let in and that are not removed.
+    added: Vec<Touched>,
+    /// Computers that it has removed.
+    removed: Vec<Touched>,
+    /// When it made recovery kits that are not replaced.
+    kits: Vec<i64>,
+    /// So many of its other changes would not count any more.
+    changes: usize,
+    /// These would be out as well, and these would belong to the brain again.
+    out: Vec<Named>,
+    back: Vec<Named>,
+    /// Who can remove it from here: `this` computer or a `kit`. If nobody can, only a new brain
+    /// helps.
+    by: Option<&'static str>,
+}
+
+/// A computer to which another one has done something, and when.
+#[derive(Debug, Serialize)]
+struct Touched {
+    id: String,
+    name: String,
+    at: i64,
+}
+
+#[derive(Debug, Serialize)]
+struct Named {
+    id: String,
+    name: String,
+}
+
+/// What the person says about a computer that is to be removed.
+struct Removal {
+    id: DeviceId,
+    since: Option<i64>,
+    back: Vec<DeviceId>,
+}
+
+impl Removal {
+    fn new(store: &Store, id: &str, since: Option<i64>, back: &[String]) -> Answer<Self> {
+        let find = |id: &String| {
+            let id = DeviceId::parse(id);
+            let id = id.filter(|id| store.state().membership.members.contains_key(id));
+            id.ok_or_else(ApiError::not_found)
+        };
+        let removal = Self {
+            id: find(&id.to_owned())?,
+            since,
+            back: back.iter().map(find).collect::<Answer<_>>()?,
+        };
+        if removal.id == *store.me() {
+            return Err(ApiError::new(
+                Code::NotAllowed,
+                "This is the computer you are using right now.",
+            )
+            .hint("Remove it from another one of your computers."));
+        }
+        Ok(removal)
+    }
+
+    /// The last changes of this computer that count after it.
+    fn last(&self, store: &Store, signer: &DeviceId) -> Heads {
+        let mut keep: Vec<&DeviceId> = self.back.iter().collect();
+        keep.extend([store.me(), signer]);
+        let until = self.since.map(|time| time.saturating_sub(1));
+        store.last_to_count(&self.id, until, &keep)
+    }
+
+    fn action(&self, store: &Store, signer: &DeviceId) -> Action {
+        Action::DeviceRemove {
+            device: self.id.clone(),
+            last: self.last(store, signer),
+        }
+    }
+
+    /// Whether it is out already, and nobody else would come in or go out.
+    fn is_done(&self, store: &Store, signer: &DeviceId) -> bool {
+        let now = &store.state().membership;
+        if self.since.is_some() || !now.is_out(&self.id) || now.is_contested(&self.id) {
+            return false;
+        }
+        let after = store.preview(signer, &self.action(store, signer));
+        KnownKeys::all_of(&after) == KnownKeys::all_of(now)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -171,31 +315,48 @@ pub(crate) fn computers_of(store: &Store) -> Vec<Computer> {
         *last = entry.op.at.max(*last);
     }
     let me = store.me();
-    let members = store.state().membership.members.iter();
+    let membership = &store.state().membership;
+    let doer = |event| Doer::of(membership, event);
+    let members = membership.members.iter();
     let mut computers: Vec<Computer> = members
         .map(|(id, member)| Computer {
             id: id.to_string(),
             name: member.name.clone(),
             this: id == me,
-            added: member.added,
+            added: member.added.at,
+            added_by: Some(&member.added)
+                .filter(|added| added.change.is_some())
+                .map(doer),
             last_seen: if id == me {
                 Some(now_ms())
             } else {
                 seen.get(id).copied()
             },
-            removed: member.cut.is_some(),
+            removed: !member.out.is_empty(),
+            removed_by: member.out.first().map(|reason| doer(&reason.by)),
+            contested: membership.is_contested(id),
         })
         .collect();
-    computers.sort_by_key(|c| (c.removed, !c.this, c.added));
+    computers.sort_by_key(|c| (c.removed, !c.contested, !c.this, c.added));
     computers
 }
 
 impl Inner {
     pub(crate) fn computers_list(&self) -> Answer<Computers> {
-        self.brain(|brain| {
+        self.with_any(&mut hold(&self.brain), |brain| {
             Ok(Computers {
                 computers: computers_of(brain.store),
             })
+        })
+    }
+
+    /// What the person has to know before they remove a computer. Nothing changes.
+    pub(crate) fn computers_look(&self, request: LookRequest) -> Answer<Deeds> {
+        let LookRequest { id, since, back } = request;
+        self.with_any(&mut hold(&self.brain), |brain| {
+            let store = &*brain.store;
+            let removal = Removal::new(store, &id, since, &back)?;
+            Ok(deeds_of(store, &removal))
         })
     }
 
@@ -204,10 +365,8 @@ impl Inner {
     }
 
     fn show_code(&self, time: i64) -> Answer<ShownCode> {
-        let (config, key) = self.brain(|brain| {
-            check_heard(brain.store)?;
-            Ok((brain.config.clone(), brain.store.key().clone()))
-        })?;
+        let (config, key) =
+            self.brain(|brain| Ok((brain.config.clone(), brain.store.key().clone())))?;
         let remote = self.remote(&config)?;
         // The new computer needs a complete copy, so bring it up to date in the meantime.
         self.signal.copy_now();
@@ -324,11 +483,8 @@ impl Inner {
         };
         match result {
             Ok(()) => {
-                // The person knows about it, so this computer does not have to tell them.
-                let _ = Config::change(&self.places.home, |config| {
-                    if let Some(known) = &mut config.known_keys {
-                        known.computers.insert(guest.id());
-                    }
+                self.person_knows(|known| {
+                    known.computers.insert(guest.id());
                 });
                 let mut progress = hold(&talk.progress);
                 if !refusal.is_said() {
@@ -428,6 +584,11 @@ impl Inner {
         refusal.say();
         let was_in = self.brain(|brain| Ok(refusal.shut_out(brain.store)?))?;
         if was_in {
+            if let Some((guest, _)) = talk.progress().guest {
+                self.person_knows(|known| {
+                    known.computers.remove(&guest.id());
+                });
+            }
             // Everybody else has to hear of it soon.
             self.signal.copy_now();
             hold(&talk.progress).how = How::Withdrawn;
@@ -500,32 +661,127 @@ impl Inner {
         guest.filter(|_| is_present).map(|(guest, _)| guest.id())
     }
 
-    pub(crate) fn computers_remove(&self, id: &str) -> Answer<()> {
-        let id = DeviceId::parse(id).ok_or_else(ApiError::not_found)?;
-        self.own_brain(|brain| {
-            if id == *brain.store.me() {
-                return Err(ApiError::new(
-                    Code::NotAllowed,
-                    "This is the computer you are using right now.",
-                )
-                .hint("Remove it from another one of your computers."));
-            }
-            let members = &brain.store.state().membership.members;
-            let member = members.get(&id).ok_or_else(ApiError::not_found)?;
-            if member.cut.is_some() {
+    pub(crate) fn computers_remove(&self, request: RemoveRequest) -> Answer<()> {
+        let RemoveRequest {
+            id,
+            since,
+            back,
+            key,
+        } = request;
+        let kit = key.map(|typed| read_key(&typed)).transpose()?;
+        self.with_any(&mut Access::new(&self.places.home), |brain| {
+            let removal = Removal::new(brain.store, &id, since, &back)?;
+            // Take in what it has changed so far. If the storage can't be reached, go on: a stolen
+            // computer has to be shut out now.
+            let _ = self.catch_up(brain);
+            let store = &mut *brain.store;
+            let signer = match &kit {
+                None => {
+                    check_member(store)?;
+                    store.me().clone()
+                }
+                Some(kit) if kit_fits(store, kit) => kit.public().kit_id(),
+                Some(_) => {
+                    let message = "This recovery kit does not belong to your brain, or it was \
+                                   replaced.";
+                    return Err(ApiError::new(Code::Wrong, message)
+                        .hint("Check whether you have a newer one."));
+                }
+            };
+            if removal.is_done(store, &signer) {
                 return Ok(());
             }
-            if brain.config.place.is_some() {
-                // Take in what it has changed so far. If the storage can't be reached, go on:
-                // a stolen computer has to be shut out now.
-                let _ = self.bring_copy_up_to_date(brain);
-            }
-            check_heard(brain.store)?;
-            Ok(remove_computer(brain.store, &id)?)
+            let before = store.write(|w| {
+                let before = w.store().state().membership.clone();
+                let action = removal.action(w.store(), &signer);
+                match &kit {
+                    Some(kit) => w.add_as(kit, action)?,
+                    None => w.add(action)?,
+                };
+                Ok::<_, StoreError>(before)
+            })?;
+            let after = &store.state().membership;
+            self.person_knows(|known| {
+                known.learn(&before, after);
+                // It could have been out already, for example because of a quarrel.
+                known.computers.remove(&removal.id);
+            });
+            Ok(())
         })?;
         self.signal.copy_now();
         Ok(())
     }
+
+    /// The person has just done something here that changes who can open the brain, so this computer
+    /// does not have to tell them.
+    fn person_knows(&self, what: impl FnOnce(&mut KnownKeys)) {
+        let _ = Config::change(&self.places.home, |config| {
+            config.known_keys.as_mut().map(what);
+        });
+    }
+}
+
+fn deeds_of(store: &Store, removal: &Removal) -> Deeds {
+    let membership = &store.state().membership;
+    let name = |id: &DeviceId| {
+        let member = membership.members.get(id);
+        member.map(|member| member.name.clone()).unwrap_or_default()
+    };
+    let is_open = |id: &DeviceId| membership.belongs(id) || membership.is_contested(id);
+    let kit = membership.valid_kits().map(|(id, _)| id).next();
+    let (by, signer) = match kit {
+        _ if membership.belongs(store.me()) => (Some("this"), store.me()),
+        Some(kit) => (Some("kit"), kit),
+        None => (None, store.me()),
+    };
+    let last = removal.last(store, signer);
+    let mut deeds = Deeds {
+        added: Vec::new(),
+        removed: Vec::new(),
+        kits: Vec::new(),
+        changes: store.deeds(&removal.id, &last).others,
+        out: Vec::new(),
+        back: Vec::new(),
+        by,
+    };
+    // Each of them only once, with the last time.
+    let mut touched: BTreeMap<(bool, DeviceId), i64> = BTreeMap::new();
+    for deed in store.deeds(&removal.id, &Heads::new()).members {
+        match deed.what {
+            What::Added(id) if is_open(&id) => touched.insert((true, id), deed.event.at),
+            What::Removed(id) if id != removal.id && membership.is_out(&id) => {
+                touched.insert((false, id), deed.event.at)
+            }
+            What::NewKit(id) if is_open(&id) => {
+                deeds.kits.push(deed.event.at);
+                None
+            }
+            _ => None,
+        };
+    }
+    for ((is_added, id), at) in touched {
+        let list = match is_added {
+            true => &mut deeds.added,
+            false => &mut deeds.removed,
+        };
+        list.push(Touched {
+            name: name(&id),
+            id: id.to_string(),
+            at,
+        });
+    }
+    if by.is_some() {
+        let after = store.preview(signer, &removal.action(store, signer));
+        let [now, after] = [membership, &after].map(|m| KnownKeys::all_of(m).computers);
+        let named = |id: &DeviceId| Named {
+            id: id.to_string(),
+            name: name(id),
+        };
+        let out = now.difference(&after).filter(|id| **id != removal.id);
+        deeds.out = out.map(named).collect();
+        deeds.back = after.difference(&now).map(named).collect();
+    }
+    deeds
 }
 
 /// A yes only counts for the number that the person has really seen.

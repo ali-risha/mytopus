@@ -221,46 +221,47 @@ fn a_program_that_ends_says_no() {
     assert_eq!(desk.notices(), Vec::<String>::new());
 }
 
-/// Somebody has a copy of the desk, and their changes came first. Now the others don't listen to
-/// the desk any more, so it must not look as if anything that is decided here has an effect.
+/// Somebody has a copy of the desk. Nothing gets lost that either of the two does, but the person
+/// has to hear of it, also if the two take turns. With the kit, the real one gets a new identity.
 #[test]
-fn a_doubled_computer_decides_nothing() {
+fn both_copies_of_a_computer_go_on_until_the_person_ends_it() {
     let storage = tempfile::tempdir().unwrap();
     let (desk, place, key) = desk(&storage);
     let laptop = desk.invite("Laptop", &place);
     desk.app.work_once();
+    let again = json!({"key": key, "place": place});
+    assert_eq!(desk.fail("setup.recover_open", again).code, Code::Exists);
+
     let copy = desk.copied();
     copy.save("fact", "Bait", "From the copy.");
     copy.app.work_once();
-    desk.save("fact", "Only here", "Nobody else has this.");
     desk.app.work_once();
     assert_eq!(desk.notices(), ["twice:Desk"]);
+    desk.ask("notices.close", json!({"id": "twice:Desk"}));
+    desk.app.work_once();
+    assert_eq!(desk.notices(), Vec::<String>::new());
 
-    let id = laptop.state()["computer"]["id"].clone();
-    let new = desk.ask("recovery.new", json!({}))["kit"]["key"].clone();
-    let new = new.as_str().unwrap();
-    let typed = &new[new.len() - 6..];
-    for (method, params) in [
-        ("computers.remove", json!({"id": id})),
-        ("computers.add_start", json!({})),
-        ("recovery.confirm", json!({"typed": typed})),
-    ] {
-        assert_eq!(desk.fail(method, params).code, Code::NotAllowed, "{method}");
+    copy.save("fact", "More bait", "At the same time.");
+    desk.save("fact", "Only here", "Nobody else has this yet.");
+    let mini = desk.invite("Mini", &place);
+    copy.app.work_once();
+    for pc in [&desk, &laptop, &mini] {
+        pc.app.work_once();
+        assert_eq!(pc.titles(), ["Bait", "More bait", "Only here"]);
+        assert_eq!(pc.notices().last().unwrap(), "twice:Desk");
     }
-    assert_eq!(desk.names(), ["Desk", "Laptop"]);
 
-    // With the kit it gets a new name of its own, and the copy is shut out.
     assert_eq!(
         desk.recover("Desk", &key, &place, &["Desk"]),
-        ["Desk", "Laptop"]
+        ["Desk", "Laptop", "Mini"]
     );
     desk.app.work_once();
-    assert_eq!(desk.names(), ["Desk", "Laptop"]);
-    assert_eq!(desk.titles(), ["Bait", "Only here"]);
+    assert_eq!(desk.names(), ["Desk", "Laptop", "Mini"]);
+    assert_eq!(desk.notices(), Vec::<String>::new());
     copy.app.work_once();
     assert_eq!(copy.state()["phase"], "removed");
     laptop.app.work_once();
-    assert_eq!(laptop.titles(), ["Bait", "Only here"]);
+    assert_eq!(laptop.titles(), ["Bait", "More bait", "Only here"]);
 }
 
 /// The kit was replaced on another computer, and this one has not heard of it yet.

@@ -1,6 +1,6 @@
 //! The first start: a new brain, or getting the one from another computer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,13 +17,12 @@ use mytopus_core::pairing::{Joining, Step, Stop, VALID_MS};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{self, Opened, Recovery, SetupError};
 use mytopus_core::store::{Lock, StoreError, lock, now_ms};
-use mytopus_core::sync::is_twin;
 use mytopus_core::take_over::take_over;
 use mytopus_storage::Place;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::brain::{Closed, is_member};
+use crate::brain::{Closed, check_member};
 use crate::computers::{Compared, Computer, check_number, computers_of, pass_on};
 use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
@@ -67,6 +66,10 @@ pub(crate) struct CreateRequest {
     /// old one can't be made safe again.
     #[serde(default)]
     take_over: bool,
+    /// Nothing comes along that these computers did from the given time on, by their own clocks, and
+    /// nothing from the computers that they added since then.
+    #[serde(default)]
+    without: BTreeMap<String, i64>,
 }
 
 #[derive(Deserialize)]
@@ -333,11 +336,14 @@ impl Inner {
     }
 
     /// Whether a brain may be set up here. If this computer was removed from its old one, or if
-    /// the others listen to a copy of it, or if the old one can't be opened and the person wants
-    /// to go on without it, then it may. In any other case an existing brain is never touched.
+    /// there is a copy of it somewhere, or if the old one can't be opened and the person wants to go
+    /// on without it, then it may. In any other case an existing brain is never touched.
     fn may_set_up(&self, put_aside: bool) -> Answer<()> {
         match hold(&self.brain).open() {
-            Ok((opened, _)) if is_member(&opened.store) && !is_twin(&opened.store)? => {
+            Ok((opened, _))
+                if check_member(&opened.store).is_ok()
+                    && !Status::load(&self.places.home)?.is_copied =>
+            {
                 Err(StoreError::Exists.into())
             }
             Ok(_) | Err(Closed::New) => Ok(()),
@@ -485,7 +491,7 @@ impl Inner {
         let keychain = keychain::open(&self.places.home)?;
         let (mut opened, key) = setup::create(&room.path, &*keychain, &request.computer_name)?;
         let old = match request.take_over {
-            true => Some(self.fill(&mut opened, &*keychain)?),
+            true => Some(self.fill(&mut opened, &*keychain, &request.without)?),
             false => None,
         };
         let begin = Begin {
@@ -505,13 +511,42 @@ impl Inner {
 
     /// Bring everything that this computer knows into a new brain. Nobody can write into the old one
     /// as long as the result lives, because that would be lost.
-    fn fill(&self, new: &mut Opened, keychain: &dyn Keychain) -> Answer<Lock> {
+    ///
+    /// If this computer is shut out, then the new brain begins as if that had not happened. What the
+    /// others who did it have done after that does not come along either.
+    fn fill(
+        &self,
+        new: &mut Opened,
+        keychain: &dyn Keychain,
+        without: &BTreeMap<String, i64>,
+    ) -> Answer<Lock> {
         let home = &self.places.home;
         let mut old = setup::open(home, keychain)?;
-        let lock = old.store.hold()?;
-        old.store.refresh()?;
+        let store = &mut old.store;
+        let lock = store.hold()?;
+        store.refresh()?;
         let config = Config::load(home)?;
-        old.store.set_strict(config.approve_on_each_computer);
+        store.set_strict(config.approve_on_each_computer);
+
+        let me = store.me().clone();
+        let membership = &store.state().membership;
+        let mut since: BTreeMap<DeviceId, Option<i64>> = BTreeMap::new();
+        for reason in &membership.members[&me].out {
+            since.insert(reason.by.by.clone(), None);
+        }
+        for (id, time) in without {
+            let id = DeviceId::parse(id).filter(|id| membership.members.contains_key(id));
+            let id = id.filter(|id| *id != me).ok_or_else(ApiError::not_found)?;
+            since.insert(id, Some(time.saturating_sub(1)));
+        }
+        if !since.is_empty() {
+            let end = |(id, until)| {
+                let last = store.last_to_count(&id, until, &[&me]);
+                (id, last)
+            };
+            let ends = since.into_iter().map(end).collect();
+            store.read_as(&me, ends);
+        }
         take_over(&old, new)?;
         Ok(lock)
     }
@@ -537,7 +572,8 @@ impl Inner {
             missing: missing.map(|member| member.name.clone()).collect(),
             incomplete: recovery.is_incomplete(),
         };
-        answer.computers.retain(|computer| !computer.removed);
+        let is_open = |computer: &Computer| !computer.removed || computer.contested;
+        answer.computers.retain(is_open);
         *slot = Some(Recovering {
             asked: members.keys().cloned().collect(),
             recovery,

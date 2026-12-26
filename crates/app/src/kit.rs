@@ -2,6 +2,7 @@
 //!
 //! It is only ever in memory here. The person saves it, and proves that by typing its end.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::thread;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
-use crate::brain::check_heard;
+use crate::brain::check_member;
 use crate::config::Config;
 use crate::error::{Answer, ApiError, Code};
 use crate::{Brain, Inner, hold};
@@ -236,7 +237,7 @@ impl Inner {
             self.own_brain(|brain| {
                 // Without the storage, the others hear of it later.
                 let _ = self.catch_up(brain);
-                check_heard(brain.store)?;
+                check_member(brain.store)?;
                 // Perhaps only the last step has failed before.
                 if !kit_fits(brain.store, &kit.key) {
                     replace_kit(brain.store, brain.ring, &kit.key)?;
@@ -244,7 +245,7 @@ impl Inner {
                 // The person knows about it, so this computer does not have to tell them.
                 Config::change(home, |config| {
                     if let Some(known) = &mut config.known_keys {
-                        known.kit = kit.key.public().id();
+                        known.kits = BTreeSet::from([kit.key.public().kit_id()]);
                     }
                 })
             })?;
@@ -257,7 +258,7 @@ impl Inner {
 
     /// Hear of what was changed on other computers. If another program is doing that right now, it
     /// waits for that one, but not for long.
-    fn catch_up(&self, brain: &mut Brain) -> Answer<()> {
+    pub(crate) fn catch_up(&self, brain: &mut Brain) -> Answer<()> {
         for _ in 0..20 {
             if brain.config.place.is_none() || self.bring_copy_up_to_date(brain)? {
                 break;

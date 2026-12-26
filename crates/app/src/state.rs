@@ -1,15 +1,17 @@
 //! How Mytopus is doing, and its settings.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
 use mytopus_agents::Os;
 use mytopus_core::ids::DeviceId;
-use mytopus_core::state::Membership;
+use mytopus_core::membership::Membership;
 use serde::{Deserialize, Serialize};
 
-use crate::brain::{Closed, check_member};
+use crate::brain::{Closed, shut_out};
+use crate::computers::Doer;
 use crate::config::{Alarm, Config, KnownKeys, Status, Theme};
 use crate::error::{Answer, ApiError};
 use crate::kit::day;
@@ -19,17 +21,22 @@ use crate::{Inner, hold};
 /// The ids of the notices about damaged settings, and about contents that are nowhere to be found.
 const SETTINGS: &str = "settings";
 const LOST: &str = "lost";
-/// How the ids of notices about a new computer and a new recovery kit begin.
+/// How the ids of notices about a new or a removed computer and a new recovery kit begin.
 const COMPUTER: &str = "computer:";
+const REMOVED: &str = "removed:";
 const KIT: &str = "kit:";
-/// More problems with files than this are only counted.
-const MAX_FILES: usize = 5;
+/// More of the same than this is only counted: problems with files, or news about computers.
+const MAX_SAME: usize = 5;
+/// From this many percent on, the person hears how full the brain is.
+const NEARLY_FULL: usize = 80;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct State {
     version: &'static str,
     os: &'static str,
     phase: &'static str,
+    /// Who has shut out this computer, if somebody has. Each of them only once.
+    removed_by: Vec<Doer>,
     revision: u64,
     computer: Option<Computer>,
     waiting: usize,
@@ -115,45 +122,179 @@ fn stamp(path: &Path) -> String {
     )
 }
 
-/// Computers and a recovery kit that the person has not heard of on this computer.
-fn newcomers(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
-    let mut list = Vec::new();
-    for (id, member) in &now.members {
-        if member.cut.is_some() || known.computers.contains(id) {
-            continue;
-        }
-        let message = format!(
-            "“{}” was added to your brain on {}, and can read all of it.",
-            member.name,
-            day(member.added)
-        );
-        let hint = "If that was not you, remove it in the list of computers right away, make a \
-                    new recovery kit, and change the password of your storage.";
-        list.push(notice(
-            &format!("{COMPUTER}{id}"),
-            "warn",
-            message,
-            Some(hint),
-        ));
+/// Who has shut out a computer, and when. Each of them only once.
+fn doers_against(membership: &Membership, id: &DeviceId) -> Vec<Doer> {
+    let mut seen = BTreeSet::new();
+    let reasons = membership.members.get(id).into_iter().flat_map(|m| &m.out);
+    let first = reasons.filter(|reason| seen.insert(&reason.by.by));
+    let doers = first.map(|reason| Doer::of(membership, &reason.by));
+    doers.take(MAX_SAME).collect()
+}
+
+/// How a sentence names somebody who has done something.
+fn whom(doer: &Doer) -> String {
+    match &doer.name {
+        Some(name) => format!("“{name}”"),
+        None => "the recovery kit".into(),
     }
-    if now.recovery_id != known.kit {
-        let message = "A new recovery kit was made on another computer. Older kits don't work any \
-                       more.";
-        let hint = "If that was not you, remove the computers that you don't know, and make a new \
-                    recovery kit here right away.";
-        list.push(notice(
-            &format!("{KIT}{}", now.recovery_id),
-            "warn",
-            message.into(),
-            Some(hint),
-        ));
+}
+
+/// What the person has to do if it was not them.
+fn if_not_you(doer: &Doer, then: &str) -> String {
+    match &doer.name {
+        Some(name) => format!(
+            "If that was not you, somebody else may be using “{name}”. Remove “{name}” in the list \
+             of computers right away{then}, and change the password of your storage."
+        ),
+        None => format!(
+            "If that was not you, somebody else has your recovery kit. Make a new one right \
+             away{then}, and change the password of your storage."
+        ),
     }
-    for one in &mut list {
-        one.can_close = true;
+}
+
+fn can_close(id: String, message: String, hint: &str) -> Notice {
+    Notice {
+        can_close: true,
+        ..notice(&id, "warn", message, Some(hint))
+    }
+}
+
+/// Only the first ones of a list, and how many there are besides.
+fn only_some(mut list: Vec<Notice>, id: &str, what: &str) -> Vec<Notice> {
+    let more = list.len().saturating_sub(MAX_SAME);
+    list.truncate(MAX_SAME);
+    if more > 0 {
+        let hint = "Look at the list of computers.";
+        list.push(notice(id, "warn", format!("{more} {what}"), Some(hint)));
     }
     list
 }
 
+/// Everybody who can open the brain now and could not before, as far as the person knows.
+fn newcomers(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
+    let new = now.active().filter(|(id, _)| !known.computers.contains(id));
+    let new = new.map(|(id, member)| {
+        let (name, doer) = (&member.name, Doer::of(now, &member.added));
+        let id = format!("{COMPUTER}{id}");
+        if member.added.change.is_none() {
+            // The first computer of the brain was removed, and does not count as removed any more.
+            let message = format!("“{name}” is in your brain again, and can read all of it.");
+            let hint = "If you don't have this computer any more, remove it in the list of \
+                        computers.";
+            return can_close(id, message, hint);
+        }
+        let message = format!(
+            "“{name}” was added to your brain on {} by {}, and can read all of it.",
+            day(doer.at),
+            whom(&doer)
+        );
+        let then = match &doer.name {
+            Some(_) => format!(", also remove “{name}”, make a new recovery kit"),
+            None => format!(", remove “{name}”"),
+        };
+        can_close(id, message, &if_not_you(&doer, &then))
+    });
+    let what = "more computers were added to your brain, and can read all of it.";
+    only_some(new.collect(), "computers", what)
+}
+
+/// Computers that could open the brain before, as far as the person knows, and can't any more.
+fn removed_ones(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
+    let known = known.computers.iter();
+    let gone = known.filter_map(|id| Some((id, now.members.get(id)?)));
+    let gone = gone.filter(|(id, _)| now.is_out(id) && !now.is_contested(id));
+    let gone = gone.filter_map(|(id, member)| {
+        let (name, doer) = (&member.name, Doer::of(now, &member.out.first()?.by));
+        let message = format!(
+            "“{name}” was removed from your brain on {} by {}.",
+            day(doer.at),
+            whom(&doer)
+        );
+        let then = match &doer.name {
+            Some(_) => format!(", say there that you still have “{name}”, make a new recovery kit"),
+            None => format!(", add “{name}” again"),
+        };
+        let hint = if_not_you(&doer, &then);
+        Some(can_close(format!("{REMOVED}{id}"), message, &hint))
+    });
+    let what = "more computers were removed from your brain.";
+    only_some(gone.collect(), "removed", what)
+}
+
+/// Computers about which only the person can decide.
+fn contested_ones(known: &KnownKeys, now: &Membership) -> Option<Notice> {
+    let members = now.members.iter();
+    let mut names: Vec<(bool, &str)> = members
+        .filter(|(id, _)| now.is_contested(id))
+        .map(|(id, member)| (!known.computers.contains(id), member.name.as_str()))
+        .collect();
+    names.sort_by_key(|(is_unknown, _)| *is_unknown);
+    let count = names.len();
+    let mut named: Vec<String> = names
+        .iter()
+        .take(MAX_SAME)
+        .map(|(_, name)| format!("“{name}”"))
+        .collect();
+    if count > named.len() {
+        named.push(format!("{} more", count - named.len()));
+    }
+    let last = named.pop()?;
+    let (who, verb) = match named.is_empty() {
+        true => (last, "is"),
+        false => (format!("{} and {last}", named.join(", ")), "are"),
+    };
+    Some(notice(
+        "contested",
+        "warn",
+        format!("{who} {verb} shut out until you decide."),
+        Some(
+            "A computer that removed another one was removed itself, and Mytopus can't tell which \
+             of them is still yours. Open the list of computers, remove the one that you don't have \
+             any more, and say there which ones you still have.",
+        ),
+    ))
+}
+
+/// Recovery kits that the person has not heard of here.
+fn new_kits(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
+    if now.valid_kits().next().is_none() {
+        let message = "At the moment, no recovery kit can open your brain.";
+        let hint = "Make a new one on the page with your computers. Without it, nobody can get your \
+                    brain back if all your computers are lost.";
+        return vec![notice("no-kit", "warn", message.into(), Some(hint))];
+    }
+    let new = now.valid_kits().filter(|(id, _)| !known.kits.contains(id));
+    let new = new.map(|(id, kit)| {
+        let doer = Doer::of(now, &kit.made);
+        let id = format!("{KIT}{id}");
+        if kit.made.change.is_none() {
+            let message = "The first recovery kit of your brain is valid again.".into();
+            let hint = "The one that had replaced it can't open your brain. If you don't have the \
+                        first one any more, make a new one.";
+            return can_close(id, message, hint);
+        }
+        let message = format!(
+            "The recovery kit that was made on {} by {} can open your brain. Kits that it replaced \
+             don't work any more.",
+            day(doer.at),
+            whom(&doer)
+        );
+        let then = ", make a new recovery kit here";
+        can_close(id, message, &if_not_you(&doer, then))
+    });
+    let what = "more recovery kits can open your brain.";
+    only_some(new.collect(), "kits", what)
+}
+
+/// What the person has not heard of here about who can open the brain.
+fn who_can_open(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
+    let mut list: Vec<Notice> = contested_ones(known, now).into_iter().collect();
+    list.extend(newcomers(known, now));
+    list.extend(removed_ones(known, now));
+    list.extend(new_kits(known, now));
+    list
+}
 /// Everything the person should know, the worst first.
 fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String) -> Vec<Notice> {
     let mut list = Vec::new();
@@ -162,8 +303,10 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
             Alarm::Twice(name) => (
                 "problem",
                 format!("The computer “{name}” seems to exist twice."),
-                "This happens when the data folder of Mytopus was copied or restored from a \
-                 backup. Remove this computer in the list of computers, then add it again.",
+                "This happens when its files were copied to another computer, or came back from a \
+                 backup. After a backup, everything is fine. If you don't know the reason, somebody \
+                 else may have its key. Then open Mytopus on another one of your computers, remove \
+                 this one there, and add it again.",
             ),
             Alarm::Refused => (
                 "warn",
@@ -232,7 +375,7 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
     if let Some(problem) = &status.folder_problem {
         list.push(from_problem("folder", "problem", problem));
     }
-    for file in status.files.iter().take(MAX_FILES) {
+    for file in status.files.iter().take(MAX_SAME) {
         let place = if file.path.is_empty() {
             "The brain folder".to_owned()
         } else {
@@ -246,8 +389,8 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
             None,
         ));
     }
-    if status.files.len() > MAX_FILES {
-        let more = status.files.len() - MAX_FILES;
+    if status.files.len() > MAX_SAME {
+        let more = status.files.len() - MAX_SAME;
         let message = format!("{more} more files in the brain folder need your attention.");
         list.push(notice("files", "warn", message, None));
     }
@@ -315,6 +458,7 @@ impl Inner {
             version: env!("CARGO_PKG_VERSION"),
             os,
             phase: "ready",
+            removed_by: Vec::new(),
             revision: 0,
             computer: None,
             waiting: 0,
@@ -359,7 +503,7 @@ impl Inner {
                         // The person is looking at this one right now.
                         let guest = self.present_guest();
                         let guest = guest.map(|id| format!("{COMPUTER}{id}"));
-                        let mut list = newcomers(known, membership);
+                        let mut list = who_can_open(known, membership);
                         list.retain(|notice| Some(&notice.id) != guest.as_ref());
                         list
                     }
@@ -380,6 +524,22 @@ impl Inner {
                         Some("Please update Mytopus on this computer."),
                     ));
                 }
+                let used = store.used();
+                if used >= NEARLY_FULL {
+                    state.notices.push(notice(
+                        "full",
+                        "warn",
+                        format!(
+                            "Your brain has used {used} percent of the changes that Mytopus can \
+                             work with. At 100 percent, nothing more can be saved."
+                        ),
+                        Some(
+                            "Normal use takes many years to get there. If this comes as a surprise, \
+                             somebody else may be filling it. Then change the password of your \
+                             storage, and look at the list of computers.",
+                        ),
+                    ));
+                }
                 // Times that change every minute are not worth loading everything again.
                 let quiet = Status {
                     copied: None,
@@ -390,7 +550,8 @@ impl Inner {
                 let _ = write!(mark, "{:?} {config:?} {quiet:?}", store.heights());
                 let _ = write!(mark, "{}", stamp(&home.join("vault/chats/index.age")));
                 let _ = write!(mark, "{}", stamp(&home.join("connections")));
-                check_member(store).err().map(|e| ("removed", e))
+                state.removed_by = doers_against(membership, me);
+                shut_out(store)
             }
             Err(Closed::New) => {
                 state.phase = "new";
@@ -421,13 +582,28 @@ impl Inner {
     pub(crate) fn notices_close(&self, request: CloseRequest) -> Answer<()> {
         let home = &self.places.home;
         let id_after = |start| request.id.strip_prefix(start).and_then(DeviceId::parse);
+        let kit = id_after(KIT);
+        let now = kit.is_some().then(|| {
+            self.with_any(&mut hold(&self.brain), |brain| {
+                Ok(KnownKeys::all_of(&brain.store.state().membership))
+            })
+        });
+        let now = now.transpose()?;
         Config::change(home, |config| {
             if request.id == SETTINGS {
                 config.was_reset = false;
             }
-            if let Some(known) = &mut config.known_keys {
-                known.computers.extend(id_after(COMPUTER));
-                known.kit = id_after(KIT).unwrap_or_else(|| known.kit.clone());
+            let Some(known) = &mut config.known_keys else {
+                return;
+            };
+            known.computers.extend(id_after(COMPUTER));
+            if let Some(id) = id_after(REMOVED) {
+                known.computers.remove(&id);
+            }
+            if let Some(now) = now {
+                // If a kit is valid again that was replaced, the person has to hear of it.
+                known.kits.extend(kit);
+                known.kits.retain(|kit| now.kits.contains(kit));
             }
         })?;
         Status::change(home, |status| {

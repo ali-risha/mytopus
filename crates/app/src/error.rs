@@ -136,6 +136,12 @@ impl From<StoreError> for ApiError {
             StoreError::Newer => Self::new(Code::Newer, message),
             StoreError::WrongKey => Self::new(Code::Internal, message),
             StoreError::TooLarge => Self::new(Code::TooLarge, message),
+            StoreError::TooMuch => Self::new(Code::TooLarge, message).hint(
+                "Nothing more can be saved or copied. Normal use takes many years to get there, so \
+                 somebody else could be behind it. Change the password of your storage. A new \
+                 brain can take over everything that this computer knows.",
+            ),
+            StoreError::ReadOnly => Self::new(Code::NotAllowed, message),
         }
     }
 }
@@ -238,10 +244,6 @@ impl From<SetupError> for ApiError {
             SetupError::NotLetIn => {
                 Self::new(Code::Changed, message).hint("Start again to get a new code.")
             }
-            SetupError::Twin => Self::new(Code::NotAllowed, message).hint(
-                "This happens when the data folder of Mytopus was copied or restored from a \
-                 backup. Remove this computer on another one, then add it again.",
-            ),
         }
     }
 }

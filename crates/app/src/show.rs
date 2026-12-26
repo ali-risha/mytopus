@@ -102,9 +102,7 @@ impl Show<'_> {
         let membership = &self.store.state().membership;
         match membership.members.get(id) {
             Some(member) => member.name.clone(),
-            None if *id == membership.recovery_id || membership.old_kits.contains_key(id) => {
-                "Recovery kit".into()
-            }
+            None if membership.kits.contains_key(id) => "Recovery kit".into(),
             None => "Unknown computer".into(),
         }
     }
