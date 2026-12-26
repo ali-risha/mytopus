@@ -453,7 +453,7 @@ NOT_FOR_EVERYONE = re.compile(
     re.IGNORECASE,
 )
 # These depend on a number that they don't say.
-ONE_OR_MORE = ("move.title", "server.text", "server.own.text", "known.odd.text")
+ONE_OR_MORE = ("move.title", "server.text", "server.own.text", "known.odd.text", "known.waits.text", "known.waits.look")
 
 
 def test_texts_are_plain_and_complete(lib):
