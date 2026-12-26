@@ -407,16 +407,24 @@ impl Store {
     /// The same for several changes, one after the other.
     pub fn preview_all(&self, by: &DeviceId, actions: &[Action]) -> Membership {
         let mut trial = self.trial();
-        for action in actions {
-            trial.add(by, action.clone());
-        }
+        actions.iter().for_each(|a| trial.add(by, a.clone()));
         trial.membership()
+    }
+
+    /// To look at the result after each of several changes.
+    pub(crate) fn trial(&self) -> Trial<'_> {
+        Trial {
+            store: self,
+            graph: self.graph.clone(),
+            changes: Vec::new(),
+        }
     }
 
     /// Everything that has to be signed to remove a computer with `first`. That can undo removals
     /// that this computer has signed itself, but nobody may come in again whom the person has not
-    /// named in `back`. So they are shut out once more. Sign all of it in one step, because a copy
-    /// that is made in between would give them the new keys.
+    /// named in `back`. So they are shut out once more, and nothing begins to count that they did
+    /// after the removal that is undone. Sign all of it in one step, because a copy that is made in
+    /// between would give them the new keys.
     pub fn removals(
         &self,
         signer: &DeviceId,
@@ -437,20 +445,11 @@ impl Store {
                 return actions;
             }
             for device in others {
-                let last = self.last_to_count(&device, None, &keep);
+                let last = self.last_that_counted(&device, before, &keep);
                 let action = Action::DeviceRemove { device, last };
                 trial.add(signer, action.clone());
                 actions.push(action);
             }
-        }
-    }
-
-    /// To see what would come of several changes, one after the other.
-    pub(crate) fn trial(&self) -> Trial<'_> {
-        Trial {
-            store: self,
-            graph: self.graph.clone(),
-            changes: Vec::new(),
         }
     }
 

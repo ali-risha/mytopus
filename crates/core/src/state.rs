@@ -462,7 +462,9 @@ impl State {
 /// See [`State::disputed`].
 fn disputed_in(membership: &Membership, logs: &Logs) -> BTreeMap<ItemId, BTreeSet<Digest>> {
     let mut disputed: BTreeMap<ItemId, BTreeSet<Digest>> = BTreeMap::new();
+    // What a kit signs about contents does nothing, whether it is contested or not.
     let contested = logs.iter().filter(|(id, _)| membership.is_contested(id));
+    let contested = contested.filter(|(id, _)| !membership.kits.contains_key(*id));
     let void = contested.flat_map(|(_, log)| log);
     let void = void.filter(|entry| !membership.counts(&entry.id));
     let void: HashMap<&OpId, &Action> = void.map(|e| (&e.id, &e.op.action)).collect();

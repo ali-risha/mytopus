@@ -63,6 +63,17 @@ impl<'a> Slow<'a> {
         standing
     }
 
+    /// Rule 7: what a kit signs only counts if it adds or removes a device or makes a new kit.
+    fn idle(&self) -> Set {
+        let idle = numbers(self.among).filter(|number| {
+            let action = &self.history.changes[*number].entry.op.action;
+            let is_addition = matches!(action, Action::DeviceAdd { .. });
+            let is_cut = self.history.changes[*number].is_cut;
+            self.history.author(*number).is_kit && !is_addition && !is_cut
+        });
+        idle.fold(0, |idle, number| idle | one(number))
+    }
+
     fn all_hits(&self, cuts: impl Iterator<Item = usize>) -> Set {
         cuts.fold(0, |hits, cut| hits | self.hits(cut))
     }
@@ -82,7 +93,7 @@ impl<'a> Slow<'a> {
                 }
             }
             let holding = self.cuts().filter(|cut| !has(taken_back | ignored, *cut));
-            let now = self.standing(self.all_hits(holding));
+            let now = self.standing(self.all_hits(holding)) & !self.idle();
             assert_eq!(counts & !now, 0, "something does not count any more");
             if counts == now {
                 return Verdict { counts, taken_back };

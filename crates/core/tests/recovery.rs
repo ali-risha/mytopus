@@ -739,6 +739,43 @@ fn nobody_else_comes_back_with_a_computer_that_is_in_again() {
     assert!(membership.is_out(&friend.id()) && membership.is_out(stolen.opened.store.me()));
 }
 
+/// Two computers have removed the stolen one, and only the laptop has said since when it was stolen.
+/// Now the laptop is lost, and the phone has to come back that it had removed by mistake. So nothing
+/// counts any more that the laptop did since then. The stolen computer is still out by the other
+/// removal, but that one lets everything count that the thief had written.
+#[test]
+fn nothing_more_counts_of_a_computer_that_stays_out() {
+    let remote = Memory::default();
+    let names = ["Laptop", "Phone", "Stolen", "Tablet"];
+    let ([mut laptop, phone, mut stolen, mut tablet], kit) = some_computers(&remote, names);
+    stolen.save("real");
+    stolen.sync(&remote);
+    laptop.sync(&remote);
+    let device = stolen.opened.store.me().clone();
+    let last = laptop.opened.store.heads().remove(&device).unwrap();
+    stolen.save("bait");
+    for computer in [&mut stolen, &mut laptop, &mut tablet] {
+        computer.sync(&remote);
+    }
+    remove(&mut laptop, &phone);
+    let since = Action::DeviceRemove { device, last };
+    laptop.opened.store.write(|w| w.add(since)).unwrap();
+    remove(&mut tablet, &stolen);
+    laptop.sync(&remote);
+    tablet.sync(&remote);
+    let real = BTreeSet::from(["one".into(), "real".into()]);
+    assert_eq!(tablet.texts(), real);
+
+    let new = Newcomer::new();
+    let mut recovery = new.open(&remote, &kit);
+    let gone = ids_of(&recovery, &["Laptop"]);
+    let answers = answers(&gone, &ids_of(&recovery, &["Phone"]));
+    new.try_answers(&remote, &mut recovery, &answers).unwrap();
+    let new = new.computer(recovery);
+    assert_eq!(new.names(), ["Desk", "New", "Phone", "Tablet"]);
+    assert_eq!(new.texts(), real);
+}
+
 /// The one who has shut out a computer is out for good itself. A thief could do that on purpose, so
 /// that nobody asks about this computer.
 #[test]

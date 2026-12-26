@@ -169,7 +169,6 @@ fn author_key<'a>(vault: &VaultId, graph: &'a Graph, op: &Op) -> Option<&'a Publ
         let past = graph.past_of(op.names().map(|(_, id)| id));
         author.added.iter().any(|change| past.has(*change))
     };
-    let is_allowed = !author.is_kit || op.action.is_for_kits();
     let is_fine = match &op.action {
         Action::DeviceAdd { key, .. } => key.is_valid(),
         Action::RecoverySet { key, proof, .. } => {
@@ -177,7 +176,7 @@ fn author_key<'a>(vault: &VaultId, graph: &'a Graph, op: &Op) -> Option<&'a Publ
         }
         _ => true,
     };
-    (is_brought_in && is_allowed && is_fine).then_some(&author.key)
+    (is_brought_in && is_fine).then_some(&author.key)
 }
 
 impl Taken<'_> {

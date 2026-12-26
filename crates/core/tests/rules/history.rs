@@ -333,7 +333,6 @@ pub fn any_history(random: &mut Random, size: usize) -> History {
                 false => random.some(part, 40),
             }
         };
-        let is_kit = history.signers[author].is_kit;
         let what = match random.below(100) {
             0..15 => What::Add(history.signer(false)),
             15..22 => {
@@ -368,7 +367,7 @@ pub fn any_history(random: &mut Random, size: usize) -> History {
                 };
                 What::NewKit(kit, old)
             }
-            62..85 if !is_kit => {
+            62..85 => {
                 keys += 1;
                 // Sometimes a key that was announced before.
                 What::NewKey(if random.percent(80) {
@@ -377,8 +376,7 @@ pub fn any_history(random: &mut Random, size: usize) -> History {
                     random.below(keys)
                 })
             }
-            _ if !is_kit => What::Save,
-            _ => continue,
+            _ => What::Save,
         };
         // Many have the same time, and some an older one than what they have seen.
         let at = i64::try_from(random.below(20)).unwrap();
