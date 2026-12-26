@@ -116,6 +116,8 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   other kinds are written again.
 - If more than half of all files (and more than five) vanish at once, Mytopus writes them again and tells the person,
   instead of recording deletions. If the drive with the folder is missing, it says so and changes nothing.
+- If there are more than 50,000 such files in the folder, Mytopus says so, and does nothing with the folder until there
+  are fewer.
 - Links are never followed.
 
 `~/.mytopus` holds the machine's side. `MYTOPUS_HOME` and `MYTOPUS_BRAIN` override both places.
@@ -260,8 +262,10 @@ there is a new vault key.
 
 **Recovery.** With the recovery key and access to the storage, a new computer unwraps the vault keys and opens
 `brain.age`, the genesis record. It checks every signature, and that this recovery key belongs to the vault and was not
-replaced. Then it adds itself. It has nothing to compare with, so the storage could show it an older state: see
-[Security](security.md#if-somebody-had-your-old-recovery-kit).
+replaced. So far, nothing has changed in the storage. Now the person says for each device whether they still have it.
+The new computer removes the lost ones and adds itself, and signs both with the recovery key. Only then is there a new
+vault key, so a lost device never gets it. The new computer has nothing to compare with, so the storage could show it an
+older state: see [Security](security.md#if-somebody-had-your-old-recovery-kit).
 
 ## Storage
 
@@ -288,8 +292,9 @@ The provider could hold back files. Every change says which changes of other dev
 gaps and says which device's changes are missing. It cannot notice the newest changes if nobody else has seen them, and
 there is no such check for chats. The provider cannot change or invent anything, because every change is signed.
 
-A change is applied only when everything it depends on has arrived. If files are deleted in the storage, any device that
-still has the changes writes them again.
+A change is applied only when everything it depends on has arrived. If files are deleted or damaged in the storage, any
+device that still has what was in them writes it again. If a content is damaged on a device, it comes back from the
+storage.
 
 ## Chats
 
@@ -329,10 +334,19 @@ Each computer asks for its logins once.
 
 ## The page in the browser
 
-On a computer without the desktop app, `mytopus ui` shows the same screens in a browser. It listens on `127.0.0.1` only,
-at a random port. Every request for data needs a random password, which is in the address after the `#`, and has to come
-from the page itself. The program needs a real terminal, and refuses to start if it finds the signs of a known agent in
-its environment.
+On a computer without the desktop app, `mytopus ui` shows the same screens in a browser. No other computer can connect
+to it. But other people can have an account on the same one, so this alone is not enough:
+
+- The address is new with each start: a random one that begins with `127.`, or a random name below `localhost`, and a
+  random port.
+- The part of it after the `#`, which browsers don't send, has a code. It works once, and only for two minutes. The page
+  and the program both make the same key out of it. Neither the code nor the key is ever sent.
+- Every request and every answer proves with an HMAC that its sender knows this key. So nobody else can use the page,
+  and if somebody else answers at this address, the page stops. Requests from other web pages are refused.
+- On a Mac and on Linux, everybody on the computer can see how a program was started. So the browser gets a small file
+  in the personal folder instead of the address. Only the person can read it, and it is gone as soon as the page is open.
+
+The program needs a real terminal, and refuses to start if it finds the signs of a known agent in its environment.
 
 The desktop app opens no port at all.
 

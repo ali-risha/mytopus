@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{DeviceId, ItemId, OpId};
 use mytopus_core::keys::{SecretKey, VaultKey};
@@ -560,10 +561,14 @@ fn missing_changes_are_noticed() {
         let op = s.read().unwrap();
         op.dev != from_0 || op.seq <= known
     });
+    let useless = Blob::new(b"nobody asks for this".to_vec());
+    incoming.blobs.insert(useless.digest(), useless.clone());
     let report = world.devices[2].store.ingest(incoming).unwrap();
     assert_eq!(report.added, 0);
     assert_eq!(report.missing, BTreeSet::from([from_0]));
-    assert!(!report.left.ops.is_empty());
+    // The change of device 1 is kept together with its content, and nothing else.
+    assert_eq!((report.left.ops.len(), report.left.blobs.len()), (1, 1));
+    assert!(!report.left.blobs.contains_key(&useless.digest()));
     assert_eq!(world.devices[2].text(&item), None);
     world.send(1, 2);
     assert_eq!(world.devices[2].text(&item).as_deref(), Some("two"));

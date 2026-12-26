@@ -4,7 +4,7 @@
 //! Changes are only ever added at the end of a file, one file per device. Whoever writes holds
 //! the lock. Reading needs no lock.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use crate::body::Body;
 use crate::files;
 use crate::ids::{DeviceId, Digest, OpId, VaultId};
 use crate::keys::{PublicKey, SecretKey};
-use crate::op::{Action, FORMAT, Genesis, Op, OpError, Signed, SignedGenesis};
+use crate::op::{Action, FORMAT, Genesis, MAX_TIME, Op, OpError, Signed, SignedGenesis};
 use crate::state::{Contents, Entry, Logs, Membership, State, Trust};
 
 const LOCK_WAIT: Duration = Duration::from_secs(20);
@@ -60,9 +60,9 @@ impl<T> At<T> for io::Result<T> {
 
 /// Milliseconds since 1970.
 pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    let ms = time.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(MAX_TIME));
+    ms.min(MAX_TIME)
 }
 
 /// Held while writing. Other programs wait until it is dropped.
@@ -334,10 +334,11 @@ impl Store {
     fn read_log(&mut self, device: &DeviceId) -> Result<bool, StoreError> {
         let path = self.log_file(device);
         let from = self.read.get(device).copied().unwrap_or(0);
-        let Some((text, end)) = read_new_lines(&path, from).at(&path)? else {
+        let Some((lines, end)) = read_new_lines(&path, from).at(&path)? else {
             return Ok(false);
         };
         let damaged = || StoreError::Damaged(path.clone());
+        let text = String::from_utf8(lines).map_err(|_| damaged())?;
         for line in text.lines() {
             let signed: Signed = serde_json::from_str(line).map_err(|_| damaged())?;
             let op = signed.read().map_err(|e| match e {
@@ -388,29 +389,45 @@ impl Store {
         self.erase_forgotten()
     }
 
-    /// Write changes that were already checked.
+    /// Write changes that were already checked. If one file can't be written, the changes that
+    /// reached the others still count, because they are on the disk now.
     fn append(&mut self, ops: Vec<(Signed, Entry)>) -> Result<(), StoreError> {
         if ops.is_empty() {
             return Ok(());
         }
-        let mut lines: BTreeMap<DeviceId, String> = BTreeMap::new();
-        for (signed, entry) in &ops {
-            let text = lines.entry(entry.op.dev.clone()).or_default();
-            text.push_str(&serde_json::to_string(signed).expect("a change is valid JSON"));
-            text.push('\n');
-        }
-        for (device, lines) in &lines {
-            let path = self.log_file(device);
-            files::append_lines(&path, lines).at(&path)?;
-            let len = fs::metadata(&path).at(&path)?.len();
-            self.read.insert(device.clone(), len);
-        }
+        let mut by_device: BTreeMap<DeviceId, Vec<(Signed, Entry)>> = BTreeMap::new();
         for (signed, entry) in ops {
-            let device = entry.op.dev.clone();
-            self.logs.entry(device.clone()).or_default().push(entry);
-            self.signed.entry(device).or_default().push(signed);
+            let device = by_device.entry(entry.op.dev.clone()).or_default();
+            device.push((signed, entry));
         }
+        let mut changes = by_device.into_iter();
+        let result = changes.try_for_each(|(device, ops)| self.append_log(device, ops));
         self.recompute();
+        result
+    }
+
+    /// Write changes of one device. What is known about its file only changes when all of them are
+    /// in it. After an error, [`Self::refresh`] reads what got there.
+    fn append_log(
+        &mut self,
+        device: DeviceId,
+        ops: Vec<(Signed, Entry)>,
+    ) -> Result<(), StoreError> {
+        let mut lines = String::new();
+        for (signed, _) in &ops {
+            lines.push_str(&serde_json::to_string(signed).expect("a change is valid JSON"));
+            lines.push('\n');
+        }
+        let path = self.log_file(&device);
+        files::append_lines(&path, &lines).at(&path)?;
+        let len = fs::metadata(&path).at(&path)?.len();
+        let log = self.logs.entry(device.clone()).or_default();
+        let signed_log = self.signed.entry(device.clone()).or_default();
+        for (signed, entry) in ops {
+            log.push(entry);
+            signed_log.push(signed);
+        }
+        self.read.insert(device, len);
         Ok(())
     }
 
@@ -421,15 +438,30 @@ impl Store {
         for item in self.state.items.values().filter(|i| i.forgotten) {
             for digest in item.versions.iter().filter_map(|v| v.body.as_ref()) {
                 if let Some(body) = self.blobs.body(digest) {
-                    gone.extend(body.files.values().map(|f| f.blob.clone()));
+                    gone.extend(files_of(&body));
                 }
             }
         }
         let blob_dir = Self::vault_dir(&self.dir).join("blobs");
-        if gone.iter().any(|d| self.blobs.has(d)) {
-            self.blobs.erase(&gone).at(&blob_dir)?;
-        }
+        self.blobs.erase(&gone).at(&blob_dir)?;
         Ok(())
+    }
+
+    /// The contents that changes point to, each text followed by its files, without what was
+    /// erased. The files of a text that is not here are not known.
+    pub(crate) fn contents(&self) -> Vec<Digest> {
+        let mut known = HashSet::new();
+        let mut contents = Vec::new();
+        for text in bodies_of(self.entries()) {
+            let body = self.blobs.body(&text);
+            let files = body.map(|body| files_of(&body)).unwrap_or_default();
+            for digest in std::iter::once(text).chain(files) {
+                if !self.state.erased.contains(&digest) && known.insert(digest.clone()) {
+                    contents.push(digest);
+                }
+            }
+        }
+        contents
     }
 
     /// Take in changes from the storage. Every signature is checked, and a change is only used
@@ -534,6 +566,7 @@ impl Store {
         }
         let height = |device: &DeviceId| logs.get(device).map_or(0, |l| l.len() as u64);
         let cut = |device: &DeviceId| cut(&membership, device);
+        let mut wanted_later = Vec::new();
         for (device, mut changes) in open {
             if let Some(cut) = cut(&device)
                 && !changes.split_off(&(cut + 1)).is_empty()
@@ -552,16 +585,20 @@ impl Store {
                     report.missing.insert(other.clone());
                 }
             }
+            wanted_later.extend(bodies_of(changes.values().map(|(_, entry)| entry)));
             let waiting = changes.into_values().map(|(signed, _)| signed);
             report.left.ops.extend(waiting);
         }
 
         report.added = accepted.len();
         let mut blobs = incoming.blobs;
-        let useful = self.useful_blobs(&accepted, &mut blobs);
-        if !report.left.ops.is_empty() {
-            report.left.blobs = blobs;
-        }
+        blobs.retain(|digest, blob| blob.digest() == *digest);
+        let new = accepted.iter().map(|(_, entry)| entry);
+        let wanted = bodies_of(self.entries().chain(new)).collect();
+        let useful = self.take_out(wanted, &mut blobs);
+        // Nothing else is kept in the memory. What nobody asks for could be very much.
+        let later = self.take_out(wanted_later, &mut blobs);
+        report.left.blobs = later.into_iter().map(|b| (b.digest(), b)).collect();
         self.commit(useful, accepted)?;
         Ok(report)
     }
@@ -585,31 +622,14 @@ impl Store {
             .collect()
     }
 
-    /// Take out the contents that accepted changes, or changes we already had, are waiting for.
-    fn useful_blobs(
-        &self,
-        accepted: &[(Signed, Entry)],
-        blobs: &mut HashMap<Digest, Blob>,
-    ) -> Vec<Blob> {
-        blobs.retain(|digest, blob| blob.digest() == *digest);
-        let mut wanted: Vec<Digest> = accepted
-            .iter()
-            .map(|(_, e)| e)
-            .chain(self.entries())
-            .filter_map(|e| match &e.op.action {
-                Action::Put { body, .. } => Some(body.clone()),
-                _ => None,
-            })
-            .collect();
+    /// Take out the contents that are wanted, and the files that belong to them.
+    fn take_out(&self, mut wanted: Vec<Digest>, blobs: &mut HashMap<Digest, Blob>) -> Vec<Blob> {
         let mut useful = Vec::new();
         let mut done = BTreeSet::new();
         while let Some(digest) = wanted.pop() {
             if !done.insert(digest.clone()) {
                 continue;
             }
-            let files_of = |body: &Body| -> Vec<Digest> {
-                body.files.values().map(|f| f.blob.clone()).collect()
-            };
             if let Some(blob) = blobs.remove(&digest) {
                 if let Ok(body) = serde_json::from_slice::<Body>(&blob.data) {
                     wanted.extend(files_of(&body));
@@ -629,6 +649,19 @@ impl Contents for Store {
     fn body(&self, digest: &Digest) -> Option<Arc<Body>> {
         self.blobs.body(digest)
     }
+}
+
+/// The contents that changes point to.
+fn bodies_of<'a>(changes: impl Iterator<Item = &'a Entry>) -> impl Iterator<Item = Digest> {
+    changes.filter_map(|entry| match &entry.op.action {
+        Action::Put { body, .. } => Some(body.clone()),
+        _ => None,
+    })
+}
+
+/// The files that belong to a text.
+fn files_of(body: &Body) -> Vec<Digest> {
+    body.files.values().map(|file| file.blob.clone()).collect()
 }
 
 /// Collects changes while the lock is held.
@@ -687,13 +720,14 @@ impl Writer<'_> {
             seen.insert(entry.op.dev.clone(), entry.op.seq);
         }
         seen.remove(&dev);
+        // Always later than the previous one, even if the clock was set back.
+        let next = last.map_or(0, |e| e.op.at + 1);
         let op = Op {
             v: FORMAT,
             seq,
             prev: last.map(|e| e.id.clone()),
             seen,
-            // Always later than the previous one, even if the clock was set back.
-            at: last.map_or(i64::MIN, |e| e.op.at + 1).max(store.now()),
+            at: next.max(store.now()).min(MAX_TIME),
             dev,
             action,
         };

@@ -8,7 +8,7 @@ use mytopus_core::items::Who;
 use mytopus_core::spaces::{ChatMode, PERSONAL, SpaceDraft};
 use serde::{Deserialize, Serialize};
 
-use crate::config::Config;
+use crate::config::{Config, real_path};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{NewId, all_items};
 use crate::show::kind_name;
@@ -75,7 +75,11 @@ fn read_folders(folders: &[String], id: Option<&str>, config: &Config) -> Answer
             );
         }
         let path: PathBuf = path.components().collect();
-        let owner = config.folders.iter().find(|(p, _)| **p == path);
+        let real = real_path(&path).unwrap_or_else(|| path.clone());
+        let owner = config.folders.iter().find(|(known, _)| {
+            let known_real = config.real_folders.get(*known).unwrap_or(known);
+            **known == path || *known_real == real
+        });
         if let Some((_, owner)) = owner.filter(|(_, owner)| Some(owner.as_str()) != id) {
             return Err(ApiError::new(
                 Code::Exists,
@@ -149,11 +153,7 @@ impl Inner {
             Ok(brain.store.save_space(&Who::Person, draft)?)
         })?;
         if let Some(folders) = folders {
-            Config::change(home, |config| {
-                config.folders.retain(|_, area| *area != id);
-                let own = folders.into_iter().map(|path| (path, id.clone()));
-                config.folders.extend(own);
-            })?;
+            Config::change(home, |config| config.set_folders(&id, folders))?;
         }
         self.signal.changed();
         Ok(NewId { id })
@@ -184,7 +184,7 @@ impl Inner {
                     *area = to.to_owned();
                 }
             }
-            None => config.folders.retain(|_, area| *area != request.id),
+            None => config.set_folders(&request.id, Vec::new()),
         })?;
         Ok(())
     }

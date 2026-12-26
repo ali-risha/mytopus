@@ -121,6 +121,69 @@ fn an_agent_starts_with_what_the_others_know() {
     assert_eq!(elsewhere.start_note().unwrap(), "");
 }
 
+fn link(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "mklink", "/J"]).arg(link).arg(target);
+        assert!(command.output().unwrap().status.success());
+    }
+}
+
+/// On a Mac, even the folders for temporary files are behind a link. If Mytopus took such a folder
+/// for another one, notes about the work would be visible to agents that may not see them.
+#[test]
+fn a_folder_is_the_same_by_each_of_its_names() {
+    let pc = Computer::ready("Desk");
+    pc.connect(&Computer::all_options());
+    let path = |name: &str| {
+        pc.dir
+            .path()
+            .join(name.replace('/', std::path::MAIN_SEPARATOR_STR))
+    };
+    std::fs::create_dir_all(path("disk/site/src")).unwrap();
+    link(&path("disk/site"), &path("work"));
+    std::fs::create_dir(path("other")).unwrap();
+    link(&path("disk"), &path("other/disk"));
+    let area = |folder: &str| {
+        let session = pc.app.session(AGENT, None, None);
+        let start = call(&session, "start", json!({"folder": path(folder)}));
+        start.contains("This work belongs to the area work")
+    };
+    let all = ["work", "work/src", "disk/site", "disk/site/src"];
+    let through_two = ["other/disk/site/src"];
+
+    // The person names the link, or the folder itself.
+    for named in ["work", "disk/site"] {
+        let request = json!({"title": "Work", "folders": [path(named)], "agents": [AGENT]});
+        let id = pc.ask("areas.save", request)["id"].clone();
+        for folder in all.iter().chain(&through_two) {
+            assert!(area(folder), "{folder} is in {named}");
+        }
+        assert!(!area("disk") && !area("other"));
+        // It can't belong to two areas, whatever it is called.
+        for other in ["work", "disk/site"] {
+            let request = json!({"title": "Play", "folders": [path(other)]});
+            assert_eq!(pc.fail("areas.save", request).code, Code::Exists);
+        }
+        let shown = pc.ask("areas.list", json!({}))["areas"][1]["folders"].clone();
+        assert_eq!(shown, json!([path(named)]));
+        pc.ask("areas.delete", json!({"id": id}));
+        assert!(!area("work"));
+    }
+
+    // A link in one area that leads to another one belongs to the place it leads to.
+    let areas = [("Outside", "other"), ("Work", "disk/site")];
+    for (title, folder) in areas {
+        let request = json!({"title": title, "folders": [path(folder)], "agents": [AGENT]});
+        pc.ask("areas.save", request);
+    }
+    assert!(area("other/disk/site"));
+    assert!(!area("other/disk") && !area("other"));
+}
+
 #[test]
 fn two_agents_never_do_the_same_task() {
     let pc = Computer::ready("Desk");
