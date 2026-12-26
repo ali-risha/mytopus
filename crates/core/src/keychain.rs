@@ -8,7 +8,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::files;
-use crate::ids::{Digest, hex};
+use crate::ids::{KeyId, hex};
 
 const SERVICE: &str = "mytopus";
 const MAX_SECRET: u64 = 16 << 10;
@@ -122,7 +122,7 @@ struct FileKeychain {
 impl FileKeychain {
     fn path(&self, name: &str) -> PathBuf {
         // A hash, so that any name is a safe file name.
-        self.folder.join(Digest::of(b"mytopus/secret-name", name.as_bytes()).as_str())
+        self.folder.join(KeyId::of(name.as_bytes()).as_str())
     }
 }
 
@@ -169,8 +169,20 @@ mod tests {
         keychain.set("a/b", "two").unwrap();
         keychain.set("../../c", "three").unwrap();
         assert_eq!(keychain.get("a/b").unwrap().unwrap().as_str(), "two");
-        assert_eq!(in_file(dir.path()).get("../../c").unwrap().unwrap().as_str(), "three");
-        assert_eq!(std::fs::read_dir(dir.path().join("secrets")).unwrap().count(), 2);
+        assert_eq!(
+            in_file(dir.path())
+                .get("../../c")
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "three"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("secrets"))
+                .unwrap()
+                .count(),
+            2
+        );
         keychain.delete("a/b").unwrap();
         keychain.delete("a/b").unwrap();
         assert!(keychain.get("a/b").unwrap().is_none());

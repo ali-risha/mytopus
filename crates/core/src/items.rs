@@ -1,0 +1,1138 @@
+//! What people and agents can do with the things in the brain.
+//!
+//! All rules about who may see and change what are here and in `spaces.rs`. The app, the
+//! commands and the tools of the agents all go through these functions, so they can't differ.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use thiserror::Error;
+
+use crate::body::{Author, Body, FileRef, How, merge};
+use crate::ids::{DeviceId, Digest, ItemId, OpId};
+use crate::names::{check_rel_path, same_file_name, slug};
+use crate::op::{Action, Kind};
+use crate::screen::screen;
+use crate::spaces::{Space, body_of};
+use crate::state::{Contents, Item, Version};
+use crate::store::{Store, StoreError, Writer};
+
+/// Longest title, in characters.
+pub const MAX_NAME: usize = 200;
+/// Longest text of one item, in bytes.
+pub const MAX_TEXT: usize = 200_000;
+pub const MAX_FILES: usize = 300;
+/// All files of one item together, in bytes.
+pub const MAX_FILES_TOTAL: usize = 20 << 20;
+const MAX_FIELDS: usize = 100;
+const MAX_FIELD: usize = 10_000;
+const MAX_TAGS: usize = 30;
+
+#[derive(Debug, Error)]
+pub enum BrainError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("This was not found. It may have been deleted in the meantime.")]
+    NotFound,
+    #[error("This area does not exist, or it is not open to this agent.")]
+    NoArea,
+    #[error("Only the person can do this, in the Mytopus app.")]
+    PersonOnly,
+    #[error("This looks like it contains {0}. Mytopus does not keep passwords and keys.")]
+    Secret(String),
+    #[error("{0}")]
+    TooLarge(String),
+    #[error("This was changed by somebody else in the meantime.")]
+    Changed,
+    #[error("There is already something with this name.")]
+    Exists(Option<ItemId>),
+    #[error("It was changed again afterwards, so this one change can't be taken back alone.")]
+    ChangedAgain,
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// Who wants to do something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Who {
+    /// The person, in the app or in a terminal.
+    Person,
+    /// An agent, with its own id for the current chat.
+    Agent { id: String, session: String },
+    /// Something the person picked from what an agent already knew.
+    Import { agent: String },
+    /// Somebody changed a file in the brain folder. That can be the person or a program.
+    Folder,
+}
+
+impl Who {
+    pub fn author(&self) -> Author {
+        match self {
+            Self::Person => Author::person(),
+            Self::Agent { id, session } => Author::agent(id, Some(session)),
+            Self::Import { agent } => Author::import(agent),
+            Self::Folder => Author {
+                how: How::Folder,
+                agent: None,
+                session: None,
+            },
+        }
+    }
+
+    /// Whether the person has seen and wanted exactly this.
+    fn approves(&self) -> bool {
+        matches!(self, Self::Person | Self::Import { .. })
+    }
+
+    fn may_see(&self, space: Option<&Space>) -> bool {
+        match self {
+            Self::Agent { id, .. } => space.is_some_and(|s| s.open_to(id)),
+            _ => true,
+        }
+    }
+}
+
+/// One thing as it is now.
+#[derive(Debug, Clone)]
+pub struct View {
+    pub id: ItemId,
+    pub kind: Kind,
+    pub body: Arc<Body>,
+    /// The versions this stands for.
+    pub heads: Vec<OpId>,
+    pub at: i64,
+    pub dev: DeviceId,
+    /// Versions that don't fit together, newest last. Empty if there is nothing to decide.
+    pub conflict: Vec<OpId>,
+}
+
+/// A version that waits for the person.
+#[derive(Debug, Clone)]
+pub struct Waiting {
+    pub id: ItemId,
+    pub kind: Kind,
+    pub version: OpId,
+    pub at: i64,
+    pub dev: DeviceId,
+    pub body: Arc<Body>,
+    /// What is used at the moment. `None` if this would be new.
+    pub now: Option<Arc<Body>>,
+    /// Plain sentences that say what looks odd.
+    pub reasons: Vec<String>,
+}
+
+/// A new thing, or a new version of one.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    /// `None` makes a new one.
+    pub item: Option<ItemId>,
+    pub kind: Kind,
+    pub space: String,
+    pub name: String,
+    pub text: String,
+    /// `None` leaves the tags as they are.
+    pub tags: Option<BTreeSet<String>>,
+    /// Files to add or replace. `None` removes one. Files that are not named stay.
+    pub files: BTreeMap<String, Option<Vec<u8>>>,
+    /// Values to set. `None` removes one. Values that are not named stay.
+    pub fields: BTreeMap<String, Option<String>>,
+    /// The versions the writer has seen. If others are current now, nothing is saved.
+    pub heads: Option<Vec<OpId>>,
+    /// The person wants to keep it although it looks like it has a password in it.
+    pub even_if_secret: bool,
+}
+
+impl Draft {
+    pub fn new(kind: Kind, space: &str, name: &str, text: &str) -> Self {
+        Self {
+            item: None,
+            kind,
+            space: space.to_owned(),
+            name: name.to_owned(),
+            text: text.to_owned(),
+            tags: None,
+            files: BTreeMap::new(),
+            fields: BTreeMap::new(),
+            heads: None,
+            even_if_secret: false,
+        }
+    }
+
+    /// Change only some parts of an existing thing.
+    pub fn of(view: &View) -> Self {
+        Self {
+            item: Some(view.id.clone()),
+            heads: Some(view.heads.clone()),
+            ..Self::new(
+                view.kind,
+                &view.body.space,
+                &view.body.name,
+                &view.body.text,
+            )
+        }
+    }
+}
+
+/// What became of a [`Draft`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub id: ItemId,
+    /// `None` if there was nothing new in it.
+    pub version: Option<OpId>,
+    /// It is only used after the person has said yes.
+    pub waiting: bool,
+    pub reasons: Vec<String>,
+}
+
+/// One entry of the list of what happened.
+#[derive(Debug, Clone)]
+pub struct Happened {
+    pub id: ItemId,
+    pub kind: Kind,
+    pub version: OpId,
+    pub at: i64,
+    pub dev: DeviceId,
+    pub by: Author,
+    pub space: String,
+    pub name: String,
+    pub what: What,
+    pub waiting: bool,
+    pub rejected: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    Created,
+    Changed,
+    Deleted,
+}
+
+/// One version next to the one before it. `None` stands for a deletion, or for nothing yet.
+#[derive(Debug, Clone)]
+pub struct Step {
+    pub after: Option<Arc<Body>>,
+    pub before: Option<Arc<Body>>,
+}
+
+/// Something that could not be taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub id: ItemId,
+    pub name: String,
+}
+
+/// Kinds where the name is what identifies a thing inside an area.
+fn named(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Skill | Kind::Tool | Kind::AgentFile | Kind::Instruction | Kind::Space
+    )
+}
+
+/// Agents may remove these by themselves. It can be undone.
+fn agent_may_delete(kind: Kind) -> bool {
+    matches!(kind, Kind::Fact | Kind::Task | Kind::Handoff)
+}
+
+/// Compare texts without caring about spaces and upper or lower case.
+fn same_words(a: &str, b: &str) -> bool {
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    a.len().abs_diff(b.len()) <= a.len().max(b.len()) / 2 + 16 && words(a) == words(b)
+}
+
+/// Bring a title into one line. Without one, the beginning of the text is used.
+fn clean_name(name: &str, text: &str) -> String {
+    let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = line(name);
+    if !name.is_empty() {
+        return name;
+    }
+    let first = text
+        .lines()
+        .map(|l| line(l.trim_start_matches(['#', '-', '*', '>', ' '])))
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    match first.char_indices().nth(70) {
+        Some((cut, _)) => format!("{}…", first[..cut].trim_end()),
+        None => first,
+    }
+}
+
+impl Draft {
+    /// Check sizes, names and contents. Returns plain sentences about what looks odd.
+    fn check(&mut self, who: &Who) -> Result<Vec<String>, BrainError> {
+        let too_large = |what: &str| Err(BrainError::TooLarge(what.to_owned()));
+        if self.text.len() > MAX_TEXT {
+            return too_large("This text is too long to be kept in one piece.");
+        }
+        if self.files.len() > MAX_FILES
+            || self.files.values().flatten().map(Vec::len).sum::<usize>() > MAX_FILES_TOTAL
+        {
+            return too_large("These files are too large, or there are too many of them.");
+        }
+        if self.fields.len() > MAX_FIELDS
+            || self
+                .fields
+                .iter()
+                .any(|(k, v)| k.len() + v.as_ref().map_or(0, String::len) > MAX_FIELD)
+            || self
+                .tags
+                .as_ref()
+                .is_some_and(|t| t.len() > MAX_TAGS || t.iter().any(|t| t.len() > MAX_NAME))
+        {
+            return too_large("There are too many details in this.");
+        }
+        self.name = clean_name(&self.name, &self.text);
+        if self.name.is_empty() {
+            return Err(BrainError::Invalid(
+                "Please write something first. This is empty.".into(),
+            ));
+        }
+        if self.name.chars().count() > MAX_NAME {
+            return too_large("This title is too long. Please use a shorter one.");
+        }
+        if self.kind == Kind::Skill
+            && (check_rel_path(&self.name).is_err() || self.name.contains('/'))
+        {
+            self.name = slug(&self.name);
+        }
+        for path in self.files.keys() {
+            check_rel_path(path)
+                .map_err(|e| BrainError::Invalid(format!("{path} can't be used: {e}")))?;
+            let twins = self.files.keys().filter(|p| same_file_name(p, path));
+            if twins.count() > 1 {
+                return Err(BrainError::Invalid(format!(
+                    "There are two files with the name {path}."
+                )));
+            }
+        }
+
+        let mut reasons = Vec::new();
+        let mut look = |text: &str| -> Result<String, BrainError> {
+            let result = screen(text);
+            if let Some(secret) = result.secret
+                && !(self.even_if_secret && *who == Who::Person)
+            {
+                return Err(BrainError::Secret(secret));
+            }
+            for reason in result.reasons {
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+            Ok(result.text)
+        };
+        self.name = look(&self.name)?;
+        self.text = look(&self.text)?;
+        for tag in self.tags.iter().flatten() {
+            look(tag)?;
+        }
+        for (key, value) in &self.fields {
+            look(key)?;
+            look(value.as_deref().unwrap_or_default())?;
+        }
+        for data in self.files.values().flatten() {
+            if let Ok(text) = std::str::from_utf8(data) {
+                look(text)?;
+            }
+        }
+        Ok(reasons)
+    }
+}
+
+impl Store {
+    /// One thing as this agent or person sees it.
+    pub fn view(&self, who: &Who, id: &ItemId) -> Option<View> {
+        self.view_item(&self.spaces(), who, self.state().items.get(id)?)
+    }
+
+    /// Everything this agent or person may see, newest first.
+    pub fn views(&self, who: &Who) -> Vec<View> {
+        let spaces = self.spaces();
+        let items = self.state().items.values();
+        let mut views: Vec<View> = items
+            .filter_map(|item| self.view_item(&spaces, who, item))
+            .collect();
+        views.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        views
+    }
+
+    fn view_item(&self, spaces: &BTreeMap<String, Space>, who: &Who, item: &Item) -> Option<View> {
+        if item.kind == Kind::Unknown {
+            return None;
+        }
+        let current = item.current(self)?;
+        let visible = match who {
+            Who::Agent { id, .. } => {
+                let concerns = match item.kind {
+                    Kind::Space => false,
+                    Kind::AgentFile => current.body.field("agent") == Some(id),
+                    _ => true,
+                };
+                concerns && who.may_see(spaces.get(&current.body.space))
+            }
+            _ => true,
+        };
+        visible.then(|| View {
+            id: item.id.clone(),
+            kind: item.kind,
+            body: current.body,
+            heads: current.heads,
+            at: current.at,
+            dev: current.dev,
+            conflict: current.conflict,
+        })
+    }
+
+    /// Everything that waits for the person, oldest first.
+    pub fn waiting(&self) -> Vec<Waiting> {
+        let mut list = Vec::new();
+        for item in self.state().items.values() {
+            if item.kind == Kind::Unknown {
+                continue;
+            }
+            for version in item.waiting() {
+                let Some(body) = body_of(self, version.body.as_ref()) else {
+                    continue;
+                };
+                let mut reasons = screen(&body.name).reasons;
+                for text in [&body.text].into_iter().chain(body.fields.values()) {
+                    reasons.extend(screen(text).reasons);
+                }
+                for file in body.files.values() {
+                    let blob = self.blobs().get(&file.blob).ok().flatten();
+                    if let Some(text) = blob.and_then(|b| String::from_utf8(b.data).ok()) {
+                        reasons.extend(screen(&text).reasons);
+                    }
+                }
+                reasons.sort();
+                reasons.dedup();
+                list.push(Waiting {
+                    id: item.id.clone(),
+                    kind: item.kind,
+                    version: version.op.clone(),
+                    at: version.at,
+                    dev: version.dev.clone(),
+                    body,
+                    now: item.current(self).map(|c| c.body),
+                    reasons,
+                });
+            }
+        }
+        list.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.version.cmp(&b.version)));
+        list
+    }
+
+    /// How many decisions the person has to make.
+    pub fn open_decisions(&self) -> usize {
+        self.state()
+            .items
+            .values()
+            .filter(|i| i.kind != Kind::Unknown)
+            .map(|i| {
+                let conflict = i.current(self).is_some_and(|c| !c.conflict.is_empty());
+                i.waiting().len() + usize::from(conflict)
+            })
+            .sum()
+    }
+
+    /// Things the person deleted and can still bring back, newest first.
+    pub fn deleted(&self) -> Vec<View> {
+        let mut views: Vec<View> = self
+            .state()
+            .items
+            .values()
+            .filter(|i| i.kind != Kind::Unknown && !i.forgotten && i.waiting().is_empty())
+            .filter_map(|item| {
+                let tips = item.tips();
+                let last = item.version(tips.last()?)?;
+                if last.body.is_some() || item.current(self).is_some() {
+                    return None;
+                }
+                Some(View {
+                    id: item.id.clone(),
+                    kind: item.kind,
+                    body: self.before(item, last)?,
+                    heads: tips,
+                    at: last.at,
+                    dev: last.dev.clone(),
+                    conflict: Vec::new(),
+                })
+            })
+            .collect();
+        views.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        views
+    }
+
+    /// Everything that happened, newest first.
+    pub fn happened(&self) -> Vec<Happened> {
+        let mut list = Vec::new();
+        for item in self.state().items.values() {
+            if item.forgotten || item.kind == Kind::Unknown {
+                continue;
+            }
+            for version in &item.versions {
+                let before = self.before(item, version);
+                let (body, what) = match (&version.body, &before) {
+                    (Some(_), None) => (body_of(self, version.body.as_ref()), What::Created),
+                    (Some(_), Some(_)) => (body_of(self, version.body.as_ref()), What::Changed),
+                    (None, _) => (before.clone(), What::Deleted),
+                };
+                let Some(body) = body else { continue };
+                list.push(Happened {
+                    id: item.id.clone(),
+                    kind: item.kind,
+                    version: version.op.clone(),
+                    at: version.at,
+                    dev: version.dev.clone(),
+                    by: version
+                        .deleted_by
+                        .clone()
+                        .unwrap_or_else(|| body.by.clone()),
+                    space: body.space.clone(),
+                    name: body.name.clone(),
+                    what,
+                    waiting: version.waiting,
+                    rejected: version.rejected,
+                });
+            }
+        }
+        list.sort_by(|a, b| {
+            b.at.cmp(&a.at)
+                .then_with(|| b.version.as_str().cmp(a.version.as_str()))
+        });
+        list
+    }
+
+    /// The content just before a version was made.
+    fn before(&self, item: &Item, version: &Version) -> Option<Arc<Body>> {
+        let newest = version
+            .parents
+            .iter()
+            .map(|i| &item.versions[*i])
+            .next_back()?;
+        body_of(self, newest.body.as_ref())
+    }
+
+    /// The content of one version and the content before it.
+    pub fn step(&self, id: &ItemId, op: &OpId) -> Option<Step> {
+        let item = self.state().items.get(id)?;
+        let version = item.version(op)?;
+        Some(Step {
+            after: body_of(self, version.body.as_ref()),
+            before: self.before(item, version),
+        })
+    }
+
+    /// A thing of a named kind, also if it is still waiting for the person.
+    pub fn find_named(&self, kind: Kind, space: &str, name: &str) -> Option<ItemId> {
+        let fits = |body: &Body| body.space == space && same_file_name(&body.name, name);
+        self.state()
+            .items
+            .values()
+            .filter(|i| i.kind == kind && !i.forgotten)
+            .find(|item| {
+                item.current(self).is_some_and(|c| fits(&c.body))
+                    || item
+                        .waiting()
+                        .iter()
+                        .any(|v| body_of(self, v.body.as_ref()).is_some_and(|b| fits(&b)))
+            })
+            .map(|i| i.id.clone())
+    }
+
+    /// Save something new, or a new version.
+    pub fn save(&mut self, who: &Who, mut draft: Draft) -> Result<Saved, BrainError> {
+        if draft.kind == Kind::Unknown || (draft.kind == Kind::Space && *who != Who::Person) {
+            return Err(BrainError::PersonOnly);
+        }
+        let reasons = draft.check(who)?;
+        self.write(|w| write_draft(w, who, draft, reasons))
+    }
+
+    /// Delete things. This can be undone.
+    pub fn delete(&mut self, who: &Who, ids: &[ItemId]) -> Result<(), BrainError> {
+        self.write(|w| {
+            for id in ids {
+                let store = w.store();
+                let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+                let (kind, tips) = (item.kind, item.tips());
+                let waiting: Vec<OpId> = item.waiting().iter().map(|v| v.op.clone()).collect();
+                let view = store.view(who, id);
+                if matches!(who, Who::Agent { .. }) {
+                    if view.is_none() {
+                        return Err(BrainError::NotFound);
+                    }
+                    if !agent_may_delete(kind) {
+                        return Err(BrainError::PersonOnly);
+                    }
+                } else {
+                    for op in waiting {
+                        w.add(Action::Reject {
+                            item: id.clone(),
+                            op,
+                        })?;
+                    }
+                }
+                if view.is_some() {
+                    w.add(Action::Delete {
+                        item: id.clone(),
+                        kind,
+                        parents: tips,
+                        by: who.author(),
+                    })?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Bring deleted things back as they were.
+    pub fn restore(&mut self, who: &Who, ids: &[ItemId]) -> Result<(), BrainError> {
+        self.write(|w| {
+            for id in ids {
+                let store = w.store();
+                let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+                if item.forgotten {
+                    return Err(BrainError::NotFound);
+                }
+                if item.current(store).is_some() {
+                    continue;
+                }
+                let tips = item.tips();
+                let last = tips.last().and_then(|op| item.version(op));
+                let body = last
+                    .and_then(|v| store.before(item, v))
+                    .ok_or(BrainError::NotFound)?;
+                put(w, who, id, &tips, Body::clone(&body))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Move things to another area.
+    pub fn move_items(&mut self, who: &Who, ids: &[ItemId], to: &str) -> Result<(), BrainError> {
+        if !matches!(who, Who::Person) {
+            return Err(BrainError::PersonOnly);
+        }
+        self.write(|w| {
+            if !w.store().spaces().contains_key(to) {
+                return Err(BrainError::NoArea);
+            }
+            for id in ids {
+                let view = w.store().view(who, id).ok_or(BrainError::NotFound)?;
+                if view.kind == Kind::Space {
+                    return Err(BrainError::NotFound);
+                }
+                if view.body.space != to {
+                    let mut body = Body::clone(&view.body);
+                    body.space = to.to_owned();
+                    put(w, who, id, &view.heads, body)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// The person says yes to a waiting version. With `text`, the person's own wording is saved.
+    pub fn approve(
+        &mut self,
+        who: &Who,
+        id: &ItemId,
+        version: &OpId,
+        text: Option<String>,
+    ) -> Result<(), BrainError> {
+        if *who != Who::Person {
+            return Err(BrainError::PersonOnly);
+        }
+        self.write(|w| {
+            let store = w.store();
+            let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+            let found = item
+                .waiting()
+                .into_iter()
+                .find(|v| v.op == *version)
+                .ok_or(BrainError::Changed)?;
+            let body = body_of(store, found.body.as_ref()).ok_or(BrainError::NotFound)?;
+            let tips = item.tips();
+            let ancestors = item.before(version);
+            let builds_on_current = tips.iter().all(|t| ancestors.contains(t));
+            let same_text = text.as_ref().is_none_or(|t| *t == body.text);
+            if builds_on_current && same_text {
+                w.add(Action::Approve {
+                    item: id.clone(),
+                    op: version.clone(),
+                })?;
+                return Ok(());
+            }
+            // Something else became current in the meantime, or the person changed the wording.
+            // The person saw what the result will be, so save exactly that.
+            let mut parents = tips;
+            parents.push(version.clone());
+            let mut body = Body::clone(&body);
+            if let Some(text) = text.filter(|_| !same_text) {
+                if text.len() > MAX_TEXT {
+                    return Err(BrainError::TooLarge("This text is too long.".into()));
+                }
+                body.text = text;
+                body.by = who.author();
+            }
+            let kind = item.kind;
+            let body = w.add_body(&body)?;
+            w.add(Action::Put {
+                item: id.clone(),
+                kind,
+                parents,
+                body,
+                ok: true,
+                hold: false,
+            })?;
+            Ok(())
+        })
+    }
+
+    /// The person says no to a waiting version.
+    pub fn reject(&mut self, who: &Who, id: &ItemId, version: &OpId) -> Result<(), BrainError> {
+        if *who != Who::Person {
+            return Err(BrainError::PersonOnly);
+        }
+        self.write(|w| {
+            let item = w
+                .store()
+                .state()
+                .items
+                .get(id)
+                .ok_or(BrainError::NotFound)?;
+            if !item.waiting().iter().any(|v| v.op == *version) {
+                return Err(BrainError::Changed);
+            }
+            w.add(Action::Reject {
+                item: id.clone(),
+                op: version.clone(),
+            })?;
+            Ok(())
+        })
+    }
+
+    /// The person decides between versions that don't fit together: one of them, or a new text.
+    pub fn choose(
+        &mut self,
+        who: &Who,
+        id: &ItemId,
+        version: Option<&OpId>,
+        text: Option<String>,
+    ) -> Result<(), BrainError> {
+        if *who != Who::Person {
+            return Err(BrainError::PersonOnly);
+        }
+        self.write(|w| {
+            let store = w.store();
+            let view = store.view(who, id).ok_or(BrainError::NotFound)?;
+            if view.conflict.is_empty() {
+                return Err(BrainError::Changed);
+            }
+            let mut body = match version {
+                Some(op) => {
+                    let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+                    if !view.conflict.contains(op) {
+                        return Err(BrainError::Changed);
+                    }
+                    let digest = item.version(op).and_then(|v| v.body.as_ref());
+                    Body::clone(&*body_of(store, digest).ok_or(BrainError::NotFound)?)
+                }
+                None => Body::clone(&view.body),
+            };
+            if let Some(text) = text {
+                if text.len() > MAX_TEXT {
+                    return Err(BrainError::TooLarge("This text is too long.".into()));
+                }
+                body.text = text;
+            }
+            put(w, who, id, &view.heads, body)
+        })
+    }
+
+    /// Take back one change. Later changes to other parts of the thing stay.
+    pub fn undo(&mut self, who: &Who, id: &ItemId, version: &OpId) -> Result<(), BrainError> {
+        if *who != Who::Person {
+            return Err(BrainError::PersonOnly);
+        }
+        self.write(|w| take_back(w, who, id, version))
+    }
+
+    /// Take back everything one agent did in one chat. Returns how many changes were taken back
+    /// and what had to stay because somebody built on it.
+    pub fn undo_session(
+        &mut self,
+        who: &Who,
+        agent: &str,
+        session: &str,
+    ) -> Result<(usize, Vec<Left>), BrainError> {
+        if *who != Who::Person {
+            return Err(BrainError::PersonOnly);
+        }
+        let by_session = |author: &Author| {
+            author.agent.as_deref() == Some(agent) && author.session.as_deref() == Some(session)
+        };
+        self.write(|w| {
+            let mut undone = 0;
+            let mut left = Vec::new();
+            let mut work = Vec::new();
+            {
+                let store = w.store();
+                for item in store.state().items.values().filter(|i| !i.forgotten) {
+                    let from_session: BTreeSet<OpId> = item
+                        .versions
+                        .iter()
+                        .filter(|v| !v.rejected)
+                        .filter(|v| {
+                            let by = v
+                                .deleted_by
+                                .clone()
+                                .or_else(|| Some(body_of(store, v.body.as_ref())?.by.clone()));
+                            by.as_ref().is_some_and(by_session)
+                        })
+                        .map(|v| v.op.clone())
+                        .collect();
+                    if !from_session.is_empty() {
+                        work.push((item.id.clone(), from_session));
+                    }
+                }
+            }
+            for (id, versions) in work {
+                let count = versions.len();
+                match take_back_all(w, who, &id, &versions)? {
+                    None => undone += count,
+                    Some(name) => left.push(Left { id, name }),
+                }
+            }
+            Ok((undone, left))
+        })
+    }
+
+    /// Erase a thing for good, on every computer. Returns the contents that must disappear.
+    pub fn forget(&mut self, who: &Who, id: &ItemId) -> Result<BTreeSet<Digest>, BrainError> {
+        if *who != Who::Person {
+            return Err(BrainError::PersonOnly);
+        }
+        self.write(|w| {
+            let store = w.store();
+            let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+            if item.kind == Kind::Space {
+                return Err(BrainError::Invalid(
+                    "An area can be removed in the list of areas.".into(),
+                ));
+            }
+            let mut blobs = BTreeSet::new();
+            for digest in item.versions.iter().filter_map(|v| v.body.as_ref()) {
+                if let Some(body) = store.body(digest) {
+                    blobs.extend(body.files.values().map(|f| f.blob.clone()));
+                }
+                blobs.insert(digest.clone());
+            }
+            w.add(Action::Forget {
+                item: id.clone(),
+                blobs: blobs.clone(),
+            })?;
+            Ok(blobs)
+        })
+    }
+
+    /// Read one file of a skill or customization.
+    pub fn file(&self, file: &FileRef) -> Option<Vec<u8>> {
+        self.blobs().get(&file.blob).ok().flatten().map(|b| b.data)
+    }
+}
+
+/// Write a new version that the person wants.
+fn put(
+    w: &mut Writer,
+    who: &Who,
+    id: &ItemId,
+    parents: &[OpId],
+    mut body: Body,
+) -> Result<(), BrainError> {
+    let item = w
+        .store()
+        .state()
+        .items
+        .get(id)
+        .ok_or(BrainError::NotFound)?;
+    let kind = item.kind;
+    body.by = who.author();
+    let body = w.add_body(&body)?;
+    w.add(Action::Put {
+        item: id.clone(),
+        kind,
+        parents: parents.to_vec(),
+        body,
+        ok: who.approves(),
+        hold: false,
+    })?;
+    Ok(())
+}
+
+fn write_draft(
+    w: &mut Writer,
+    who: &Who,
+    draft: Draft,
+    reasons: Vec<String>,
+) -> Result<Saved, BrainError> {
+    let store = w.store();
+    let spaces = store.spaces();
+    if draft.kind != Kind::Space
+        && (!spaces.contains_key(&draft.space) || !who.may_see(spaces.get(&draft.space)))
+    {
+        return Err(BrainError::NoArea);
+    }
+    let is_agent = matches!(who, Who::Agent { .. });
+
+    // Which thing is meant?
+    let mut target = draft.item.clone();
+    if named(draft.kind) && draft.kind != Kind::Space {
+        let twin = store.find_named(draft.kind, &draft.space, &draft.name);
+        match (&target, twin) {
+            // For an agent, proposing the same skill again means a new version of it.
+            (None, Some(twin)) if !matches!(who, Who::Person) => target = Some(twin),
+            (None, Some(twin)) => return Err(BrainError::Exists(Some(twin))),
+            (Some(id), Some(twin)) if *id != twin => return Err(BrainError::Exists(Some(twin))),
+            _ => {}
+        }
+    }
+    if target.is_none() && !named(draft.kind) && draft.files.is_empty() {
+        let twins = store.views(who);
+        let mut twins = twins
+            .iter()
+            .filter(|v| v.kind == draft.kind && v.body.space == draft.space);
+        if draft.kind == Kind::Fact {
+            for twin in twins.by_ref() {
+                if same_words(&twin.body.text, &draft.text) {
+                    return Ok(Saved {
+                        id: twin.id.clone(),
+                        version: None,
+                        waiting: false,
+                        reasons: Vec::new(),
+                    });
+                }
+                if is_agent && same_words(&twin.body.name, &draft.name) {
+                    return Err(BrainError::Exists(Some(twin.id.clone())));
+                }
+            }
+        }
+    }
+
+    // What is there already?
+    let mut base: Option<Arc<Body>> = None;
+    let mut parents = Vec::new();
+    if let Some(id) = &target {
+        let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+        if item.kind != draft.kind || item.forgotten {
+            return Err(BrainError::NotFound);
+        }
+        let view = store.view(who, id);
+        let waiting = item.waiting();
+        let proposed = waiting
+            .last()
+            .and_then(|v| body_of(store, v.body.as_ref()))
+            .filter(|b| who.may_see(spaces.get(&b.space)));
+        if view.is_none() && proposed.is_none() {
+            return Err(BrainError::NotFound);
+        }
+        if let (Some(seen), Some(view)) = (&draft.heads, &view)
+            && *seen != view.heads
+        {
+            return Err(BrainError::Changed);
+        }
+        parents = item.tips();
+        base = view.map(|v| v.body);
+        if !who.approves() {
+            // A new proposal takes the place of an older one.
+            parents.extend(waiting.iter().map(|v| v.op.clone()));
+            base = proposed.or(base);
+        } else if base.is_none() {
+            parents.extend(waiting.iter().map(|v| v.op.clone()));
+            base = proposed;
+        }
+    }
+
+    let mut body = base.as_deref().cloned().unwrap_or_default();
+    body.space = draft.space;
+    body.name = draft.name;
+    body.text = draft.text;
+    if let Some(tags) = draft.tags {
+        body.tags = tags;
+    }
+    for (name, value) in &draft.fields {
+        body.set_field(name, value.as_deref());
+    }
+    let mut new_files = Vec::new();
+    for (path, data) in draft.files {
+        let Some(data) = data else {
+            body.files.remove(&path);
+            continue;
+        };
+        let known = body.files.get(&path).and_then(|f| store.file(f));
+        if known.as_ref() != Some(&data) {
+            new_files.push((path, data));
+        }
+    }
+    if body.files.len() + new_files.len() > MAX_FILES {
+        return Err(BrainError::TooLarge("There are too many files.".into()));
+    }
+    let unchanged = base.as_ref().is_some_and(|b| b.same_content(&body)) && new_files.is_empty();
+    if let (true, Some(id)) = (unchanged, &target) {
+        return Ok(Saved {
+            id: id.clone(),
+            version: None,
+            waiting: false,
+            reasons: Vec::new(),
+        });
+    }
+    if base.is_none() {
+        body.created = store.now();
+    }
+    body.by = who.author();
+    for (path, data) in new_files {
+        let size = data.len() as u64;
+        let blob = w.add_blob(data)?;
+        body.files.insert(path, FileRef { blob, size });
+    }
+
+    let id = target.unwrap_or_else(ItemId::random);
+    let hold = !reasons.is_empty() && !who.approves();
+    let body = w.add_body(&body)?;
+    let version = w.add(Action::Put {
+        item: id.clone(),
+        kind: draft.kind,
+        parents,
+        body,
+        ok: who.approves(),
+        hold,
+    })?;
+    Ok(Saved {
+        id,
+        version: Some(version),
+        waiting: (hold || draft.kind.needs_approval()) && !who.approves(),
+        reasons,
+    })
+}
+
+/// Take back one version.
+fn take_back(w: &mut Writer, who: &Who, id: &ItemId, op: &OpId) -> Result<(), BrainError> {
+    let store = w.store();
+    let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+    let version = item.version(op).ok_or(BrainError::NotFound)?;
+    if item.forgotten || version.rejected {
+        return Err(BrainError::NotFound);
+    }
+    if version.waiting {
+        w.add(Action::Reject {
+            item: id.clone(),
+            op: op.clone(),
+        })?;
+        return Ok(());
+    }
+    let tips = item.tips();
+    let before = store.before(item, version);
+    if tips == [op.clone()] {
+        return match before {
+            Some(body) => put(w, who, id, &tips, Body::clone(&body)),
+            None if version.body.is_none() => Err(BrainError::NotFound),
+            None => {
+                let action = Action::Delete {
+                    item: id.clone(),
+                    kind: item.kind,
+                    parents: tips,
+                    by: who.author(),
+                };
+                w.add(action)?;
+                Ok(())
+            }
+        };
+    }
+    // Something came after it. Take back only what this version changed.
+    let own = body_of(store, version.body.as_ref()).ok_or(BrainError::ChangedAgain)?;
+    let before = before.ok_or(BrainError::ChangedAgain)?;
+    let now = item.current(store).ok_or(BrainError::ChangedAgain)?;
+    if !now.conflict.is_empty() {
+        return Err(BrainError::ChangedAgain);
+    }
+    let (result, clean) = merge(item.kind, &own, &now.body, &before);
+    if !clean {
+        return Err(BrainError::ChangedAgain);
+    }
+    if result.same_content(&now.body) {
+        return Ok(());
+    }
+    put(w, who, id, &now.heads, result)
+}
+
+/// Take back several versions of one item. Returns its name if somebody built on them in a way
+/// that can't be separated.
+fn take_back_all(
+    w: &mut Writer,
+    who: &Who,
+    id: &ItemId,
+    versions: &BTreeSet<OpId>,
+) -> Result<Option<String>, BrainError> {
+    let store = w.store();
+    let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
+    let waiting: Vec<OpId> = item
+        .versions
+        .iter()
+        .filter(|v| v.waiting && versions.contains(&v.op))
+        .map(|v| v.op.clone())
+        .collect();
+    let tips = item.tips();
+    let last_good = item.current_without(store, versions);
+    let now = item.current(store);
+    let kind = item.kind;
+    let name = now
+        .as_ref()
+        .map(|c| c.body.name.clone())
+        .unwrap_or_default();
+    let all_tips_from_session = tips.iter().all(|t| versions.contains(t));
+    let touched = item
+        .versions
+        .iter()
+        .any(|v| !v.waiting && versions.contains(&v.op));
+    let one = versions.iter().find(|op| !waiting.contains(op)).cloned();
+    let only_one = versions.len() - waiting.len() == 1;
+
+    for op in waiting {
+        w.add(Action::Reject {
+            item: id.clone(),
+            op,
+        })?;
+    }
+    if !touched {
+        return Ok(None);
+    }
+    if all_tips_from_session {
+        match (last_good, now) {
+            (Some(body), _) => put(w, who, id, &tips, Body::clone(&body))?,
+            (None, Some(_)) => {
+                w.add(Action::Delete {
+                    item: id.clone(),
+                    kind,
+                    parents: tips,
+                    by: who.author(),
+                })?;
+            }
+            (None, None) => {}
+        }
+        return Ok(None);
+    }
+    match one {
+        Some(op) if only_one => match take_back(w, who, id, &op) {
+            Ok(()) => Ok(None),
+            Err(BrainError::ChangedAgain) => Ok(Some(name)),
+            Err(e) => Err(e),
+        },
+        _ => Ok(Some(name)),
+    }
+}

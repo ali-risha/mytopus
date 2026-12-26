@@ -18,6 +18,8 @@ pub enum How {
     Agent,
     /// It was read from an agent's own files.
     Import,
+    /// Somebody changed a file in the brain folder.
+    Folder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

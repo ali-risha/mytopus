@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::body::Author;
 use crate::ids::{ChatId, DeviceId, Digest, ItemId, KeyId, OpId, VaultId, hex, random_bytes};
 use crate::keys::{PublicKey, SecretKey};
 
@@ -71,6 +72,7 @@ pub enum Action {
         item: ItemId,
         kind: Kind,
         parents: Vec<OpId>,
+        by: Author,
     },
     /// Erases an item for good. Every device deletes the listed contents.
     Forget {
@@ -101,6 +103,8 @@ pub enum Action {
     /// A new recovery kit replaces the old one.
     RecoverySet {
         key: PublicKey,
+        /// Signature of the new kit over the brain's id, see [`recovery_proof`].
+        proof: String,
     },
     /// A new vault key is in use, and who received it.
     Epoch {
@@ -163,6 +167,16 @@ pub struct Signed {
 
 fn message(purpose: &str, vault: &str, payload: &str) -> Vec<u8> {
     [purpose.as_bytes(), vault.as_bytes(), payload.as_bytes()].join(&0)
+}
+
+/// A recovery kit signs the id of its brain. Whoever recovers with the kit can check that, so
+/// nobody can hand them another brain, not even a removed device that knows the kit's public key.
+pub fn recovery_proof(vault: &VaultId, kit: &SecretKey) -> String {
+    kit.sign(&message("mytopus/recovery/v1", vault.as_str(), ""))
+}
+
+pub fn check_recovery_proof(vault: &VaultId, kit: &PublicKey, proof: &str) -> bool {
+    kit.verify(&message("mytopus/recovery/v1", vault.as_str(), ""), proof)
 }
 
 impl Signed {
@@ -292,6 +306,7 @@ mod tests {
                 item: ItemId::random(),
                 kind: Kind::Fact,
                 parents: vec![],
+                by: Author::person(),
             },
         }
     }

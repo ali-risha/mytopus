@@ -6,14 +6,22 @@
 pub mod blobs;
 pub mod body;
 pub mod chat;
-<<<<<<< HEAD
 pub mod files;
 pub mod ids;
+pub mod items;
+pub mod keychain;
 pub mod keys;
-pub mod op;
-=======
 pub mod names;
->>>>>>> work/guard
+pub mod op;
+pub mod pack;
+pub mod pairing;
 pub mod remote;
+pub mod ring;
+pub mod screen;
+pub mod search;
+pub mod setup;
+pub mod spaces;
 pub mod state;
 pub mod store;
+pub mod sync;
+pub mod tasks;

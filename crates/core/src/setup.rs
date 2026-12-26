@@ -1,0 +1,269 @@
+//! Making a brain on this computer, opening it, and getting it back with the recovery kit.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::files;
+use crate::ids::{DeviceId, hex, random_bytes};
+use crate::keychain::{Keychain, KeychainError};
+use crate::keys::{SecretKey, VaultKey};
+use crate::op::{Action, FORMAT, SignedGenesis, check_recovery_proof, recovery_proof};
+use crate::remote::Remote;
+use crate::ring::{Ring, RingError, parse_wrapped_name};
+use crate::store::{Store, StoreError, now_ms};
+use crate::sync::{Place, SyncError, look, pull, read_brain, sync, wrapped_for};
+
+/// Longest name of a computer, in characters.
+const MAX_NAME: usize = 60;
+
+#[derive(Debug, Error)]
+pub enum SetupError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Keychain(#[from] KeychainError),
+    #[error(transparent)]
+    Sync(#[from] SyncError),
+    #[error("A key can't be stored: {0}")]
+    Ring(#[from] RingError),
+    #[error("A file of the brain can't be used: {0}")]
+    Io(#[from] io::Error),
+    #[error("The key of this computer is missing.")]
+    KeyMissing,
+    #[error("There is no brain in this place.")]
+    NoBrain,
+    #[error("This recovery kit does not fit the brain in this place.")]
+    WrongKit,
+}
+
+/// A brain that is ready to use.
+pub struct Opened {
+    pub store: Store,
+    pub ring: Ring,
+}
+
+/// Says under which name the keychain has the key of this computer.
+#[derive(Serialize, Deserialize)]
+struct DeviceFile {
+    mytopus: u32,
+    secret: String,
+}
+
+fn device_file(home: &Path) -> PathBuf {
+    home.join("device.json")
+}
+
+fn keys_dir(home: &Path) -> PathBuf {
+    home.join("vault").join("keys")
+}
+
+/// Names of computers are shown on other computers, so keep them short and in one line.
+pub fn clean_computer_name(name: &str) -> String {
+    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect();
+    if short.is_empty() {
+        "Computer".into()
+    } else {
+        short
+    }
+}
+
+/// Put a new key into the keychain and make sure it can be read again.
+fn keep_key(home: &Path, keychain: &dyn Keychain, key: &SecretKey) -> Result<(), SetupError> {
+    let secret = format!("computer-key-{}", hex(&random_bytes::<8>()));
+    keychain.set(&secret, key.expose_text())?;
+    let read = keychain.get(&secret)?;
+    if read.is_none_or(|text| text.as_str() != key.expose_text()) {
+        return Err(KeychainError::Unavailable("it did not keep the key".into()).into());
+    }
+    let file = DeviceFile {
+        mytopus: FORMAT,
+        secret,
+    };
+    let text = serde_json::to_vec(&file).expect("the file is valid JSON");
+    Ok(files::replace(&device_file(home), &text)?)
+}
+
+/// Take back an unfinished set-up. Only called when this very run made the files.
+fn clean_up(home: &Path, keychain: &dyn Keychain) {
+    // Best effort: what is left over is encrypted or empty, and a new try does not need it.
+    let _ = fs::remove_dir_all(home.join("vault"));
+    if let Ok(Some(data)) = files::read(&device_file(home), 4096)
+        && let Ok(file) = serde_json::from_slice::<DeviceFile>(&data)
+    {
+        let _ = keychain.delete(&file.secret);
+    }
+    let _ = files::remove(&device_file(home));
+}
+
+/// Make a new brain. Returns it with the recovery kit, which is not stored anywhere.
+pub fn create(
+    home: &Path,
+    keychain: &dyn Keychain,
+    computer: &str,
+) -> Result<(Opened, SecretKey), SetupError> {
+    if Store::exists(home) {
+        return Err(StoreError::Exists.into());
+    }
+    let key = SecretKey::generate();
+    let kit = SecretKey::generate();
+    let vault_key = VaultKey::generate();
+    let name = clean_computer_name(computer);
+    let genesis = SignedGenesis::new(&key, &name, &kit, vault_key.id(), now_ms());
+    keep_key(home, keychain, &key)?;
+    let mut ring = Ring::open(&keys_dir(home), &key)?;
+    let holders = [key.public(), kit.public()];
+    let holders = BTreeMap::from([
+        (holders[0].id(), &holders[0]),
+        (holders[1].id(), &holders[1]),
+    ]);
+    ring.add(vault_key, &holders)?;
+    // Last, because this is what makes the brain exist.
+    let store = Store::create(home, key, &genesis)?;
+    Ok((Opened { store, ring }, kit))
+}
+
+/// Open the brain of this computer.
+pub fn open(home: &Path, keychain: &dyn Keychain) -> Result<Opened, SetupError> {
+    if !Store::exists(home) {
+        return Err(StoreError::Missing.into());
+    }
+    let file: DeviceFile = files::read(&device_file(home), 4096)?
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .ok_or(SetupError::KeyMissing)?;
+    let text = keychain.get(&file.secret)?.ok_or(SetupError::KeyMissing)?;
+    let key = SecretKey::from_text(&text).map_err(|_| SetupError::KeyMissing)?;
+    let ring = Ring::open(&keys_dir(home), &key)?;
+    let store = Store::open(home, key)?;
+    Ok(Opened { store, ring })
+}
+
+/// Get the brain back from the storage with nothing but the recovery kit.
+pub fn recover(
+    home: &Path,
+    keychain: &dyn Keychain,
+    remote: &dyn Remote,
+    kit: &SecretKey,
+    computer: &str,
+) -> Result<Opened, SetupError> {
+    if Store::exists(home) {
+        return Err(StoreError::Exists.into());
+    }
+    let mut keys = Vec::new();
+    for (name, data) in wrapped_for(remote, &kit.public().id())? {
+        if let Some((id, _)) = parse_wrapped_name(&name)
+            && let Ok(key) = VaultKey::unwrap(kit, &data)
+            && *key.id() == id
+        {
+            keys.push(key);
+        }
+    }
+    if keys.is_empty() {
+        return Err(match look(remote, None)? {
+            Place::Empty => SetupError::NoBrain,
+            _ => SetupError::WrongKit,
+        });
+    }
+    let genesis = read_brain(remote, keys.iter())?;
+    let result = join_with_kit(home, keychain, remote, kit, computer, keys, &genesis);
+    if result.is_err() {
+        clean_up(home, keychain);
+    }
+    result
+}
+
+fn join_with_kit(
+    home: &Path,
+    keychain: &dyn Keychain,
+    remote: &dyn Remote,
+    kit: &SecretKey,
+    computer: &str,
+    keys: Vec<VaultKey>,
+    genesis: &SignedGenesis,
+) -> Result<Opened, SetupError> {
+    let key = SecretKey::generate();
+    keep_key(home, keychain, &key)?;
+    let me = key.public();
+    let mut ring = Ring::open(&keys_dir(home), &key)?;
+    for vault_key in keys {
+        ring.add(vault_key, &BTreeMap::from([(me.id(), &me)]))?;
+    }
+    let mut store = Store::create(home, key, genesis)?;
+    pull(&mut store, &mut ring, remote)?;
+    if !kit_fits(&store, kit) {
+        return Err(SetupError::WrongKit);
+    }
+    let add = Action::DeviceAdd {
+        key: me,
+        name: clean_computer_name(computer),
+    };
+    store.write(|w| w.add_as(kit, add).map(|_| ()))?;
+    sync(&mut store, &mut ring, remote)?;
+    Ok(Opened { store, ring })
+}
+
+/// Whether this is the kit that is valid now, and whether its owner made it for this brain.
+pub fn kit_fits(store: &Store, kit: &SecretKey) -> bool {
+    let id = kit.public().id();
+    let proven = store.genesis().recovery.id() == id
+        || store.entries().any(|entry| {
+            matches!(&entry.op.action, Action::RecoverySet { key, proof }
+                if key.id() == id && check_recovery_proof(store.vault(), key, proof))
+        });
+    proven && store.state().membership.recovery_id == id
+}
+
+/// Make this the recovery kit from now on. The old one stops working. The next sync gives the
+/// new kit all keys and makes a new vault key that the old kit doesn't know.
+pub fn replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<(), SetupError> {
+    ring.share_all(&kit.public())?;
+    let action = Action::RecoverySet {
+        key: kit.public(),
+        proof: recovery_proof(store.vault(), kit),
+    };
+    store.write(|w| w.add(action).map(|_| ()))?;
+    Ok(())
+}
+
+/// Finish joining a brain after another computer said yes. `None` if not everything that is
+/// needed has arrived in the storage yet.
+pub(crate) fn join(
+    home: &Path,
+    keychain: &dyn Keychain,
+    remote: &dyn Remote,
+    key: &SecretKey,
+    genesis: &SignedGenesis,
+    limits: BTreeMap<DeviceId, u64>,
+) -> Result<Option<Opened>, SetupError> {
+    if Store::exists(home) {
+        return Err(StoreError::Exists.into());
+    }
+    let result = (|| {
+        keep_key(home, keychain, key)?;
+        let mut ring = Ring::open(&keys_dir(home), key)?;
+        let mut store = Store::create(home, key.clone(), genesis)?;
+        store.set_limits(limits)?;
+        match sync(&mut store, &mut ring, remote) {
+            Ok(_) => {}
+            // The keys for this computer are still on their way.
+            Err(SyncError::OtherBrain | SyncError::Incomplete) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        }
+        let me = key.public().id();
+        let is_member = store.state().membership.active().any(|(id, _)| *id == me);
+        Ok(is_member.then_some(Opened { store, ring }))
+    })();
+    if !matches!(result, Ok(Some(_))) {
+        clean_up(home, keychain);
+    }
+    result
+}

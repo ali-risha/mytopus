@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{DeviceId, ItemId, OpId};
 use mytopus_core::keys::{SecretKey, VaultKey};
-use mytopus_core::op::{Action, Kind, Signed, SignedGenesis};
+use mytopus_core::op::{Action, Kind, Signed, SignedGenesis, recovery_proof};
 use mytopus_core::store::{Incoming, Ingested, Store, StoreError};
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -52,6 +52,10 @@ impl World {
             });
             world.join(key, &genesis);
         }
+        // Everybody got the first vault key.
+        let holders = (0..count).map(|i| world.id(i)).collect();
+        let key = genesis.read().unwrap().key;
+        world.devices[0].write(|w| w.add(Action::Epoch { key, holders }));
         world.sync_all();
         world
     }
@@ -201,6 +205,7 @@ fn an_edit_wins_over_a_deletion_at_the_same_time() {
             item: target,
             kind: Kind::Fact,
             parents,
+            by: Author::person(),
         })
     });
     assert_eq!(world.devices[0].text(&item), None);
@@ -393,7 +398,8 @@ fn a_new_recovery_kit_replaces_the_old_one() {
     let mut world = World::new(2);
     let new = SecretKey::generate();
     let key = new.public();
-    world.devices[1].write(|w| w.add(Action::RecoverySet { key }));
+    let proof = recovery_proof(world.devices[1].store.vault(), &new);
+    world.devices[1].write(|w| w.add(Action::RecoverySet { key, proof }));
     world.sync_all();
     let old = world.recovery.clone();
     let target = world.id(1);
@@ -410,6 +416,81 @@ fn a_new_recovery_kit_replaces_the_old_one() {
         world.devices[0].store.state().membership.active().count(),
         1
     );
+}
+
+#[test]
+fn a_replaced_recovery_kit_can_do_nothing_more() {
+    let mut world = World::new(3);
+    let old = world.recovery.clone();
+    let new = SecretKey::generate();
+    let key = new.public();
+    let proof = recovery_proof(world.devices[0].store.vault(), &new);
+    world.devices[0].write(|w| w.add(Action::RecoverySet { key, proof }));
+    // Somebody with the old kit acts as if they had not seen that. Device 2 is offline and does
+    // not know about the new kit either, so it lets them in at first.
+    let extra = SecretKey::generate();
+    let add = Action::DeviceAdd {
+        key: extra.public(),
+        name: "extra".into(),
+    };
+    world.devices[2].write(|w| w.add_as(&old, add));
+    let extra = extra.public().id();
+    let is_in = |world: &World, i: usize| {
+        let membership = &world.devices[i].store.state().membership;
+        assert_eq!(membership.recovery_id, new.public().id());
+        membership.members.contains_key(&extra)
+    };
+    world.send(0, 1);
+    world.send(2, 1);
+    assert!(!is_in(&world, 1));
+    world.send(0, 2);
+    assert!(!is_in(&world, 2));
+    world.sync_all();
+    for i in 0..3 {
+        assert!(!is_in(&world, i));
+        let membership = &world.devices[i].store.state().membership;
+        assert!(membership.gone().contains(&old.public().id()));
+        assert!(!membership.holders().contains_key(&old.public().id()));
+    }
+}
+
+#[test]
+fn a_new_computer_knows_from_the_start_who_was_removed() {
+    let mut world = World::new(3);
+    let (honest, thief) = (world.id(0), world.id(2));
+    let last = world.devices[0].store.heights().get(&thief).copied();
+    let remove = Action::DeviceRemove {
+        device: thief.clone(),
+        last: last.unwrap_or(0),
+    };
+    // The thief pretends to have removed the honest computer first.
+    world.devices[2].store.set_clock(|| 1);
+    let lie = Action::DeviceRemove {
+        device: honest.clone(),
+        last: 0,
+    };
+    world.devices[2].write(|w| w.add(lie));
+    world.devices[0].write(|w| w.add(remove));
+    let new = SecretKey::generate();
+    let add = Action::DeviceAdd {
+        key: new.public(),
+        name: "new".into(),
+    };
+    world.devices[0].write(|w| w.add(add));
+    let genesis = world.devices[0].store.signed_genesis().clone();
+    world.join(new, &genesis);
+    let limits = world.devices[0].store.cuts();
+    assert_eq!(limits.keys().collect::<Vec<_>>(), [&thief]);
+    world.devices[3].store.set_limits(limits).unwrap();
+    // Everything arrives at once, the lies of the thief as well.
+    let mut incoming = world.devices[2].everything();
+    incoming.ops.extend(world.devices[0].everything().ops);
+    let report = world.devices[3].store.ingest(incoming).unwrap();
+    assert!(report.cut.contains_key(&thief));
+    let membership = &world.devices[3].store.state().membership;
+    let active: Vec<_> = membership.active().map(|(id, _)| id.clone()).collect();
+    assert!(active.contains(&honest) && !active.contains(&thief));
+    assert!(active.contains(&world.id(3)));
 }
 
 #[test]
@@ -481,7 +562,8 @@ fn missing_changes_are_noticed() {
     });
     let report = world.devices[2].store.ingest(incoming).unwrap();
     assert_eq!(report.added, 0);
-    assert_eq!(report.waiting.len(), 1);
+    assert_eq!(report.missing, BTreeSet::from([from_0]));
+    assert!(!report.left.ops.is_empty());
     assert_eq!(world.devices[2].text(&item), None);
     world.send(1, 2);
     assert_eq!(world.devices[2].text(&item).as_deref(), Some("two"));
@@ -621,7 +703,7 @@ proptest! {
                 }
                 Step::Delete(d, i) => {
                     let Some(item) = world.devices[d].store.state().items.get(&items[i]) else { continue };
-                    let action = Action::Delete { item: items[i].clone(), kind: item.kind, parents: item.tips() };
+                    let action = Action::Delete { item: items[i].clone(), kind: item.kind, parents: item.tips(), by: Author::person() };
                     world.devices[d].write(|w| w.add(action));
                 }
                 Step::Forget(d, i) => {
@@ -637,7 +719,7 @@ proptest! {
         let genesis = world.devices[0].store.signed_genesis().clone();
         world.join(SecretKey::generate(), &genesis);
         let report = world.send(1, 3);
-        prop_assert!(report.waiting.is_empty() && report.refused == 0);
+        prop_assert!(report.left.ops.is_empty() && report.missing.is_empty() && report.refused == 0);
         let first = world.devices[0].view();
         for device in &world.devices[1..] {
             prop_assert_eq!(&first, &device.view());

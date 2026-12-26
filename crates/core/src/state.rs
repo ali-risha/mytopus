@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::sync::Arc;
 
-use crate::body::{Body, merge};
+use crate::body::{Author, Body, merge};
 use crate::ids::{ChatId, DeviceId, Digest, ItemId, KeyId, OpId};
 use crate::keys::PublicKey;
 use crate::op::{Action, Genesis, Kind, Op};
@@ -47,6 +47,8 @@ pub struct Membership {
     /// The recovery kit that is valid now.
     pub recovery: PublicKey,
     pub recovery_id: DeviceId,
+    /// Recovery kits that were replaced, and the last of their changes that counts.
+    pub old_kits: BTreeMap<DeviceId, u64>,
     /// All vault keys that were ever in use. The last one encrypts new files.
     pub epochs: Vec<Epoch>,
 }
@@ -72,6 +74,7 @@ impl Membership {
             }],
             recovery: genesis.recovery.clone(),
             recovery_id,
+            old_kits: BTreeMap::new(),
         }
     }
 
@@ -79,7 +82,8 @@ impl Membership {
     ///
     /// Removing a device also cancels what it did after the cut, for example adding a further
     /// device. So whenever a new cut is found, everything is computed again with that cut. A cut
-    /// is never taken back, so this ends.
+    /// is never taken back, so this ends. Replacing the recovery kit cuts the old kit in the same
+    /// way, at what the author of the change had seen from it.
     pub fn compute(genesis: &Genesis, logs: &Logs) -> Self {
         let ops: Vec<&Entry> = logs
             .values()
@@ -88,7 +92,7 @@ impl Membership {
             .collect();
         let mut recoveries = BTreeSet::from([genesis.recovery.id()]);
         for entry in &ops {
-            if let Action::RecoverySet { key } = &entry.op.action {
+            if let Action::RecoverySet { key, .. } = &entry.op.action {
                 recoveries.insert(key.id());
             }
         }
@@ -98,8 +102,11 @@ impl Membership {
             match Self::pass(genesis, &order, &cuts) {
                 Ok(mut result) => {
                     for (device, cut) in cuts {
-                        if let Some(member) = result.members.get_mut(&device) {
-                            member.cut = Some(cut);
+                        match result.members.get_mut(&device) {
+                            Some(member) => member.cut = Some(cut),
+                            None => {
+                                result.old_kits.insert(device, cut);
+                            }
                         }
                     }
                     return result;
@@ -145,19 +152,35 @@ impl Membership {
                         return Err((device.clone(), *last));
                     }
                 }
-                Action::RecoverySet { key } => {
-                    if key.is_valid() && !state.members.contains_key(&key.id()) {
-                        state.recovery_id = key.id();
+                Action::RecoverySet { key, .. } => {
+                    let new = key.id();
+                    let usable = key.is_valid()
+                        && new != state.recovery_id
+                        && !state.members.contains_key(&new)
+                        && !cuts.contains_key(&new);
+                    if usable {
+                        let old = state.recovery_id.clone();
+                        let seen = if op.dev == old {
+                            op.seq
+                        } else {
+                            op.seen.get(&old).copied().unwrap_or(0)
+                        };
+                        if cuts.get(&old).is_none_or(|cut| seen < *cut) {
+                            return Err((old, seen));
+                        }
+                        state.recovery_id = new;
                         state.recovery = key.clone();
                     }
                 }
                 Action::Epoch { key, holders } => {
-                    if state.epochs.iter().all(|e| e.key != *key) {
-                        state.epochs.push(Epoch {
+                    match state.epochs.iter_mut().find(|e| e.key == *key) {
+                        // The same key was given to further holders.
+                        Some(epoch) => epoch.holders.extend(holders.iter().cloned()),
+                        None => state.epochs.push(Epoch {
                             key: key.clone(),
                             holders: holders.clone(),
                             at: op.at,
-                        });
+                        }),
                     }
                 }
                 _ => {}
@@ -171,6 +194,24 @@ impl Membership {
         self.members
             .get(device)
             .is_some_and(|m| m.cut.is_none_or(|cut| seq <= cut))
+    }
+
+    /// The last change that counts of a removed device or a replaced recovery kit.
+    pub fn cut(&self, id: &DeviceId) -> Option<u64> {
+        match self.members.get(id) {
+            Some(member) => member.cut,
+            None => self.old_kits.get(id).copied(),
+        }
+    }
+
+    /// Everyone who must not get new vault keys any more.
+    pub fn gone(&self) -> BTreeSet<DeviceId> {
+        let removed = self.members.iter().filter(|(_, m)| m.cut.is_some());
+        removed
+            .map(|(id, _)| id)
+            .chain(self.old_kits.keys())
+            .cloned()
+            .collect()
     }
 
     /// Devices that still belong to the brain.
@@ -190,10 +231,21 @@ impl Membership {
         self.epochs.last().expect("there is always the first key")
     }
 
-    /// A new vault key is needed when someone who was removed knows the current one, or when an
-    /// active holder does not.
+    /// A new vault key is needed when someone who no longer belongs to the brain knows the
+    /// current one: a removed device, or a recovery kit that was replaced.
     pub fn needs_new_epoch(&self) -> bool {
-        self.current_epoch().holders != self.holders().into_keys().collect()
+        let holders = self.holders();
+        self.current_epoch()
+            .holders
+            .iter()
+            .any(|id| !holders.contains_key(id))
+    }
+
+    /// Holders who have not received this vault key yet.
+    pub fn without_key<'a>(&'a self, epoch: &Epoch) -> BTreeMap<DeviceId, &'a PublicKey> {
+        let mut holders = self.holders();
+        holders.retain(|id, _| !epoch.holders.contains(id));
+        holders
     }
 }
 
@@ -262,6 +314,8 @@ pub struct Version {
     pub parents: Vec<usize>,
     /// `None` if this version is a deletion.
     pub body: Option<Digest>,
+    /// Who deleted it, if this version is a deletion.
+    pub deleted_by: Option<Author>,
     /// Waits for the person: not approved and not rejected yet.
     pub waiting: bool,
     pub rejected: bool,
@@ -421,6 +475,28 @@ impl Item {
         found
     }
 
+    /// Everything that a version is built on, itself included.
+    pub fn before(&self, op: &OpId) -> BTreeSet<OpId> {
+        let start = self.versions.iter().position(|v| v.op == *op);
+        start
+            .map(|i| self.ancestors(i))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|i| self.versions[i].op.clone())
+            .collect()
+    }
+
+    /// The content as it would be if some versions had never been made.
+    pub fn current_without(
+        &self,
+        contents: &impl Contents,
+        without: &BTreeSet<OpId>,
+    ) -> Option<Arc<Body>> {
+        let heads = self.heads(|v| v.counts() && !without.contains(&v.op));
+        let last = heads.last().map(|i| &self.versions[*i])?;
+        contents.body(last.body.as_ref()?)
+    }
+
     pub fn version(&self, op: &OpId) -> Option<&Version> {
         self.versions.iter().find(|v| v.op == *op)
     }
@@ -452,6 +528,7 @@ impl State {
             kind: Kind,
             parents: &'a [OpId],
             body: Option<&'a Digest>,
+            deleted_by: Option<&'a Author>,
             must_wait: bool,
         }
         let membership = Membership::compute(genesis, logs);
@@ -481,17 +558,20 @@ impl State {
                     kind: *kind,
                     parents,
                     body: Some(body),
+                    deleted_by: None,
                     must_wait: (*hold || kind.needs_approval()) && !(*ok && trusted),
                 }),
                 Action::Delete {
                     item,
                     kind,
                     parents,
+                    by,
                 } => nodes.entry(item).or_default().push(Node {
                     entry,
                     kind: *kind,
                     parents,
                     body: None,
+                    deleted_by: Some(by),
                     must_wait: false,
                 }),
                 Action::Forget { item, blobs } => {
@@ -561,6 +641,7 @@ impl State {
                     at: node.entry.op.at,
                     parents: parents.into_iter().collect(),
                     body: node.body.cloned(),
+                    deleted_by: node.deleted_by.cloned(),
                     waiting: node.must_wait && decision.is_none(),
                     rejected: decision == Some(false),
                 });

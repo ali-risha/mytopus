@@ -94,7 +94,7 @@ pub fn lock(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
 }
 
 /// Changes and contents that came from the storage.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Incoming {
     pub ops: Vec<Signed>,
     pub blobs: HashMap<Digest, Blob>,
@@ -105,9 +105,13 @@ pub struct Incoming {
 pub struct Ingested {
     /// New changes that were taken in.
     pub added: usize,
-    /// Changes that need others which have not arrived yet, by device.
-    pub waiting: BTreeMap<DeviceId, usize>,
-    /// Changes that were thrown away: unreadable, wrong signature, or from a removed device.
+    /// Changes that need others which have not arrived yet, and contents that may belong to them.
+    pub left: Incoming,
+    /// Devices whose changes have not arrived completely.
+    pub missing: BTreeSet<DeviceId>,
+    /// Removed devices that went on, and the last number that counts.
+    pub cut: BTreeMap<DeviceId, u64>,
+    /// Changes that were thrown away: unreadable, or with a wrong signature.
     pub refused: usize,
     /// Devices with two different changes under the same number. This happens when a computer's
     /// files were copied or restored from an old backup.
@@ -132,6 +136,9 @@ pub struct Store {
     blobs: Blobs,
     trust: Trust,
     state: State,
+    /// Removed devices and replaced kits as the computer that let this one in knew them. Without
+    /// this, a stolen computer could show a new one a made-up order of events.
+    limits: BTreeMap<DeviceId, u64>,
     clock: fn() -> i64,
 }
 
@@ -175,7 +182,13 @@ impl Store {
         let blob_dir = vault_dir.join("blobs");
         let blobs = Blobs::open(&blob_dir).at(&blob_dir)?;
         let trust = Trust::default();
+        let path = vault_dir.join("limits.json");
+        let limits = match files::read(&path, 1 << 20).at(&path)? {
+            Some(text) => serde_json::from_slice(&text).map_err(|_| StoreError::Damaged(path))?,
+            None => BTreeMap::new(),
+        };
         let mut store = Self {
+            limits,
             dir: dir.to_owned(),
             vault: signed_genesis.id(),
             me: key.public().id(),
@@ -250,6 +263,28 @@ impl Store {
     pub fn set_strict(&mut self, strict: bool) {
         self.trust.only = strict.then(|| self.me.clone());
         self.recompute();
+    }
+
+    /// Removed devices and replaced recovery kits, with the last of their changes that counts.
+    pub fn cuts(&self) -> BTreeMap<DeviceId, u64> {
+        let membership = &self.state.membership;
+        let mut cuts = self.limits.clone();
+        for id in membership.gone() {
+            if let Some(cut) = membership.cut(&id) {
+                let known = cuts.entry(id).or_insert(cut);
+                *known = cut.min(*known);
+            }
+        }
+        cuts
+    }
+
+    /// Never take in changes beyond these. Called once, before anything is taken in.
+    pub fn set_limits(&mut self, limits: BTreeMap<DeviceId, u64>) -> Result<(), StoreError> {
+        let path = Self::vault_dir(&self.dir).join("limits.json");
+        let text = serde_json::to_vec(&limits).expect("the limits are valid JSON");
+        files::replace(&path, &text).at(&path)?;
+        self.limits = limits;
+        Ok(())
     }
 
     /// Use another clock, for tests.
@@ -448,6 +483,11 @@ impl Store {
         let mut accepted: Vec<(Signed, Entry)> = Vec::new();
         let mut logs = self.logs.clone();
         let mut membership = self.state.membership.clone();
+        let limits = self.limits.clone();
+        let cut = |membership: &Membership, device: &DeviceId| {
+            let limit = limits.get(device).copied();
+            [membership.cut(device), limit].into_iter().flatten().min()
+        };
         loop {
             let mut progress = false;
             for (device, changes) in &mut open {
@@ -458,13 +498,14 @@ impl Store {
                     if op.seq != log.len() as u64 + 1 {
                         break;
                     }
-                    let cut = membership.members.get(device).and_then(|m| m.cut);
-                    let valid = op.prev.as_ref() == log.last().map(|e| &e.id)
-                        && cut.is_none_or(|cut| op.seq <= cut)
-                        && keys
-                            .get(device)
-                            .is_some_and(|k| signed.verify(&self.vault, k));
-                    if !valid {
+                    // The change that adds this device may still be on its way, and a removal can
+                    // turn out to be void. So neither is a reason to throw anything away here.
+                    let Some(key) = keys.get(device) else { break };
+                    if cut(&membership, device).is_some_and(|cut| op.seq > cut) {
+                        break;
+                    }
+                    let follows = op.prev.as_ref() == log.last().map(|e| &e.id);
+                    if !follows || !signed.verify(&self.vault, key) {
                         // Nothing after a refused change can be right either.
                         report.refused += changes.len();
                         changes.clear();
@@ -472,8 +513,7 @@ impl Store {
                     }
                     let ready = op.seen.iter().all(|(other, seen)| {
                         let have = logs.get(other).map_or(0, |l| l.len() as u64);
-                        let cut = membership.members.get(other).and_then(|m| m.cut);
-                        have >= *seen || cut.is_some_and(|cut| have >= cut)
+                        have >= *seen || cut(&membership, other).is_some_and(|cut| have >= cut)
                     });
                     if !ready {
                         break;
@@ -492,15 +532,37 @@ impl Store {
                 break;
             }
         }
-        for (device, changes) in open {
-            if !changes.is_empty() {
-                report.waiting.insert(device, changes.len());
+        let height = |device: &DeviceId| logs.get(device).map_or(0, |l| l.len() as u64);
+        let cut = |device: &DeviceId| cut(&membership, device);
+        for (device, mut changes) in open {
+            if let Some(cut) = cut(&device)
+                && !changes.split_off(&(cut + 1)).is_empty()
+            {
+                report.cut.insert(device.clone(), cut);
             }
+            let Some((first, (_, entry))) = changes.first_key_value() else {
+                continue;
+            };
+            if *first != height(&device) + 1 || !keys.contains_key(&device) {
+                report.missing.insert(device.clone());
+            }
+            for (other, seen) in &entry.op.seen {
+                let have = height(other);
+                if have < *seen && cut(other).is_none_or(|cut| have < cut) {
+                    report.missing.insert(other.clone());
+                }
+            }
+            let waiting = changes.into_values().map(|(signed, _)| signed);
+            report.left.ops.extend(waiting);
         }
 
         report.added = accepted.len();
-        let blobs = self.useful_blobs(&accepted, incoming.blobs);
-        self.commit(blobs, accepted)?;
+        let mut blobs = incoming.blobs;
+        let useful = self.useful_blobs(&accepted, &mut blobs);
+        if !report.left.ops.is_empty() {
+            report.left.blobs = blobs;
+        }
+        self.commit(useful, accepted)?;
         Ok(report)
     }
 
@@ -514,7 +576,7 @@ impl Store {
         self.entries()
             .chain(new)
             .filter_map(|e| match &e.op.action {
-                Action::DeviceAdd { key, .. } | Action::RecoverySet { key } => {
+                Action::DeviceAdd { key, .. } | Action::RecoverySet { key, .. } => {
                     Some((key.id(), key.clone()))
                 }
                 _ => None,
@@ -523,11 +585,11 @@ impl Store {
             .collect()
     }
 
-    /// The contents that accepted changes, or changes we already had, are waiting for.
+    /// Take out the contents that accepted changes, or changes we already had, are waiting for.
     fn useful_blobs(
         &self,
         accepted: &[(Signed, Entry)],
-        mut blobs: HashMap<Digest, Blob>,
+        blobs: &mut HashMap<Digest, Blob>,
     ) -> Vec<Blob> {
         blobs.retain(|digest, blob| blob.digest() == *digest);
         let mut wanted: Vec<Digest> = accepted

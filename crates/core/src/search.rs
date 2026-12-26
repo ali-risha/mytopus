@@ -133,7 +133,7 @@ mod tests {
             ("", "用户喜欢简短的回答"),
             ("", "Größe in Zentimetern"),
         ];
-        assert_eq!(order("العربية", &texts), Vec::<usize>::new());
+        assert_eq!(order("العربية", &texts), [0]);
         assert_eq!(order("باللغة", &texts), [0]);
         assert_eq!(order("简短", &texts), [1]);
         assert_eq!(order("grösse größe", &texts), [2]);
