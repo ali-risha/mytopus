@@ -16,7 +16,7 @@ struct Brain {
     /// The readable folder.
     dir: PathBuf,
     /// Holds the brain, the folder and what is next to them.
-    temp: TempDir,
+    _temp: TempDir,
 }
 
 fn brain() -> Brain {
@@ -27,7 +27,7 @@ fn brain() -> Brain {
     Brain {
         store: Store::create(&temp.path().join("home"), key, &genesis).unwrap(),
         dir: temp.path().join("Mytopus"),
-        temp,
+        _temp: temp,
     }
 }
 
@@ -96,7 +96,7 @@ fn a_skill_that_can_not_be_written_is_refused() {
 #[test]
 fn a_link_with_other_capitals_is_a_link() {
     let mut brain = brain();
-    let outside = brain.temp.path().join("outside");
+    let outside = brain.dir.with_file_name("outside");
     fs::create_dir(&outside).unwrap();
     fs::create_dir_all(brain.dir.join("personal")).unwrap();
     let done = std::process::Command::new("cmd")
