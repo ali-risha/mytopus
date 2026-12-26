@@ -506,7 +506,7 @@ the [page with the releases](../../../releases), as soon as there is one.
 
 | Command | What it does |
 |---|---|
-| `mytopus ui` | Opens the same screens in your web browser. Only your own computer can open this page, and only with the address that you see. Press Ctrl+C to end it. |
+| `mytopus ui` | Opens the same screens in your web browser. Only your own computer can open this page. The address works once, and only for two minutes. Press Enter to get a new one, and Ctrl+C to end the page. |
 | `mytopus ui --no-browser` | Only shows the address. That is for a computer that you are connected to through SSH. The program says how you open the page on your own computer. |
 | `mytopus status` | Says if everything works. |
 | `mytopus disconnect --all` | Takes Mytopus out of the files of all agents. |
