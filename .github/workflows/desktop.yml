@@ -151,11 +151,9 @@ jobs:
           python -m pip install --quiet --disable-pip-version-check --only-binary=:all: -r ui/tests/requirements.txt
 
       # Through its real window. Only an app that is built for developers lets a test look into it.
+      # On the computers of GitHub, these tests also really install Mytopus and remove it again.
       - name: Tests of the whole app and of the installer
         timeout-minutes: 20
-        env:
-          # Really installs it and removes it again. Nobody else uses this computer.
-          MYTOPUS_TEST_INSTALL: 1
         run: |
           (cd desktop && cargo build --locked)
           python -m pytest desktop/tests -rs | scripts/nothing-skipped.sh

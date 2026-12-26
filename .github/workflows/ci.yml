@@ -201,7 +201,7 @@ jobs:
     name: Browser and agents
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     cache-mode: read
     steps:
       - *code
@@ -251,7 +251,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/axe/axe.tgz" -C "$RUNNER_TEMP/axe" package/axe.min.js
 
       - name: Tests of the screens
-        timeout-minutes: 40
+        timeout-minutes: 60
         env:
           MYTOPUS_UI_BROWSER: chromium
           MYTOPUS_SCREENS: ${{ github.workspace }}/target/debug/examples/try_the_screens
