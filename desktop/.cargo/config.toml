@@ -1,3 +1,6 @@
+# Made by `cargo xtask prepare`, so that nobody can see in the app who built it. See xtask/src/traces.rs.
+include = [{ path = "this-computer.toml", optional = true }]
+
 # Without this, Windows would ask for a package from Microsoft before the app can start.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-Ctarget-feature=+crt-static"]

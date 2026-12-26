@@ -12,6 +12,8 @@ mod dialogs;
 mod menu;
 mod notes;
 mod startup;
+#[cfg(debug_assertions)]
+mod test_door;
 mod texts;
 mod tray;
 mod window;
@@ -107,6 +109,8 @@ fn run(own: PathBuf, places: Places) -> tauri::Result<()> {
         .setup(move |app| {
             let handle = app.handle();
             begin(handle, own, places, by_the_computer);
+            #[cfg(debug_assertions)]
+            test_door::open(handle);
             Ok(())
         })
         .build(context)?

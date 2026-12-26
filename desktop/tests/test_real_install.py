@@ -11,14 +11,13 @@ from pathlib import Path
 import pytest
 
 import native
-from test_installer import INSTALLER
+from test_installer import FILES, INSTALLER
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or not INSTALLER.is_file(),
     reason="Only on the computers of GitHub.",
 )
 
-FILES = {"mytopus-desktop.exe", "mytopus.exe", "LICENSE.txt", "LIBRARIES.txt", "uninstall.exe"}
 LIST = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Mytopus"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -40,7 +39,7 @@ def test_install_use_update_and_remove(home, start):
     assert menu.is_file()
     assert value(LIST, "DisplayName") == "Mytopus"
 
-    app = start(program=folder / "mytopus-desktop.exe", is_finished=True)
+    app = start(program=folder / "mytopus-desktop.exe")
     native.wait_until(lambda: any(native.is_visible(w) for w in native.windows_of(app.process.pid)), "the window", 60)
     # A new version closes the app first.
     subprocess.run([INSTALLER, "/S"], check=True, timeout=300)

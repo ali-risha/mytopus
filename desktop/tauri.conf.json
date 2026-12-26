@@ -6,6 +6,7 @@
   "build": {
     "frontendDist": "../ui/app",
     "beforeBuildCommand": { "script": "cargo xtask prepare", "cwd": "." },
+    "beforeBundleCommand": { "script": "cargo xtask check", "cwd": "." },
     "removeUnusedCommands": true,
     "windows": { "staticVCRuntime": false }
   },
