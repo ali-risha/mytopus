@@ -1,9 +1,10 @@
 //! What the app relies on for all agents alike.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use mytopus_agents::connectors::{all, by_id, hook_output};
-use mytopus_agents::{Limits, Record};
+use mytopus_agents::{Limits, Record, Setting, Tool, Transport};
 
 use crate::computer::*;
 
@@ -120,6 +121,58 @@ fn texts_up_to_the_limit_have_room() {
             assert_eq!(notes, [""; 0], "{}", connector.id());
         }
         assert_eq!(bytes == 0, lines == 0);
+    }
+}
+
+/// Logins never belong into the brain, but somebody may have typed one into a shared tool by hand.
+/// Even then, no agent gets it into its files.
+#[test]
+fn no_login_lands_in_a_file() {
+    let secret = login(7);
+    let named = |value: &str| BTreeMap::from([("X".to_owned(), Setting::Plain(value.to_owned()))]);
+    let local = |command: &str, arg: &str, value: &str| Transport::Stdio {
+        command: command.to_owned(),
+        args: vec!["--x".to_owned(), arg.to_owned()],
+        env: named(value),
+    };
+    let web = |url: &str, value: &str| Transport::Http {
+        url: url.to_owned(),
+        headers: named(value),
+    };
+    let places = [
+        local(&format!("run {secret}"), "1", "1"),
+        local("run", &secret, "1"),
+        local(
+            "run",
+            &format!("--header=Authorization: Bearer {secret}"),
+            "1",
+        ),
+        local("run", "1", &secret),
+        web(&format!("https://me:{secret}@a.example/x"), "1"),
+        web(&format!("https://a.example/x?key={secret}"), "1"),
+        web("https://a.example/x", &secret),
+    ];
+    let mut wanted = nothing();
+    let tools = places.iter().enumerate().map(|(number, transport)| Tool {
+        name: format!("tool-{number}"),
+        transport: transport.clone(),
+    });
+    wanted.tools = tools.collect();
+    for connector in all() {
+        let id = connector.id();
+        let mut computer = Computer::new();
+        let mut written = computer.connect(id, &wanted).concat();
+        for data in computer.tree().values().flatten() {
+            written.push_str(&String::from_utf8_lossy(data));
+        }
+        let record = computer.record(id);
+        written.push_str(&serde_json::to_string(&record).unwrap());
+        assert!(!written.contains(&secret), "{id}");
+        if !record.tools.is_empty() {
+            // Each of them works all the same, because Mytopus starts it.
+            assert_eq!(record.tools.len(), 1 + places.len(), "{id}");
+            assert_eq!(written.matches("run-tool").count(), 2 * places.len());
+        }
     }
 }
 

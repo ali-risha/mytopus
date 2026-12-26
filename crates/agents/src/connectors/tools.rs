@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use super::draft::{Draft, shown};
 use super::edit::{Edit, Format, Settings, Step, What};
 use super::files::unknown;
+use super::logins::read_tool;
 use crate::{AgentError, Machine, Setting, Tool, Transport, Wanted};
 
 /// The name of our own connection in every agent.
@@ -273,24 +274,33 @@ fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.bytes().all(good)
 }
 
+/// Mytopus itself starts every tool that can't be written as it is.
 fn entry(table: &Tools, agent: &str, program: &str, tool: &Tool) -> Value {
-    let name = tool.name.as_str();
-    match (&tool.transport, table.web) {
-        (Transport::Stdio { command, args, env }, _) if is_direct(tool) => {
-            let env = plain_settings(env);
-            compact((table.local)(Local {
-                name,
-                command,
-                args,
-                env,
-            }))
-        }
-        (Transport::Http { url, headers }, Some(web)) if is_direct(tool) => {
-            let headers = plain_settings(headers);
-            compact(web(Web { name, url, headers }))
-        }
-        _ => local_entry(table, name, program, &helper_args(agent, name)),
+    direct_entry(table, tool)
+        .unwrap_or_else(|| local_entry(table, &tool.name, program, &helper_args(agent, &tool.name)))
+}
+
+fn direct_entry(table: &Tools, tool: &Tool) -> Option<Value> {
+    if !is_direct(tool) {
+        return None;
     }
+    let name = tool.name.as_str();
+    let entry = compact(match &tool.transport {
+        Transport::Stdio { command, args, env } => (table.local)(Local {
+            name,
+            command,
+            args,
+            env: plain_settings(env),
+        }),
+        Transport::Http { url, headers } => (table.web?)(Web {
+            name,
+            url,
+            headers: plain_settings(headers),
+        }),
+    });
+    // Somebody may have typed a login into a shared tool by hand. Reading the entry like one of the
+    // person puts a label in its place, and then it is not the same tool any more.
+    (read_tool(name, &entry).as_ref() == Some(tool)).then_some(entry)
 }
 
 fn local_entry(table: &Tools, name: &str, command: &str, args: &[String]) -> Value {
