@@ -895,23 +895,23 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Let a removed computer, or whoever has a replaced recovery kit, find out what happened:
-    /// send the changes up to that point while the old key is still in use. No contents.
+    /// Let a removed computer, or whoever has a replaced recovery kit, find out what happened, while
+    /// the old key is still in use. This sends the changes that say so, no matter who signed them,
+    /// and what their authors had seen, because they can't be used without that. Nothing that came
+    /// later, and no contents.
     fn send_notice(&mut self) -> Result<(), SyncError> {
-        let me = self.store.me().clone();
-        let own = self.store.entries().filter(|e| e.op.dev == me);
-        let last = own
-            .filter(|e| {
-                matches!(
-                    e.op.action,
-                    Action::DeviceRemove { .. } | Action::RecoverySet { .. }
-                )
-            })
-            .map(|e| e.op.seq)
-            .max()
-            .unwrap_or(0);
+        let mut needed: BTreeMap<&DeviceId, u64> = BTreeMap::new();
+        for op in self.store.entries().map(|entry| &entry.op) {
+            let (Action::DeviceRemove { .. } | Action::RecoverySet { .. }) = op.action else {
+                continue;
+            };
+            for (device, number) in op.seen.iter().chain([(&op.dev, &op.seq)]) {
+                let last = needed.entry(device).or_default();
+                *last = (*number).max(*last);
+            }
+        }
         let mut changes = self.unsent(&self.there(&BTreeSet::new()));
-        changes.retain(|(device, number)| *device == me && *number <= last);
+        changes.retain(|(device, number)| needed.get(device).is_some_and(|last| number <= last));
         self.report.sent += changes.len();
         self.send(changes, Vec::new())?;
         Ok(())
