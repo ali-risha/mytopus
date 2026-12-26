@@ -17,7 +17,8 @@ from conftest import TARGET
 from unpack import parts_of, texts_in
 
 DESKTOP = Path(__file__).resolve().parents[1]
-RELEASE = TARGET / "release"
+# With `cargo tauri build --debug` and MYTOPUS_TEST_BUILD=debug, the installer itself can be tried much faster.
+RELEASE = TARGET / os.environ.get("MYTOPUS_TEST_BUILD", "release")
 PARTS = RELEASE / "nsis" / "x64"
 VERSION = "0.1.0"
 INSTALLER = RELEASE / "bundle" / "nsis" / f"Mytopus_{VERSION}_x64-setup.exe"
