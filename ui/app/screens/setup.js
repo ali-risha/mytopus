@@ -3,9 +3,9 @@
 import { call, can, startWithComputer } from '../bridge.js';
 import { focusOn, h, Part } from '../lib/dom.js';
 import { t, visible } from '../lib/text.js';
-import { say, theirs, withBoxes } from '../lib/theirs.js';
-import { Answer, brand, button, drawing, Field, Fold, icon, loading, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
-import { EVERYTHING, Known, leftOut, Plan } from './connect.js';
+import { say, theirs } from '../lib/theirs.js';
+import { Answer, asWrong, brand, button, drawing, Field, Fold, icon, loading, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { EVERYTHING, GENERAL, goodToKnow, Known, leftOut, Plan } from './connect.js';
 import { KeyField, KitSteps } from './kit.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
 
@@ -50,7 +50,7 @@ export class Setup extends Part {
   choice = null;
   kit = null;
   connected = [];
-  notes = [];
+  notes = new Map();
   brought = null;
   look = new Answer(this, () => call('setup.look'));
 
@@ -133,7 +133,7 @@ export class Setup extends Part {
       case 'known':
         return h(KnownStep, { key: 'known', agents: this.connected, next: (brought) => this.goTo('done', { brought }) });
       default:
-        return h(Done, { key: 'done', look, notes: this.notes, brought: this.brought, done: this.props.done });
+        return h(Done, { key: 'done', look, connected: this.connected, notes: this.notes, brought: this.brought, done: this.props.done });
     }
   }
 
@@ -358,7 +358,7 @@ class CodeStep extends Part {
         this.isWaiting = true;
         this.askLater();
       } catch (error) {
-        if (error.code === 'wrong') this.wrong = [withBoxes(error.message), ' ', error.hint && withBoxes(error.hint)];
+        if (error.code === 'wrong') this.wrong = asWrong(error);
         else this.problem = error;
       }
     }
@@ -435,8 +435,9 @@ class KeyStep extends Part {
 class AgentsStep extends Part {
   rows = this.props.agents
     .filter((agent) => agent.installed)
-    .map((agent) => ({ agent, plan: new Plan(this, agent.id, EVERYTHING), isWanted: true, isConnected: false, error: null }));
-  notes = [];
+    .map((agent) => ({ agent, plan: new Plan(this, agent.id, EVERYTHING), isWanted: agent.id !== GENERAL, isConnected: false, error: null }));
+  /** What the program said after connecting an agent, by the id of the agent. */
+  notes = new Map();
 
   opened() {
     for (const { plan } of this.rows) plan.load();
@@ -448,7 +449,7 @@ class AgentsStep extends Part {
   }
 
   view({ agents }) {
-    const missing = agents.filter((agent) => !agent.installed);
+    const missing = agents.filter((agent) => !agent.installed && agent.id !== GENERAL);
     const isLoading = this.rows.some(({ plan }) => plan.answer.data === undefined && !plan.answer.error);
     const count = this.next.length;
     if (this.rows.length === 0) {
@@ -479,6 +480,7 @@ class AgentsStep extends Part {
         ? h('p', { class: 'connected' }, icon('ok'), theirs(agent.name), ' ', h('span', { class: 'flag calm' }, t('agent.is_connected')))
         : h(Tick, {
             label: theirs(agent.name),
+            hint: agent.id === GENERAL && t('agents.general'),
             checked: isWanted && !isBroken,
             disabled: isBroken,
             onchange: () => {
@@ -498,7 +500,7 @@ class AgentsStep extends Part {
     for (const row of this.next) {
       try {
         const { notes } = await row.plan.carryOut();
-        this.notes.push(...notes.map((text) => ({ name: row.agent.name, text })));
+        this.notes.set(row.agent.id, notes);
         row.isConnected = true;
         row.error = null;
       } catch (error) {
@@ -580,9 +582,15 @@ class KnownStep extends Part {
 
 class Done extends Part {
   starts = null;
+  /** The list has more to say about each agent, for example that it has to be started again. */
+  agents = new Answer(this, () => call('agents.list'));
 
-  async opened() {
-    if (!can.startWithComputer) return;
+  opened() {
+    if (this.props.connected.length > 0) this.agents.load();
+    if (can.startWithComputer) this.lookAtStart();
+  }
+
+  async lookAtStart() {
     try {
       this.starts = await startWithComputer();
     } catch {
@@ -591,7 +599,8 @@ class Done extends Part {
     this.update();
   }
 
-  view({ look, notes, brought, done }) {
+  view({ look, connected, notes, brought, done }) {
+    const listed = this.agents.data?.agents ?? [];
     return h(
       'div',
       null,
@@ -604,7 +613,7 @@ class Done extends Part {
         h('li', null, icon('folder'), h('p', null, t('setup.done.folder'), ' ', theirs(look.brain_folder, 'span', { class: 'path' }))),
       ),
       brought && note('ok', t('known.done', { n: brought.saved }), leftOut(brought.skipped)),
-      notes.map(({ name, text }, index) => h('div', { key: index }, note('info', theirs(name), withBoxes(text)))),
+      connected.map(({ id, name }) => h('div', { key: id }, goodToKnow(theirs(name), [...(listed.find((one) => one.id === id)?.notes ?? []), ...(notes.get(id) ?? [])]))),
       this.starts !== null &&
         h(Tick, {
           label: t('start_with_computer'),

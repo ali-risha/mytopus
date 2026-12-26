@@ -5,10 +5,12 @@ and the tests fail when that list is not empty.
 """
 
 import base64
+import contextlib
 import difflib
 import hashlib
 import json
 import random
+import re
 import threading
 import time
 
@@ -56,6 +58,17 @@ def person(computer="Laptop"):
 
 def agent(agent_id, name, session=None, computer="Laptop", who="agent"):
     return {"who": who, "agent": agent_id, "agent_name": name, "session": session, "computer": computer}
+
+
+def preview(kind, text):
+    """The first words that say something: the description of a skill, and what a tool connection starts."""
+    if kind == "skill" and (found := re.search(r"^description: (.+)$", text, re.MULTILINE)):
+        text = found[1]
+    if kind == "tool":
+        with contextlib.suppress(ValueError, TypeError, KeyError):
+            tool = json.loads(text)
+            text = " ".join([tool["command"], *tool["args"]])
+    return text[:200]
 
 
 def changed_lines(old, new):
@@ -190,6 +203,7 @@ class Program:
             "last_used": last_used,
             "outdated": False,
             "notes": [],
+            "left_out": [],
             "problem": None,
             "changes": [],
         }
@@ -329,11 +343,12 @@ class Program:
         }
 
     def do_setup_look(self):
+        known = [a for a in self.agents if not (a["connected"] and a["options"] is None)]
         return {
             "computer_name": "Sam's laptop",
             "brain_folder": self.brain_folder,
             "keychain": self.keychain,
-            "agents": [{"id": a["id"], "name": a["name"], "installed": a["installed"]} for a in self.agents],
+            "agents": [{"id": a["id"], "name": a["name"], "installed": a["installed"]} for a in known],
             "places": self.suggestions,
         }
 
@@ -415,7 +430,7 @@ class Program:
             "kind": item["kind"],
             "area": now["area"],
             "title": now["title"],
-            "preview": now["text"][:200],
+            "preview": preview(item["kind"], now["text"]),
             "tags": now["tags"],
             "at": now["at"],
             "by": now["by"],
@@ -754,7 +769,13 @@ class Program:
         return one
 
     def do_agents_list(self):
-        return {"agents": [{k: v for k, v in a.items() if k != "changes"} for a in self.agents]}
+        agents = []
+        for one in self.agents:
+            shown = {k: v for k, v in one.items() if k not in ("changes", "left_out")}
+            if one["connected"]:
+                shown["notes"] = one["notes"] + one["left_out"]
+            agents.append(shown)
+        return {"agents": agents}
 
     def do_agents_other(self, name):
         if not name.strip():
@@ -809,7 +830,7 @@ class Program:
             else:
                 continue
             changes.append({"path": change["path"], "why": change["why"], "what": what, "diff": [{"file": None, "lines": lines}]})
-        return {"changes": changes, "notes": one["notes"] if not remove else [], "stamp": self.stamp_for(id, remove)}
+        return {"changes": changes, "notes": one["left_out"] if not remove else [], "stamp": self.stamp_for(id, remove)}
 
     def stamp_for(self, agent_id, remove):
         return hashlib.sha256(f"{agent_id} {remove} {self.stamp}".encode()).hexdigest()[:16]
@@ -820,9 +841,10 @@ class Program:
 
     def do_agents_connect(self, id, options, stamp):
         self.check_stamp(id, False, stamp)
-        self.need_known(id).update({"connected": True, "options": options, "outdated": False, "problem": None})
+        one = self.need_known(id)
+        one.update({"connected": True, "options": options, "outdated": False, "problem": None})
         self.revision += 1
-        return {"notes": self.connect_notes}
+        return {"notes": one["left_out"] + self.connect_notes}
 
     def do_agents_disconnect(self, id, stamp):
         self.check_stamp(id, True, stamp)

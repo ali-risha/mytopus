@@ -230,12 +230,14 @@ def test_what_happens_elsewhere_shows_up(app):
     expect(app.page.locator("nav .badge")).to_have_text("5")
 
 
-def test_news_go_away_and_undo_works_with_the_keyboard(app):
+def test_undo_with_the_keyboard(app):
     app.go("#/memory")
     app.link("Test shop for payments").click()
     app.page.locator(".detail").get_by_role("button", name="Delete").click()
     app.news("Deleted: Test shop for payments")
-    app.press("Control+z")
-    app.until("!document.querySelector('#news li')")
-    assert app.asked("items.restore")
+    app.program.slow["items.restore"] = 0.3
+    app.press("Control+z", "Control+z")
+    app.news("Undone")
+    expect(app.page.locator("#news li")).to_have_count(1)
+    assert len(app.program.called("items.restore")) == 1
     expect(app.link("Test shop for payments")).to_be_visible()

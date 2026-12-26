@@ -9,7 +9,7 @@ import { tell } from '../lib/news.js';
 import { head, Screen } from '../lib/screen.js';
 import { clock, startOf, t, visible } from '../lib/text.js';
 import { askToLeave, TextBox } from '../lib/textbox.js';
-import { say, theirs, withBoxes } from '../lib/theirs.js';
+import { say, theirs } from '../lib/theirs.js';
 import { button, Field, Fold, icon, iconButton, note, nothing, since, toFirstWrong, trouble } from '../lib/ui.js';
 import { areaName } from '../lib/words.js';
 
@@ -53,7 +53,7 @@ export class Tasks extends Screen {
   board({ tasks, warnings }, areas) {
     if (tasks.length === 0) return nothing(t('tasks.none'), t('tasks.none.text'));
     return [
-      warnings.map((text, index) => h('div', { key: index }, note('warn', withBoxes(text)))),
+      warnings.map((text, index) => h('div', { key: index }, note('warn', theirs(text)))),
       h(
         'div',
         { class: 'board' },

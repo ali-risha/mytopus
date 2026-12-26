@@ -76,6 +76,9 @@ export class Shell extends Part {
             class: 'button quiet menu-button',
             'aria-expanded': this.menuOpen,
             'aria-controls': 'side',
+            ref: (node) => {
+              this.menu = node;
+            },
             onclick: () => {
               this.menuOpen = !this.menuOpen;
               this.update();
@@ -87,18 +90,20 @@ export class Shell extends Part {
         ),
       ),
       h(
-        'div',
+        'nav',
         {
           class: 'side',
           id: 'side',
+          'aria-label': t('nav'),
           onkeydown: (event) => {
             if (event.key !== 'Escape' || !this.menuOpen) return;
             this.menuOpen = false;
             this.update();
+            focusOn(this.menu);
           },
         },
         brand(),
-        h('nav', { 'aria-label': t('nav') }, h('ul', { role: 'list' }, [...SCREENS].map(([name, { title }]) => this.link(name, title, name === screen)))),
+        h('ul', { role: 'list' }, [...SCREENS].map(([name, { title }]) => this.link(name, title, name === screen))),
         this.water(),
       ),
       h(

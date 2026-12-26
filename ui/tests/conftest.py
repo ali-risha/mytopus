@@ -1,7 +1,6 @@
 """What the tests share. The ones without a browser also run where Playwright is not installed.
 
-MYTOPUS_UI_BROWSER chooses the browser: `msedge` or `chrome` for an installed one, `chromium` for Playwright's own.
-MYTOPUS_AXE is the path of axe.min.js for the check of accessibility.
+MYTOPUS_UI_BROWSER chooses the browser, see window.py. MYTOPUS_AXE is the path of axe.min.js for the check of accessibility.
 """
 
 import os
@@ -9,16 +8,18 @@ from pathlib import Path
 
 import pytest
 
-BROWSER = os.environ.get("MYTOPUS_UI_BROWSER", "msedge" if os.name == "nt" else "chromium")
+# So that a failed check in there says what it found.
+pytest.register_assert_rewrite("window")
 
 
 @pytest.fixture(scope="session")
 def browser():
     from playwright.sync_api import sync_playwright
 
+    from window import launch
+
     with sync_playwright() as playwright:
-        channel = None if BROWSER == "chromium" else BROWSER
-        browser = playwright.chromium.launch(channel=channel, headless=True)
+        browser = launch(playwright)
         yield browser
         browser.close()
 

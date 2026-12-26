@@ -8,7 +8,7 @@ import { tell } from '../lib/news.js';
 import { justArrived, linkTo } from '../lib/router.js';
 import { Screen } from '../lib/screen.js';
 import { clock, span, t } from '../lib/text.js';
-import { say, theirs, withBoxes } from '../lib/theirs.js';
+import { say, theirs } from '../lib/theirs.js';
 import { button, drawing, icon, linkButton, note, programNote, since } from '../lib/ui.js';
 import { areaName, isArea, kindName, kindTag, whatHappened, whoSaved } from '../lib/words.js';
 
@@ -220,7 +220,7 @@ class Group extends Part {
         title: t('home.undo_chat.left'),
         inside: [
           h('p', null, t('home.undo_chat.left.text')),
-          h('ul', { class: 'reasons' }, answer.left.map((one) => h('li', { key: one.id }, h('strong', null, theirs(one.title)), ' ', withBoxes(one.why)))),
+          h('ul', { class: 'reasons' }, answer.left.map((one) => h('li', { key: one.id }, h('strong', null, theirs(one.title)), ' ', theirs(one.why)))),
         ],
       });
     }
