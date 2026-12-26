@@ -421,10 +421,10 @@ impl Store {
     }
 
     /// Everything that has to be signed to remove a computer with `first`. That can undo removals
-    /// that this computer has signed itself, but nobody may come in again whom the person has not
-    /// named in `back`. So they are shut out once more, and nothing begins to count that they did
-    /// after the removal that is undone. Sign all of it in one step, because a copy that is made in
-    /// between would give them the new keys.
+    /// that this computer has signed itself. Then somebody could come in again whom the person has
+    /// not named in `back`, or more could count of what somebody did who stays out. So they are shut
+    /// out once more, and nothing counts then that did not count before. Sign all of it in one step,
+    /// because a copy that is made in between would give them the new keys.
     pub fn removals(
         &self,
         signer: &DeviceId,
@@ -436,20 +436,29 @@ impl Store {
         let mut trial = self.trial();
         trial.add(signer, first.clone());
         let mut actions = vec![first];
+        let mut out: Vec<&DeviceId> = before.members.keys().collect();
+        out.retain(|id| !before.belongs(id) && !keep.contains(id));
         loop {
             let after = trial.membership();
-            let present = after.active().map(|(id, _)| id);
-            let others = present.filter(|id| !before.belongs(id) && !keep.contains(id));
-            let others: Vec<DeviceId> = others.cloned().collect();
-            if others.is_empty() || actions.len() > before.members.len() {
+            let has_more = |id: &DeviceId| {
+                let mut log = self.logs.get(id).into_iter().flatten();
+                log.any(|entry| after.counts(&entry.id) && !before.counts(&entry.id))
+            };
+            let is_wrong = |id: &&DeviceId| after.belongs(id) || has_more(id);
+            let (wrong, right): (Vec<_>, Vec<_>) = out.into_iter().partition(is_wrong);
+            if wrong.is_empty() {
                 return actions;
             }
-            for device in others {
-                let last = self.last_that_counted(&device, before, &keep);
-                let action = Action::DeviceRemove { device, last };
+            for device in wrong {
+                let last = self.last_that_counted(device, before, &keep);
+                let action = Action::DeviceRemove {
+                    device: device.clone(),
+                    last,
+                };
                 trial.add(signer, action.clone());
                 actions.push(action);
             }
+            out = right;
         }
     }
 
@@ -466,6 +475,11 @@ impl Store {
     /// saved. See rule 10 in the part "Who belongs to the brain" of `docs/design.md`.
     pub fn used(&self) -> usize {
         self.graph.used_with(&[])
+    }
+
+    /// Whether there could be no room any more to remove somebody.
+    pub fn is_full(&self) -> bool {
+        self.graph.is_full()
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {

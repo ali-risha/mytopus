@@ -938,6 +938,7 @@ impl<'a> Run<'a> {
             // Let a removed computer, or whoever has a replaced recovery kit, find out what has
             // happened. They can't read anything that comes later.
             self.send_with_last_key(|action| action.shuts_out().next().is_some())?;
+            self.check_room()?;
             let key = VaultKey::generate();
             let announcement = Action::Epoch {
                 key: key.id().clone(),
@@ -947,7 +948,17 @@ impl<'a> Run<'a> {
             self.ring.add(key, &BTreeMap::from([(own.id(), &own)]))?;
             self.store.write(|w| w.add(announcement))?;
         }
-        self.upload_keys()
+        self.upload_keys()?;
+        self.check_room()
+    }
+
+    /// Without room for one more removal, the person could not shut out a stolen computer any more.
+    /// It would read everything that is sent from then on. So nothing is sent.
+    fn check_room(&self) -> Result<(), SyncError> {
+        if self.store.is_full() {
+            return Err(StoreError::TooMuch.into());
+        }
+        Ok(())
     }
 
     /// This computer is out. But it can have done something before it knew that, for example removed

@@ -560,6 +560,15 @@ impl Graph {
         percent.into_iter().max().unwrap_or(0)
     }
 
+    /// Whether there could be no room any more to remove somebody. That is one more change, and with
+    /// all the ids that it can have, it is smaller than this.
+    pub fn is_full(&self) -> bool {
+        const REMOVAL: usize = 256 << 10;
+        self.changes.len() >= MAX_MEMBER_CHANGES
+            || self.member_size + REMOVAL > MAX_MEMBER_SIZE
+            || self.size + REMOVAL > MAX_SIZE
+    }
+
     /// Whether this is more than rule 10 allows.
     pub fn is_too_much(&self) -> bool {
         self.ends.tips.len() > MAX_TIPS || self.is_too_large()

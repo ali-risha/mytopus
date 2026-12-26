@@ -300,6 +300,34 @@ fn with_the_kit_a_shut_out_computer_lets_itself_in_again() {
     }
 }
 
+/// While the desk was out, the others used a key that it never got. None of them ever comes back.
+/// But the recovery kit has that key, too.
+#[test]
+fn with_the_kit_a_computer_also_gets_what_was_saved_while_it_was_out() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        mini,
+        key,
+        ..
+    } = &three;
+    remove(laptop, "Desk");
+    mini.app.work_once();
+    let id = mini.save("fact", "Only here", "Saved while the desk was out.");
+    mini.app.work_once();
+    desk.app.work_once();
+    assert_eq!(phase(desk), "removed");
+
+    let removal = json!({"id": desk.id_of("Laptop"), "key": key});
+    desk.ask("computers.remove", removal);
+    assert_eq!(desk.names(), ["Desk", "Mini"]);
+    assert_eq!(desk.titles(), ["Only here", "Tea"]);
+    let text = &desk.ask("items.get", json!({"id": id}))["text"];
+    assert_eq!(text, "Saved while the desk was out.");
+    assert_eq!(desk.notices(), Vec::<String>::new());
+}
+
 /// The kit opens the copy on a new computer. Returns the names of the computers about which the
 /// person is asked, and of the others that could be in again.
 fn open(on: &Computer, three: &Three) -> [Vec<String>; 2] {

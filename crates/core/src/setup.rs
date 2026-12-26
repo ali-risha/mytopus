@@ -15,7 +15,7 @@ use crate::files;
 use crate::graph::MAX_ENDS;
 use crate::ids::{DeviceId, KeyId, OpId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
-use crate::keys::{SecretKey, VaultKey};
+use crate::keys::{PublicKey, SecretKey, VaultKey};
 use crate::membership::{Member, Membership};
 use crate::names::is_invisible;
 use crate::op::{Action, FORMAT, Heads, SignedGenesis, recovery_proof};
@@ -184,16 +184,9 @@ fn open_with_kit(
         if number > 0 {
             thread::sleep(NEXT_LOOK);
         }
-        let wrapped = wrapped_for(remote, &kit.public().id())?;
-        if wrapped.is_empty() {
+        let Some(keys) = keys_for_kit(remote, kit)? else {
             return Ok(None);
-        }
-        let keys = wrapped.iter().filter_map(|(name, data)| {
-            let (id, _) = parse_wrapped_name(name)?;
-            let key = VaultKey::unwrap(kit, data).ok()?;
-            (*key.id() == id).then_some(key)
-        });
-        let keys: Vec<VaultKey> = keys.collect();
+        };
         match read_brain(remote, keys.iter()) {
             Ok(genesis) => return Ok(Some((keys, genesis))),
             Err(SyncError::OtherBrain | SyncError::Incomplete) => {}
@@ -201,6 +194,40 @@ fn open_with_kit(
         }
     }
     Err(SyncError::Incomplete)
+}
+
+/// The vault keys that this kit opens at the moment. `None` if there are none for it.
+fn keys_for_kit(remote: &dyn Remote, kit: &SecretKey) -> Result<Option<Vec<VaultKey>>, SyncError> {
+    let wrapped = wrapped_for(remote, &kit.public().id())?;
+    let keys = wrapped.iter().filter_map(|(name, data)| {
+        let (id, _) = parse_wrapped_name(name)?;
+        let key = VaultKey::unwrap(kit, data).ok()?;
+        (*key.id() == id).then_some(key)
+    });
+    let keys = keys.collect();
+    Ok((!wrapped.is_empty()).then_some(keys))
+}
+
+/// Keep all vault keys that this kit opens. A computer that was shut out for a while did not get
+/// those that were made in the meantime. Whoever has them would write again what needs them, but
+/// perhaps they never come back.
+pub fn keep_keys_of(
+    kit: &SecretKey,
+    store: &Store,
+    ring: &mut Ring,
+    remote: &dyn Remote,
+) -> Result<(), SetupError> {
+    let keys = keys_for_kit(remote, kit)?;
+    Ok(keep(ring, keys.unwrap_or_default(), &store.key().public())?)
+}
+
+fn keep(ring: &mut Ring, keys: Vec<VaultKey>, me: &PublicKey) -> Result<(), RingError> {
+    for key in keys {
+        if ring.get(key.id()).is_none() {
+            ring.add(key, &BTreeMap::from([(me.id(), me)]))?;
+        }
+    }
+    Ok(())
 }
 
 /// Get the brain back from the storage with nothing but the recovery kit. All its computers stay
@@ -406,9 +433,7 @@ impl Recovery {
             keep_key(home, keychain, &key)?;
             let me = key.public();
             let mut ring = Ring::open(&keys_dir(home), &key)?;
-            for vault_key in keys {
-                ring.add(vault_key, &BTreeMap::from([(me.id(), &me)]))?;
-            }
+            keep(&mut ring, keys, &me)?;
             let mut store = Store::create(home, key, &genesis)?;
             let report = pull(&mut store, &mut ring, remote)?;
             check_kit(&store, kit)?;

@@ -298,7 +298,8 @@ names, and the past of all that. It *has seen* what is in its past.
 **3. What is taken in.** A device takes in every change as soon as all of its past is here, no matter who signed it. It
 throws a change away for good
 
-- if it is not readable, is larger than 1 MB, or has a number or a time that nobody has honestly,
+- if it is not readable, if its payload has more than 1,048,576 bytes, if its number is not between 1 and 2^40, or if
+  its time is not between 0 and 253402300799999, which is the end of the year 9999 in milliseconds,
 - if its author is not from the genesis record, and nothing in its past brings the author in,
 - if the signature is not right,
 - if `prev` names a change of somebody else, if `seen` names one of its own author, or if `seen`, `last` or `old` name
@@ -337,9 +338,9 @@ in. This can only add changes, so there is one result, whatever is looked at fir
 **8. Who belongs.** A signer *belongs* if it is from the genesis record or is brought in by a change that counts, and if
 no cut that holds names it. Otherwise it is *out*. The reasons for that are all cuts that hold and name it. If no change
 that brings it in counts, then the cuts that hold and hit one of these changes are reasons, too, and so are those that
-hit a change through which the authors of these changes were brought in. So there is always at least one. If none of
-its reasons counts, it is *contested*. The state is made of the changes that count and of no others, also for contents,
-approvals and erasing.
+hit a change through which the authors of these changes were brought in. An author from the genesis record needs no such
+change. So there is always at least one reason. If none of them counts, the signer is *contested*. The state is made of
+the changes that count and of no others, also for contents, approvals and erasing.
 
 **9. Vault keys.** A vault key is one of the brain if the genesis record names it, or if an `epoch` that counts
 announces it with the right proof. A device that belongs gives all such keys that it has to everybody who belongs, and
@@ -362,13 +363,17 @@ the device that makes it, so nobody needs an older one.
 
 The announcement of a key can stop counting, because the one who made it is shut out from an earlier time on. A device
 that is added later never gets that key. So everybody who still has what is in such packs and chats writes it again with
-a clean key. The old file is deleted if nothing else is in it. Otherwise whoever comes later would always be told that
-something is missing.
+a clean key: all changes, but only the contents that count. The old file is deleted if nothing else is in it. Otherwise
+whoever comes later would always be told that something is missing.
 
 **10. Limits.** This is too much: more than 2,000 changes about members and vault keys, more than 16 MB of them, more
 than 10 of them that bring in the same signer, more than 1,000 changes that no other change names, or more than 512 MB
 of changes altogether. A MB is 1,048,576 bytes here, and only the payloads and signatures are counted. A device takes in
 nothing of what would go beyond that. It stops, says so, sends nothing and gives nobody a key.
+
+If there could be no room for one more removal, then nobody could shut out a stolen device any more, and it would read
+everything that comes. So from then on a device still takes in everything, and still tells the others about removals,
+but it says that the brain is full and sends nothing else.
 
 ### Examples
 
@@ -407,17 +412,21 @@ one is not.
   bring them in: whoever is out can still sign that they add a device that is in anyway, and must not come in again by
   that.
 - A removal can undo others. Whoever would come in again by that without a word of the person is shut out once more in
-  the same step. Then `last` only has what counted before.
+  the same step. The same goes for somebody who stays out, if more would count of what they did. In both cases, `last`
+  only has what counted before.
 - In each of `prev`, `seen`, `last` and `old`, a new change names at most 1,000 others. There are only more if somebody
   floods the brain.
 - Normal use stays far away from the limits in rule 10. Fifty saves a day need about 100 MB in ten years, and replacing
   a device takes three changes about members and vault keys. From 80 percent of one of the limits on, the program warns
-  the person. Then there is still room to remove a device that floods the brain. The person also has to change the
-  password of the storage, because a device that is out can go on writing there.
+  the person. If a device floods the brain slowly, there is still room then to remove it. The person also has to change
+  the password of the storage, because a device that is out can go on writing there. But a thief can also use up
+  everything at once. Then only a new brain helps, and because nobody sends anything any more, the thief gets nothing.
 - A device that is out signs nothing with its own key. It gets no keys and sends no contents. But it still sends the
   changes about members that are not in the storage yet, for example a removal from before it knew that it is out, and
   what they have seen. For that it uses the newest key of the brain that it has.
-- With a kit that belongs, every computer can sign a removal, also one that is out.
+- With a kit that belongs, every computer can sign a removal, also one that is out. Then it also keeps all vault keys
+  that the kit opens. It did not get those that were made while it was out, and perhaps nobody who has them ever comes
+  back.
 - A removal is sent with the newest key from before it. So whoever is removed normally hears of it, and can read nothing
   that comes later. There are two exceptions. Whoever loses a quarrel may not hear of the decision. And a computer that
   was away for very long may not have the key for that file. It only says that it can't read the newest changes.
@@ -533,6 +542,7 @@ Store::heights(&self) -> BTreeMap<DeviceId, u64>            // how many changes 
 Store::signed_after(&self, signer: &DeviceId, after: u64) -> &[Signed]   // in the order in which they came in here
 Store::counted(&self) -> impl Iterator<Item = &Entry>       // the changes that count
 Store::used(&self) -> usize                                 // percent of the limit in rule 10 that is nearest
+Store::is_full(&self) -> bool                               // there could be no room for one more removal
 Writer::add(&mut self, action: Action) -> Result<OpId, StoreError>   // `Removed` if this device is out
 Writer::add_as(&mut self, kit: &SecretKey, action: Action) -> Result<OpId, StoreError>   // `WrongKey` if it is out
 Store::ingest(&mut self, incoming: Incoming) -> Result<Ingested, StoreError>   // `TooMuch` beyond rule 10
@@ -545,6 +555,7 @@ State::disputed: BTreeMap<ItemId, BTreeSet<Digest>>   // somebody contested has 
 kit_fits(store: &Store, kit: &SecretKey) -> bool     // whether this kit belongs
 replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<(), SetupError>   // in place of all others
 remove_computer(store: &mut Store, id: &DeviceId) -> Result<(), StoreError>   // with `heads_for_removal`
+keep_keys_of(kit: &SecretKey, store: &Store, ring: &mut Ring, remote: &dyn Remote) -> Result<(), SetupError>
 struct Answers { computer: String, gone: BTreeSet<DeviceId>, back: BTreeSet<DeviceId> }   // no word: nothing changes
 Recovery::computers(&self) -> &BTreeSet<DeviceId>    // belong or are contested. Ask for each one whether it is lost
 Recovery::removed(&self) -> &BTreeSet<DeviceId>      // the others that are out and could be in again with `back`

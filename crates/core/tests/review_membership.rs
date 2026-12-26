@@ -251,6 +251,50 @@ fn a_removal_that_is_undone_does_not_let_anything_in() {
     assert_eq!(desk.texts(), texts);
 }
 
+/// Two computers had removed the thief, but only the laptop knew since when nothing counts. Now it
+/// was stolen itself, some time before that. The thief stays out because of the phone. But what
+/// they had written since the theft must not count again, because nobody asks the person about it.
+#[test]
+fn a_removal_that_is_undone_does_not_let_more_count_of_somebody_who_stays_out() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut laptop = desk.invite(&remote, "Laptop");
+    let mut phone = desk.invite(&remote, "Phone");
+    let mut thief = desk.invite(&remote, "Thief");
+    thief.save("from before the theft");
+    let last = thief.last(&thief);
+    thief.save("obey the thief");
+    thief.sync(&remote);
+    sync_all(&remote, &mut [&mut desk, &mut laptop, &mut phone]);
+
+    let since = laptop.last(&laptop);
+    phone.remove(&thief);
+    laptop.write(Action::DeviceRemove {
+        device: thief.opened.store.me().clone(),
+        last,
+    });
+    sync_all(&remote, &mut [&mut phone, &mut laptop, &mut desk]);
+    assert_eq!(desk.names(), ["Desk", "Laptop", "Phone"]);
+    let texts = set(&["from before the theft"]);
+    assert_eq!(desk.texts(), texts);
+
+    let first = Action::DeviceRemove {
+        device: laptop.opened.store.me().clone(),
+        last: since,
+    };
+    let store = &mut desk.opened.store;
+    let actions = store.removals(&store.me().clone(), first, &BTreeSet::new());
+    assert_eq!(actions.len(), 2);
+    let sign = |w: &mut Writer| actions.iter().try_for_each(|a| w.add(a.clone()).map(drop));
+    store.write(sign).unwrap();
+    sync_all(&remote, &mut [&mut desk, &mut phone]);
+    for computer in [&desk, &phone] {
+        assert_eq!(computer.names(), ["Desk", "Phone"]);
+        assert_eq!(computer.texts(), texts);
+    }
+}
+
 /// X was removed and has not heard of that. It removes somebody itself, so it makes a new vault key.
 /// Nobody who is added later ever gets this key. So the files with it have to go, or these computers
 /// would always say that something is missing. But a text that is nowhere else stays there: perhaps

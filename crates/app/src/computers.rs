@@ -11,7 +11,7 @@ use mytopus_core::membership::{Event, Membership};
 use mytopus_core::op::{Action, Heads};
 use mytopus_core::pairing::{Guest, Invitation, Refusal, VALID_MS};
 use mytopus_core::remote::Remote;
-use mytopus_core::setup::{SetupError, kit_fits};
+use mytopus_core::setup::{SetupError, keep_keys_of, kit_fits};
 use mytopus_core::store::{Store, StoreError, What, now_ms};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -692,7 +692,14 @@ impl Inner {
         let told = self.with_any(&mut Access::new(&self.places.home), |brain| {
             let removal = Removal::new(brain.store, &id, since, &back)?;
             self.change_members(brain, |brain| {
-                self.shut_out_by(brain.store, &removal, kit.as_ref())
+                self.shut_out_by(brain.store, &removal, kit.as_ref())?;
+                if let Some(kit) = &kit {
+                    // If this does not work, then only what was saved here is certain to be here.
+                    // The others write the rest again, as soon as they have heard of the removal.
+                    let remote = self.remote(&brain.config)?;
+                    let _ = keep_keys_of(kit, brain.store, brain.ring, &*remote);
+                }
+                Ok(())
             })
         })?;
         self.signal.copy_now();
