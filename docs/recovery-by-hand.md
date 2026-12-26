@@ -68,8 +68,9 @@ get:
 | `deleted` | Deleted entries with their last content |
 | `older` | Earlier versions, and what you had refused |
 | `chats` | Your saved chats |
+| `not-trusted` | What does not count, with a folder for each computer that it comes from. Most people don't have this one. |
 | `list.txt` | Every version with its day, its author and its computer |
-| `READ-ME.txt` | An explanation, and all problems, if there were any |
+| `READ-ME.txt` | An explanation, which computers belong to your brain, and all problems, if there were any |
 
 **The new files are not encrypted.** Keep them safe, and delete them when you don't need them any
 more.
@@ -79,10 +80,13 @@ Good to know:
 - What you erased for good in Mytopus does not come back.
 - When two computers had changed the same entry at the same time, you get both versions. Mytopus
   itself would show them as one text if they fit together.
-- The script does not check who made a change. Mytopus does, and ignores changes from somebody who
-  has only an old key, for example from a stolen computer. If that could matter to you, look at the
-  names of the computers in `list.txt`, and be careful with skills and connections to tools: these
-  can start programs.
+- After you remove a computer, nothing that it writes counts any more. If it wrote something all the
+  same, you find that in `not-trusted`. Read it with care: somebody else could have written it, for
+  example a thief. Don't give it to an agent. Skills and connections to tools can start programs.
+- Every change is signed. Mytopus checks the signatures, but the script can't. So somebody with an
+  old key, for example from a stolen computer, could write something in the name of another one of
+  your computers, and the script would not notice. If that could matter to you, look through
+  `list.txt` for things that you don't know.
 
 ### If it does not work
 
@@ -90,7 +94,24 @@ Good to know:
 |---|---|
 | `This recovery key does not open this copy` | There is a typing mistake, or you made a newer kit later, or this is the copy of another brain. |
 | `Changes from … are missing` | The copy is not complete. Maybe your cloud drive has not downloaded everything yet. |
-| `… can't be opened` or `… is damaged` | This one file is broken. Everything else still comes out. Many cloud drives keep older versions of a file or a trash, and you may find a good one there. |
+| `… can't be opened` or `… is damaged` | This one file is broken, or one is missing in the folder `keys`. Everything else still comes out. Many cloud drives keep older versions of a file or a trash, and you may find a good one there. |
+| `Nobody can say whether … belongs to the brain` | Computers have removed each other. See [the next part](#if-computers-have-removed-each-other). |
+| `This recovery kit never got the key for some files` | That is normal after a theft. Whoever has the stolen computer makes a key of their own, and a new recovery kit does not get it. Mytopus saves what counts once more, in other files. |
+| `Changes from … can't be right` | Somebody else has put them into your copy. You can ignore them. |
+
+### If computers have removed each other
+
+Say that somebody steals your tablet. You remove it on your laptop. At the same time, the thief
+removes your laptop on the tablet. Now each of them says that the other one does not belong to your
+brain, and nobody can tell from the files who is right. So Mytopus trusts neither of them until you
+decide. The script does the same, and tells you their names.
+
+- **If Mytopus still runs, decide there.** Open it on a computer that still belongs to your brain,
+  or choose **Use my recovery kit** on a new one. Remove the computer that you don't have any more,
+  and say which ones are still yours. Then what they wrote counts again.
+- **If you can't start Mytopus any more,** look into `not-trusted`. It has one folder for each of
+  these computers. You know which one was in your hands, so take what you need from its folder. Be
+  careful with the others.
 
 ## The long way: by hand
 
@@ -157,7 +178,8 @@ ForEach-Object {
 ```
 
 If you never saved chats, the folder `chats` is missing, and you see a message about it. That is
-fine.
+fine. If a computer of yours was stolen once, `age` may say `no identity matched` for a few files.
+That is normal, too: the thief made a key of their own.
 
 **4. Read them.** Each text file has one record per line. Search all of them for a word that you
 remember. Lines with `"text"` have what you are looking for. The next part explains the rest.
@@ -168,7 +190,7 @@ copy can read everything.
 ## For developers: how the copy is built
 
 This is enough to write a reader of your own. [open-brain.py](recovery/open-brain.py) is one in
-about 600 lines.
+about 950 lines.
 
 ### Files
 
@@ -185,8 +207,13 @@ Names have 32 hexadecimal digits, `n` is a decimal number. All `.age` files outs
 one recipient of the type `mlkem768x25519`, as in the
 [specification of age](https://c2sp.org/age). `brain.age`, `packs` and `chats` open with one of the
 vault keys. An open file in `keys` is a normal key file of `age` with a line break at its end, so
-several of them can simply be joined. There is a new vault key whenever a computer is removed or
-the kit is replaced.
+several of them can simply be joined. But try each of them first: with one line that is nonsense,
+`age` does not use the others either. There is a new vault key whenever a computer is removed or the
+kit is replaced.
+
+A computer that does not belong to the brain can also make a vault key. The kits that come later
+don't get that one, so they can't open the files with it. Mytopus writes what counts in them again
+with a good key. A reader should say that such files are there.
 
 `brain.age` is JSON. An open pack or chat is gzip with any number of zero bytes behind it. In it is
 UTF-8 text with one JSON object per line. An open file never has more than 64 MiB.
@@ -196,12 +223,27 @@ Below, `hash(a, b)` is the SHA-256 of `a`, a zero byte and `b`, in hexadecimal d
 ### The first record
 
 `brain.age` is `{"genesis":"<text>","device_sig":"…","recovery_sig":"…"}`. The text is JSON again:
-`device` and `recovery` are the public keys of the first computer and of the first kit, each with
-the parts `age` and `sign`, and `name` is the name of the computer. The id of the brain is
-`hash("mytopus/genesis/v1", text)`.
 
-A computer or a kit has the first 32 digits of
-`hash("mytopus/device-id/v1", sign + "\n" + age)` as its id.
+| Field | Meaning |
+|---|---|
+| `v` | The number of the format, 1 |
+| `nonce` | A random number, so that no two brains have the same id |
+| `at` | The time in milliseconds since 1970 |
+| `device`, `recovery` | The public keys of the first computer and of the first kit, each with the parts `age` and `sign` |
+| `name` | The name of the first computer |
+| `key` | The id of the first vault key |
+
+These are the ids. All but the first one are the first 32 digits of the hash:
+
+| Id of | Hash |
+|---|---|
+| the brain | `hash("mytopus/genesis/v1", text)` |
+| a computer | `hash("mytopus/device-id/v1", sign + "\n" + age)` |
+| a recovery kit | `hash("mytopus/kit-id/v1", sign + "\n" + age)` |
+| a vault key | `hash("mytopus/key-id/v1", its public key for age)` |
+
+In the names of the files in `keys`, a kit has the id that a computer with the same key would have.
+Everywhere else it has the id of a kit.
 
 ### Packs
 
@@ -218,19 +260,29 @@ The same change and the same content can be in several packs.
 ```json
 {
   "v": 1,
-  "dev": "7732b22d0ae9cb003cc5741f0f95d50f",
-  "seq": 5,
-  "prev": "72dc4d089eaad6b65e85547702607d811ca3fb3fde562bc6200b1bb92691c635",
-  "seen": { "8f08c089bbc17e323263ddbec2466ac1": 2 },
-  "at": 1798258320745,
-  "do": { "t": "put", "item": "f23dbf1d0ec04848d712f895", "kind": "fact", "parents": ["72dc…"], "body": "3719…" }
+  "dev": "bea5a27f06063d7e11dd037ade24a3bc",
+  "seq": 2,
+  "prev": ["399c42aa0c7651e069858da8df9d2bbb56fa55d9844e273e56c031e91a3067a9"],
+  "seen": { "137d41b582784a48b7d389ca335654e8": ["861bd1d8…"], "367e7a334dea6f0db40bb24746dcd33b": ["2d187819…"] },
+  "at": 1798316322544,
+  "do": { "t": "put", "item": "ab917e8312bdd56e728f95d2", "kind": "fact", "body": "944cf86c…", "ok": true }
 }
 ```
 
-`dev` is the computer. Only when a computer was added with the recovery kit, it is the kit. `seq`
-counts the changes of a computer from 1, and `prev` is the id of the one before. `seen` has the
-numbers that it knew of other computers, so you can notice when something is missing. `at` is the
-time in milliseconds since 1970. `do` is one of these:
+| Field | Meaning |
+|---|---|
+| `v` | The number of the format, 1. Only a newer Mytopus can read a change with a higher one. |
+| `dev` | Who signed the change: the id of a computer or of a recovery kit |
+| `prev` | The ids of the last changes of the same signer. Normally that is one. There are more if the files of a computer were copied and both went on. The first change has none. |
+| `seq` | One more than the highest `seq` in `prev`, or 1 |
+| `seen` | The ids of the last changes of all others that this computer knew, by their signers. Left out are those that one of them had seen in its turn. |
+| `at` | The time in milliseconds since 1970, by the clock of the signer |
+| `do` | What the change does |
+
+So each change names others by their ids. If one of these is not in the copy, then something is
+missing. The *past* of a change is everything that it names, and the past of all that.
+
+`do` is one of these:
 
 | `t` | Other fields | Meaning |
 |---|---|---|
@@ -239,13 +291,16 @@ time in milliseconds since 1970. `do` is one of these:
 | `forget` | `item`, `blobs` | The entry is erased for good, with these contents. |
 | `forget-chat` | `chat` | A chat is erased. |
 | `approve`, `reject` | `item`, `op` | The person said yes or no to the version with this id. |
-| `device-add` | `key`, `name` | A computer was added. |
-| `device-remove` | `device`, `last` | A computer was removed. Its changes after the number `last` don't count. |
-| `recovery-set` | `key`, `proof` | There is a new recovery kit. |
-| `epoch` | `key`, `proof` | There is a new vault key. The proof shows that the computer really had it. |
+| `device-add` | `key`, `name` | A computer was added. `key` is its public key, with `age` and `sign`. |
+| `device-remove` | `device`, `last` | The computer with the id `device` was removed. `last` has the ids of its last changes that still count. If it is empty, none of them counts. |
+| `recovery-set` | `key`, `proof`, `old` | There is a new recovery kit with this public key. `old` has the ids of the kits that it takes the place of, and for each of them the ids of the last changes that still count, as in `last`. |
+| `epoch` | `key`, `proof` | There is a new vault key with this id. The proof shows that the signer really had it. |
 
 The kinds are `fact`, `instruction` (a rule), `skill`, `tool` (a connection to a tool),
 `agent-file` (an own file of an agent), `task`, `handoff` and `space` (the settings of an area).
+
+`prev`, `seen` and the `parents` of a `put` are left out if they are empty, and `ok` and `hold` if
+they say no. Whoever signs a `device-add` can write any name. So clean it before you show it.
 
 ### Contents
 
@@ -268,11 +323,34 @@ The `body` of a version is JSON:
 `agent`, `import` (from the files of an agent) or `folder` (a change in the brain folder). Empty
 parts are left out.
 
+### Which changes count
+
+Somebody with a stolen computer can sign changes, too, and can remove your other computers. The
+rules that decide in every case are in the design document:
+[Who belongs to the brain](design.md#who-belongs-to-the-brain).
+
+Normally nobody quarrels, and these three rules are enough:
+
+1. The first computer and the first kit are in `brain.age`. A change of anybody else only counts if
+   its past has a `device-add` or a `recovery-set` that counts and that brings in its signer.
+2. A `device-remove` shuts out a computer, and a `recovery-set` shuts out the kits in `old`. Of
+   their changes, only the ones in `last` or `old` count, and those before them, along `prev`. A kit
+   in the place of a computer means nobody, and so does a computer in the place of a kit.
+3. Of what a kit has signed, only `device-add`, `device-remove` and `recovery-set` count.
+
+Then look whether every `device-remove` and every `recovery-set` counts. If so, the result is right.
+If not, somebody who was shut out has shut out others. Then you need the full rules. Or tell the
+person that there is a quarrel in this brain that you can't decide.
+
+Whoever is in `brain.age` or was brought in by a change that counts belongs to the brain, unless
+somebody has shut them out.
+
+Mytopus also throws away changes that can't be right, for example because of a wrong signature or a
+wrong `seq`, and everything that names them. That is rule 3 in the design document.
+
 ### Which version counts
 
-1. Leave out changes of computers that were never added, and those of a removed computer after its
-   `last` number. The first computer is in `brain.age`. A kit can add computers until there is a
-   newer kit.
+1. Leave out all changes that don't count, whatever they do. But show the person what is in them.
 2. Leave out entries with a `forget`.
 3. A version needs an OK if its kind is not `fact`, `task` or `handoff`, or if it has `hold`. It has
    one if it says `ok` itself, or if the newest decision about it is `approve`. Without a decision
@@ -283,7 +361,9 @@ parts are left out.
 
 ### Chats
 
-The first line is `{"mytopus":1,"by":"<computer>","sig":"…"}`. The second one describes the chat:
+The first line is `{"mytopus":1,"by":"<computer>","sig":"…"}`. Only trust a chat if the computer in
+`by` belongs to the brain. When a computer is removed, another one signs its chats again. The second
+line describes the chat:
 `agent`, `title`, `area`, `folder`, `started`, `ended`, `computer`, and `only_summary` if just the
 first request and the last answer were kept. All further lines are messages with `role` (`user`,
 `assistant` or `tool`), `text`, and sometimes `at` and `tool`.
@@ -302,8 +382,11 @@ keys. Every signed text has three parts with a zero byte between them. Some of t
 
 ### Test it
 
-There is a small program that makes a made-up brain with several computers, a replaced recovery kit
-and saved chats. The test opens it with the script and compares the result with what went in:
+There is a small program that makes two made-up brains. The first one has several computers, a
+theft, a replaced recovery kit and saved chats. In the second one, two computers have removed each
+other. The test opens both with the script and compares the result with what went in. It also
+compares who belongs to the brain and which changes count with what Mytopus says, for these two and
+for some hundred random histories:
 
 ```
 cargo run -p mytopus-core --example sample_storage -- sample
