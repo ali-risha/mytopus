@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::chats::ChatError;
 use crate::files;
 use crate::graph::MAX_ENDS;
-use crate::ids::{DeviceId, KeyId, VaultId, hex, random_bytes};
+use crate::ids::{DeviceId, KeyId, OpId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
 use crate::keys::{SecretKey, VaultKey};
 use crate::membership::{Member, Membership};
@@ -304,10 +304,10 @@ impl Shown {
 
     /// Work out what to sign for these answers.
     ///
-    /// The kit shuts out those that are gone, and those that have shut out somebody who stays. What
-    /// did not count when the person looked does not count of them later either. If that makes a
-    /// removal void, then somebody can be in again of whom the person has said nothing. So the kit
-    /// shuts out these, too.
+    /// The kit shuts out those that are gone, and those that have shut out somebody who stays. If
+    /// that makes a removal void, somebody of whom the person has said nothing can be in again, or
+    /// is still out but more counts of what they did. So the kit shuts out these, too. Of all who
+    /// don't stay, nothing counts then that did not count when the person looked.
     fn plan(&self, store: &Store, kit: &SecretKey, answers: &Answers) -> Plan {
         let (kit, me) = (kit.public().kit_id(), store.key().public());
         let known = self.membership.members.keys();
@@ -326,9 +326,13 @@ impl Shown {
             let against: BTreeSet<&DeviceId> = staying
                 .flat_map(|member| member.out.iter().map(|reason| &reason.by.by))
                 .collect();
+            let is_new = |id: &OpId| membership.counts(id) && !self.membership.counts(id);
+            let news = store.entries().filter(|entry| is_new(&entry.id));
+            let news: BTreeSet<&DeviceId> = news.map(|entry| &entry.op.dev).collect();
             let must_go = |id: &&DeviceId| {
                 let is_lost = answers.gone.contains(*id) && membership.is_contested(id);
-                let is_wrong = membership.belongs(id) || is_lost || against.contains(*id);
+                let is_back = membership.belongs(id) || news.contains(*id);
+                let is_wrong = is_back || is_lost || against.contains(*id);
                 is_wrong && !stays(id) && !done.contains(*id)
             };
             let wrong: Vec<&DeviceId> = known.clone().filter(must_go).collect();
@@ -671,6 +675,9 @@ pub(crate) fn join(
     }
     result
 }
+
+#[cfg(test)]
+mod answers;
 
 #[cfg(test)]
 mod tests {
