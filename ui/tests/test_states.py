@@ -109,6 +109,7 @@ def test_this_computer_was_removed(open_app):
     app.click("Next")
     app.field("Code from the other computer").fill(CODE)
     app.click("Next")
+    app.click("Yes, the same number")
     app.title("Which agents should share the memory?")
     assert app.asked("setup.join_start")["place"] == {"type": "folder", "path": ONE_DRIVE}
 

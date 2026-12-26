@@ -16,6 +16,10 @@ use crate::keys::{PublicKey, SecretKey};
 pub const FORMAT: u32 = 1;
 /// Largest payload that is accepted.
 pub const MAX_PAYLOAD: usize = 1 << 20;
+/// Largest number of a change that is accepted. No computer ever makes so many.
+const MAX_NUMBER: u64 = 1 << 40;
+/// Latest time that is accepted: the end of the year 9999.
+pub const MAX_TIME: i64 = 253_402_300_799_999;
 
 /// What kind of thing an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -148,6 +152,24 @@ pub struct Op {
     pub action: Action,
 }
 
+impl Op {
+    /// Whether the numbers and the time can be right. Once a change is taken in, every computer
+    /// calculates with them from then on. So a stolen computer must not be able to give the others
+    /// numbers that no calculation can bear.
+    fn is_possible(&self) -> bool {
+        let seen = |device: &DeviceId| self.seen.get(device).copied().unwrap_or(0);
+        let last_was_seen = match &self.action {
+            Action::DeviceRemove { device, last } if *device == self.dev => *last < self.seq,
+            Action::DeviceRemove { device, last } => *last <= seen(device),
+            _ => true,
+        };
+        last_was_seen
+            && (0..=MAX_TIME).contains(&self.at)
+            && self.seq <= MAX_NUMBER
+            && self.seen.values().all(|number| *number <= MAX_NUMBER)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum OpError {
     #[error("the change is not readable")]
@@ -204,7 +226,8 @@ impl Signed {
             return Err(OpError::Newer);
         }
         let op: Op = serde_json::from_str(&self.op).map_err(|_| OpError::Malformed)?;
-        if op.v != FORMAT || op.seq == 0 || (op.seq == 1) != op.prev.is_none() {
+        if op.v != FORMAT || op.seq == 0 || (op.seq == 1) != op.prev.is_none() || !op.is_possible()
+        {
             return Err(OpError::Malformed);
         }
         Ok(op)
@@ -276,6 +299,9 @@ impl SignedGenesis {
             serde_json::from_str(&self.genesis).map_err(|_| OpError::Malformed)?;
         if genesis.v > FORMAT {
             return Err(OpError::Newer);
+        }
+        if !(0..=MAX_TIME).contains(&genesis.at) {
+            return Err(OpError::Malformed);
         }
         let message = message("mytopus/genesis/v1", "", &self.genesis);
         if !genesis.device.is_valid()
@@ -350,8 +376,41 @@ mod tests {
             read(&serde_json::to_string(&op).unwrap()),
             Err(OpError::Malformed)
         );
-        // An action of a newer version in the same format is kept as unknown.
+        // Numbers and times that nobody has honestly.
         op.seq = 1;
+        let other = SecretKey::generate().public().id();
+        let remove = |device: &DeviceId, last| Action::DeviceRemove {
+            device: device.clone(),
+            last,
+        };
+        let impossible = [
+            Op {
+                at: i64::MIN,
+                ..op.clone()
+            },
+            Op {
+                at: MAX_TIME + 1,
+                ..op.clone()
+            },
+            Op {
+                seen: BTreeMap::from([(other.clone(), u64::MAX)]),
+                ..op.clone()
+            },
+            Op {
+                action: remove(&other, 4),
+                seen: BTreeMap::from([(other.clone(), 3)]),
+                ..op.clone()
+            },
+            Op {
+                action: remove(&op.dev, 1),
+                ..op.clone()
+            },
+        ];
+        for op in impossible {
+            let text = serde_json::to_string(&op).unwrap();
+            assert_eq!(read(&text), Err(OpError::Malformed), "{text}");
+        }
+        // An action of a newer version in the same format is kept as unknown.
         let text = serde_json::to_string(&op)
             .unwrap()
             .replace("\"delete\"", "\"paint\"");

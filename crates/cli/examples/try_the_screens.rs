@@ -8,6 +8,7 @@
 //! comes in (press Enter) makes a new one. With `MYTOPUS_ELSEWHERE` it is a name below `localhost`,
 //! like on a Mac and for tunnels.
 
+#[allow(dead_code)] // the program needs a little more of it
 #[path = "../src/page.rs"]
 mod page;
 

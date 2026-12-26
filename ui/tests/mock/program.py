@@ -56,6 +56,11 @@ OTHER_SERVER = Problem(
 )
 
 
+NOT_JOINING = Problem("not_ready", "This computer is not joining a brain.", "Enter the code from your other computer again.")
+NO_CODE = Problem("changed", "This code can't be used any more.", "Start again to get a new code.")
+OTHER_NUMBER = Problem("changed", "This is not the number that is shown now.", "Compare the numbers on both computers once more.")
+
+
 def person(computer="Laptop"):
     return {"who": "person", "agent": None, "agent_name": None, "session": None, "computer": computer}
 
@@ -73,6 +78,11 @@ def preview(kind, text):
             tool = json.loads(text)
             text = " ".join([tool["command"], *tool["args"]])
     return text[:200]
+
+
+def next_of(answers):
+    """The next one of the prepared answers. The last one stays."""
+    return answers.pop(0) if len(answers) > 1 else answers[0]
 
 
 def changed_lines(old, new):
@@ -175,8 +185,13 @@ class Program:
         self.servers = {}  # name of an SSH server: the keys that it shows
         self.trusted = {}  # name of an SSH server: the fingerprint that the person said yes to
 
-        self.join_answers = ["waiting", "ready"]
+        self.number = "048 213"  # what both computers show before a new one gets in
+        self.join_answers = ["waiting", "asking"]
+        self.join_after_yes = ["waiting", "ready"]  # the person still has to say yes on the other computer
+        self.joining = None
+        self.join_agreed = False
         self.add_answers = [("waiting", None), ("asking", "New laptop")]
+        self.add_now = None
         self.add_until = 0
         self.still_seen = []
         self.stamp = 0
@@ -410,14 +425,29 @@ class Program:
         self.need_brain(place, secret)
         self.joining = (computer_name, place)
         self.join_left = list(self.join_answers)
+        self.join_agreed = False
 
     def do_setup_join_status(self):
-        state = self.join_left.pop(0) if len(self.join_left) > 1 else self.join_left[0]
+        if self.joining is None:
+            raise NOT_JOINING
+        state = next_of(self.join_left)
         if state == "ready":
             self.start(self.joining[0])
             self.kit_saved = True
             self.use_place(self.joining[1])
-        return {"state": state}
+        is_known = state == "asking" or (state == "waiting" and self.join_agreed)
+        return {"state": state, "check": self.number if is_known else None}
+
+    def do_setup_join_answer(self, yes, check=None):
+        if self.joining is None or self.join_left[0] in ("refused", "expired"):
+            raise NOT_JOINING
+        if not yes:
+            self.join_left = ["refused"]
+            return
+        if check != self.number:
+            raise OTHER_NUMBER
+        self.join_agreed = True
+        self.join_left = list(self.join_after_yes)
 
     # ---- memory ----
 
@@ -1008,19 +1038,27 @@ class Program:
     def do_computers_add_start(self):
         if self.place is None:
             raise Problem("no_copy", "There is no shared place for the copy yet.", "Your computers meet there.")
-        self.add_until = self.now() + 10 * MINUTE
+        self.add_until = self.now() + 30 * MINUTE
         self.add_left = list(self.add_answers)
+        self.add_now = ("waiting", None)
         letters = "".join(self.dice.choice(CODE_LETTERS) for _ in range(25))
         code = "-".join(letters[i : i + 5] for i in range(0, 25, 5))
         return {"code": code, "qr": pretend_qr(code), "until": self.add_until}
 
     def do_computers_add_status(self):
-        state, name = self.add_left.pop(0) if len(self.add_left) > 1 else self.add_left[0]
-        return {"state": state, "name": name}
+        if self.add_now is None:
+            raise NO_CODE
+        self.add_now = state, name = next_of(self.add_left)
+        return {"state": state, "name": name, "check": self.number if state == "asking" else None}
 
-    def do_computers_add_answer(self, yes):
-        name = self.add_left[0][1]
-        self.add_left = [("done" if yes else "expired", name)]
+    def do_computers_add_answer(self, yes, check=None):
+        state, name = self.add_now or (None, None)
+        if state != "asking":
+            raise NO_CODE
+        if yes and check != self.number:
+            raise OTHER_NUMBER
+        self.add_now = ("done" if yes else "refused", name)
+        self.add_left = [self.add_now]
         if yes:
             self.computers.append(
                 {"id": self.new_id("computer"), "name": name, "this": False, "added": self.now(), "last_seen": self.now(), "removed": False}

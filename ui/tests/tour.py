@@ -82,6 +82,10 @@ def nobody_answers(app):
     app.program.join_answers = ["waiting"]
 
 
+def nobody_agrees(app):
+    app.program.join_after_yes = ["waiting"]
+
+
 def another_key(app):
     app.program.servers["server.example"] = [pretend_server_key("ED25519", "somebody else")]
     app.program.trusted["server.example"] = "SHA256:the-old-one"
@@ -147,6 +151,7 @@ TO_KNOWN = (*TO_AGENTS, click("Connect 2 agents"), title("What your agents alrea
 TO_READY = (*TO_KNOWN, tick("Tidy up photos"), click("Bring in 5 entries"), title("Your shared memory is ready"))
 ADD_THIS = (click("Add this computer", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in the code"))
 RECOVER = (click("Use my recovery kit", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in your recovery key"))
+TO_NUMBER = (*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Do both computers show the same number?"))
 OTHER_PLACE = (click("Choose another place"), fold("My own server"))
 SSH = (*OTHER_PLACE, tick("Server with SSH"), fill("Server", "server.example"), fill("User name", "sam"), fill("Folder on the server", "brain"))
 
@@ -197,7 +202,8 @@ TOUR = [
     Stop("computers, remove", "#/computers", (click("Remove: Desktop"), sees("Remove this computer?"))),
     Stop("computers, add", "#/computers/add", (sees("Show the code"),)),
     Stop("computers, the code", "#/computers/add", (click("Show the code"), title("Code for the other computer")), prepare=nobody_answers),
-    Stop("computers, the question", "#/computers/add", (click("Show the code"), title("Is this your computer?"))),
+    Stop("computers, the number", "#/computers/add", (click("Show the code"), title("Do both computers show the same number?"))),
+    Stop("computers, not added", "#/computers/add", (click("Show the code"), click("No, stop"), title("Nothing was shared"))),
     Stop("computers, new kit", "#/computers/kit", (click("Show my new kit"), sees("Save as a file"))),
     Stop("computers, is it saved", "#/computers/kit", (click("Show my new kit"), click("I have saved it"), click("Check"), sees("This is still empty."))),
     Stop("computers, test a kit", "#/computers/test", (type_the_key, click("Test it"), sees("This kit works."))),
@@ -217,7 +223,10 @@ TOUR = [
     Stop("set-up, what they know", steps=TO_KNOWN, scene="new"),
     Stop("set-up, ready", steps=TO_READY, scene="new"),
     Stop("set-up, the code", steps=ADD_THIS, scene="new"),
-    Stop("set-up, waiting", steps=(*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Look at your other computer")), scene="new", prepare=nobody_answers),
+    Stop("set-up, waiting", steps=(*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("In a moment, both computers show a number")), scene="new", prepare=nobody_answers),
+    Stop("set-up, the number", steps=TO_NUMBER, scene="new"),
+    Stop("set-up, the other yes", steps=(*TO_NUMBER, click("Yes, the same number"), title("Now say yes on your other computer as well")), scene="new", prepare=nobody_agrees),
+    Stop("set-up, not added", steps=(*TO_NUMBER, click("No, stop"), title("This computer was not added")), scene="new"),
     Stop("set-up, the key", steps=RECOVER, scene="new"),
     Stop("locked", prepare=phase("locked")),
     Stop("removed", prepare=phase("removed")),

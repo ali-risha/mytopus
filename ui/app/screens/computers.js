@@ -2,17 +2,16 @@
 
 import { call } from '../bridge.js';
 import { askFirst } from '../lib/dialog.js';
-import { focusOn, h, Part, pictureAddress } from '../lib/dom.js';
+import { focusOn, h, Part } from '../lib/dom.js';
 import { act, live, look } from '../lib/live.js';
 import { tell } from '../lib/news.js';
-import { go, goInstead, justArrived, linkTo } from '../lib/router.js';
+import { go, justArrived, linkTo } from '../lib/router.js';
 import { backLink, head, Screen } from '../lib/screen.js';
-import { clock, date, t } from '../lib/text.js';
+import { date, t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, button, decide, Fold, icon, linkButton, loading, note, since, startInField, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, button, Fold, icon, linkButton, note, since, startInField, trouble } from '../lib/ui.js';
 import { KeyField, KitSteps } from './kit.js';
-
-const ASK_AGAIN = 2_000;
+import { AddComputer } from './pairing.js';
 
 export class Computers extends Screen {
   computers = this.ask(() => call('computers.list'));
@@ -80,143 +79,6 @@ export class Computers extends Screen {
     if (!isRemoved) return;
     tell(say('computers.remove.done', { name }));
     await this.computers.load();
-  }
-}
-
-/** Shows a code for another computer, and then asks whether the computer that used it is really theirs. */
-class AddComputer extends Part {
-  code = null;
-  state = 'start';
-  name = null;
-  error = null;
-
-  closed() {
-    clearTimeout(this.timer);
-  }
-
-  view() {
-    return h('div', { class: 'stack' }, this.step());
-  }
-
-  step() {
-    if (!live.state.copy.on) {
-      return [
-        head(t('computers.add')),
-        note('info', t('computers.no_copy'), t('computers.no_copy.hint'), linkButton(t('home.choose_place'), linkTo('settings'), { kind: 'main' })),
-      ];
-    }
-    if (this.state === 'asking') return this.question();
-    if (this.state === 'waiting') return this.show();
-    return [
-      head(t('computers.add')),
-      this.state === 'expired' && note('warn', t('computers.expired'), t('computers.expired.hint')),
-      this.state === 'refused' && note('ok', t('computers.refused'), t('computers.refused.hint')),
-      this.error && trouble(this.error),
-      h('ol', { class: 'how' }, h('li', null, t('computers.how.1')), h('li', null, t('computers.how.2')), h('li', null, t('computers.how.3'))),
-      h('div', { class: 'step-foot' }, button(t(this.state === 'start' ? 'computers.show_code' : 'computers.new_code'), () => this.start(), { kind: 'main' })),
-    ];
-  }
-
-  show() {
-    const { code, qr, until } = this.code;
-    return h(
-      'div',
-      { key: 'show', class: 'stack' },
-      h('header', { class: 'head' }, h('h1', { tabindex: -1, focus: true }, t('computers.code')), h('p', { class: 'intro' }, t('computers.code.text'))),
-      h(
-        'div',
-        { class: 'pair-code' },
-        h('ol', { class: 'key', role: 'list', dir: 'ltr', 'aria-label': t('computers.code') }, code.split('-').map((group, index) => h('li', { key: index }, group))),
-        h('img', { class: 'qr', src: pictureAddress(qr), alt: t('computers.qr') }),
-      ),
-      h('p', { class: 'hint' }, t('computers.until', { time: clock(until) })),
-      this.error && trouble(this.error),
-      loading(t('computers.waiting')),
-      h('div', { class: 'step-foot' }, linkButton(t('cancel'), linkTo('computers'))),
-    );
-  }
-
-  question() {
-    return h(
-      'div',
-      // For another name, it is a new question.
-      { key: `question ${this.name}`, class: 'card stack' },
-      h('h1', { tabindex: -1, focus: true }, t('computers.question')),
-      theirs(this.name ?? t('no_title'), 'p', { class: 'big-name' }),
-      h('p', null, t('computers.question.text')),
-      this.error && trouble(this.error),
-      h(
-        'div',
-        { class: 'step-foot' },
-        decide(t('computers.question.yes'), () => this.answer(true), { kind: 'main', sign: 'check' }),
-        decide(t('computers.question.no'), () => this.answer(false), { sign: 'close' }),
-      ),
-    );
-  }
-
-  async start() {
-    this.error = null;
-    try {
-      this.code = await call('computers.add_start');
-      this.state = 'waiting';
-      this.askLater();
-    } catch (error) {
-      this.error = error;
-    }
-    this.update();
-  }
-
-  askLater() {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.ask(), ASK_AGAIN);
-  }
-
-  async ask() {
-    let answer = { state: this.state, name: this.name };
-    try {
-      answer = await call('computers.add_status');
-      this.error = null;
-    } catch (error) {
-      this.error = error;
-    }
-    if (!this.isOpen || (this.state !== 'waiting' && this.state !== 'asking')) return;
-    this.name = answer.name;
-    if (answer.state === 'done') {
-      this.finish();
-      return;
-    }
-    this.state = answer.state;
-    if (this.state === 'expired') this.code = null;
-    else this.askLater();
-    this.update();
-  }
-
-  async answer(yes) {
-    clearTimeout(this.timer);
-    try {
-      await act('computers.add_answer', { yes });
-    } catch (error) {
-      this.error = error;
-      this.askLater();
-      this.update();
-      return;
-    }
-    this.code = null;
-    if (yes) {
-      this.finish();
-      return;
-    }
-    this.state = 'refused';
-    this.update();
-    focusOn(document.querySelector('main h1'));
-  }
-
-  finish() {
-    clearTimeout(this.timer);
-    this.code = null;
-    this.state = 'done';
-    tell(say('computers.add.done', { name: this.name ?? '' }));
-    goInstead('computers');
   }
 }
 

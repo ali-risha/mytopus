@@ -97,10 +97,15 @@ def test_a_whole_life():
     assert problem.value.body["code"] == "no_copy"
     program.call("copy.set", {"place": FOLDER})
     program.call("copy.now", {})
-    program.call("computers.add_start", {})
-    while program.call("computers.add_status", {})["state"] != "asking":
-        pass
-    program.call("computers.add_answer", {"yes": True})
+    for yes in (False, True):
+        program.call("computers.add_start", {})
+        while (shown := program.call("computers.add_status", {}))["state"] != "asking":
+            pass
+        with pytest.raises(Problem) as problem:
+            program.call("computers.add_answer", {"yes": True, "check": "111 111"})
+        assert problem.value.body["code"] == "changed"
+        program.call("computers.add_answer", {"yes": yes, "check": shown["check"]})
+        assert program.call("computers.add_status", {})["state"] == ("done" if yes else "refused")
     program.call("computers.remove", {"id": program.computers[-1]["id"]})
     program.call("recovery.new", {})
     program.call("settings.set", {"theme": "dark"})

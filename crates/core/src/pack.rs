@@ -12,6 +12,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use crate::blobs::Blob;
 use crate::ids::{Digest, VaultId};
@@ -57,6 +58,13 @@ impl Pack {
         self.ops.is_empty() && self.blobs.is_empty()
     }
 
+    /// About how much memory it takes, in bytes.
+    pub fn size(&self) -> usize {
+        let ops = self.ops.iter().map(|signed| signed.op.len());
+        let blobs = self.blobs.values().map(|blob| blob.data.len());
+        ops.chain(blobs).map(|len| len + 300).sum()
+    }
+
     pub fn seal(&self, vault: &VaultId, key: &VaultKey) -> Result<Vec<u8>, KeyError> {
         let head = Head {
             mytopus: FORMAT,
@@ -85,8 +93,13 @@ impl Pack {
         keys: impl Iterator<Item = &'a VaultKey>,
         data: &[u8],
     ) -> Result<Self, PackError> {
-        let opened = open_with(keys, data, MAX_SEALED)?;
-        let mut lines = BufReader::new(GzDecoder::new(opened.as_slice()).take(MAX_TEXT)).lines();
+        let (_, opened) = open_with(keys, data, MAX_SEALED)?;
+        Self::read(vault, &opened)
+    }
+
+    /// Read a pack that was decrypted with [`open_with`].
+    pub(crate) fn read(vault: &VaultId, opened: &[u8]) -> Result<Self, PackError> {
+        let mut lines = BufReader::new(GzDecoder::new(opened).take(MAX_TEXT)).lines();
         let mut next = || match lines.next() {
             None => Ok(None),
             Some(line) => line.map(Some).map_err(|_| PackError::Damaged),
@@ -113,15 +126,15 @@ impl Pack {
     }
 }
 
-/// Decrypt with whichever of the keys fits.
+/// Decrypt with whichever of the keys fits. Returns that key as well.
 pub(crate) fn open_with<'a>(
     keys: impl Iterator<Item = &'a VaultKey>,
     data: &[u8],
     max: u64,
-) -> Result<zeroize::Zeroizing<Vec<u8>>, PackError> {
+) -> Result<(&'a VaultKey, Zeroizing<Vec<u8>>), PackError> {
     for key in keys {
         match key.open(data, max) {
-            Ok(opened) => return Ok(opened),
+            Ok(opened) => return Ok((key, opened)),
             Err(KeyError::TooLarge) => return Err(PackError::Damaged),
             Err(_) => {}
         }

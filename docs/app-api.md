@@ -57,7 +57,8 @@ The brain is encrypted anyway, but others in that network can read the password 
 | `setup.create` | `{"computer_name", "put_aside"?: bool}` | `{"kit": Kit}` |
 | `setup.recover` | `{"key", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
 | `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
-| `setup.join_status` | `{}` | `{"state": "waiting" or "ready" or "refused" or "expired"}` |
+| `setup.join_status` | `{}` | `{"state": "waiting" or "asking" or "ready" or "refused" or "expired", "check": "123 456" or null}` |
+| `setup.join_answer` | `{"yes": bool, "check"?: "123 456"}` | `{}`, or the error `changed` |
 
 `state` answers:
 
@@ -212,12 +213,23 @@ example in two areas, because nobody can say which of them the password is for.
 |---|---|---|
 | `computers.list` | `{}` | `{"computers": [{"id", "name", "this": bool, "added", "last_seen": time or null, "removed": bool}]}` |
 | `computers.add_start` | `{}` | `{"code": "ABCDE-FGHJK-...", "qr": "<svg ...>", "until"}` |
-| `computers.add_status` | `{}` | `{"state": "waiting" or "asking" or "done" or "expired", "name": "New laptop" or null}` |
-| `computers.add_answer` | `{"yes": bool}` | `{}` |
+| `computers.add_status` | `{}` | `{"state": "waiting" or "asking" or "done" or "refused" or "expired", "name": "New laptop" or null, "check": "123 456" or null}` |
+| `computers.add_answer` | `{"yes": bool, "check"?: "123 456"}` | `{}`, or the error `changed` |
 | `computers.remove` | `{"id"}` | `{}` |
 | `recovery.new` | `{}` | `{"kit": Kit}`. The old kit works until the new one is confirmed. |
 | `recovery.confirm` | `{"typed"}` | `{}`, or the error `wrong` |
 | `recovery.test` | `{"key"}` | `{"works": bool}` |
+
+A new computer gets in with a code and a number. The old computer shows the code (`computers.add_start`), and the person
+types it on the new one (`setup.join_start`). As soon as both know of each other, their state is `asking` and both show the
+same six digits, `check`. Somebody else who has seen the code can pretend to be one of the two, but then the numbers are
+different. So the person compares them and says yes on both computers. A yes only counts with the number that was on the
+screen, otherwise the answer is the error `changed`.
+
+On the new computer, `waiting` with a `check` means that the person has said yes here, and the yes on the other computer
+is still missing. A no on one of them ends it for both: the state is `refused`. The new computer also gets `refused` if
+somebody else was faster with the code. The old one then asks for that other computer, so the person has to say no there.
+Each question for the status also does the next step, so the screens ask every few seconds.
 
 ## Where the copy is kept
 

@@ -10,7 +10,7 @@ use mytopus_core::ids::hex;
 use mytopus_core::items::{Draft, Who};
 use mytopus_core::keychain::in_file;
 use mytopus_core::keys::{PairCode, SecretKey};
-use mytopus_core::op::Kind;
+use mytopus_core::op::{Action, Kind};
 use mytopus_core::pairing::{Invitation, Joining, Step};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{self, SetupError};
@@ -191,6 +191,46 @@ fn a_removed_computer_cannot_read_what_comes_later() {
     // What it writes is ignored, and it is told so.
     let draft = Draft::new(Kind::Fact, PERSONAL, "", "from the thief");
     assert!(b.opened.store.save(&Who::Person, draft).is_err());
+}
+
+/// Both computers are lost. The person gets everything back with the recovery kit, and removes them
+/// with it. They must hear about it although nobody gives them the new key.
+#[test]
+fn a_computer_that_was_removed_with_the_recovery_kit_is_told() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    a.save("before");
+    a.sync(&remote);
+    let b = a.invite(&remote, "B");
+    let dir = tempfile::tempdir().unwrap();
+    let keychain = in_file(dir.path());
+    let opened = setup::recover(dir.path(), &*keychain, &remote, &kit, "New").unwrap();
+    let mut new = Computer {
+        opened,
+        keychain,
+        dir,
+    };
+    let mut lost = [a, b];
+    let store = &mut new.opened.store;
+    for computer in &lost {
+        let device = computer.opened.store.me().clone();
+        let last = store.heights().get(&device).copied().unwrap_or(0);
+        let remove = Action::DeviceRemove { device, last };
+        store.write(|w| w.add_as(&kit, remove)).unwrap();
+    }
+    new.save("after");
+    new.sync(&remote);
+    for computer in &mut lost {
+        assert!(computer.sync(&remote).removed);
+        assert!(!computer.texts().contains("after"));
+        assert_eq!(computer.opened.ring.keys().count(), 1);
+    }
+    assert_eq!(new.opened.ring.keys().count(), 2);
+    assert_eq!(new.names(), ["New"]);
+    let again = tempfile::tempdir().unwrap();
+    let keychain = in_file(again.path());
+    let opened = setup::recover(again.path(), &*keychain, &remote, &kit, "Again").unwrap();
+    assert_eq!(opened.store.views(&Who::Person).len(), 2);
 }
 
 #[test]
