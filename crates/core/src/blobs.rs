@@ -7,11 +7,12 @@
 //! Short texts live together in one file, because thousands of tiny files are slow to open.
 //! Larger contents get a file of their own.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
@@ -130,6 +131,10 @@ pub struct Blobs {
     /// The shared file has damaged lines.
     has_junk: bool,
     small: HashMap<Digest, Blob>,
+    /// The names in the folders with files of their own, as far as somebody has asked for a content
+    /// there since the last [`Self::refresh`]. A stolen computer can save very many entries without
+    /// their texts. Looking for each of them on the disk takes minutes, every time.
+    folders: Mutex<HashMap<String, HashSet<String>>>,
     bodies: Mutex<HashMap<Digest, Option<Arc<Body>>>>,
 }
 
@@ -142,6 +147,7 @@ impl Blobs {
             read: 0,
             has_junk: false,
             small: HashMap::new(),
+            folders: Mutex::default(),
             bodies: Mutex::default(),
         };
         blobs.refresh()?;
@@ -170,6 +176,7 @@ impl Blobs {
 
     /// Read what other running Mytopus programs added in the meantime.
     pub fn refresh(&mut self) -> io::Result<()> {
+        self.folders().clear();
         let newest = self.numbers()?.last().copied().unwrap_or(0);
         if newest != self.number {
             self.number = newest;
@@ -200,11 +207,30 @@ impl Blobs {
         self.dir.join(folder).join(name)
     }
 
+    /// Whether there can be a file for a content. If another program has written it since the last
+    /// [`Self::refresh`], it is only found after the next one, like the texts in the shared file.
+    fn is_listed(&self, digest: &Digest) -> bool {
+        let (folder, name) = digest.as_str().split_at(2);
+        let mut folders = self.folders();
+        let names = match folders.entry(folder.to_owned()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => match names_in(&self.dir.join(folder)) {
+                Ok(names) => new.insert(names),
+                // Then only the file itself can tell.
+                Err(_) => return true,
+            },
+        };
+        names.contains(name)
+    }
+
     /// Whether a content is here. One that somebody found to be damaged counts as missing, so that
     /// the next sync gets it from the storage.
     pub fn has(&self, digest: &Digest) -> bool {
+        if self.small.contains_key(digest) {
+            return true;
+        }
         let file = self.own_file(digest);
-        self.small.contains_key(digest) || (file.is_file() && !damage_note(&file).is_file())
+        self.is_listed(digest) && file.is_file() && !damage_note(&file).is_file()
     }
 
     /// Read a content. `None` if it is missing or damaged.
@@ -247,6 +273,10 @@ impl Blobs {
                 let file = self.own_file(&digest);
                 files::replace(&file, &[blob.salt.as_slice(), &blob.data].concat())?;
                 files::remove(&damage_note(&file))?;
+                let (folder, name) = digest.as_str().split_at(2);
+                if let Some(names) = self.folders().get_mut(folder) {
+                    names.insert(name.to_owned());
+                }
             }
         }
         if !lines.is_empty() {
@@ -295,8 +325,12 @@ impl Blobs {
         Ok(found)
     }
 
-    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<Digest, Option<Arc<Body>>>> {
+    fn cache(&self) -> MutexGuard<'_, HashMap<Digest, Option<Arc<Body>>>> {
         self.bodies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn folders(&self) -> MutexGuard<'_, HashMap<String, HashSet<String>>> {
+        self.folders.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -304,6 +338,9 @@ impl Contents for Blobs {
     fn body(&self, digest: &Digest) -> Option<Arc<Body>> {
         if let Some(known) = self.cache().get(digest) {
             return known.clone();
+        }
+        if !self.small.contains_key(digest) && !self.is_listed(digest) {
+            return None;
         }
         let blob = self.get(digest).ok()??;
         let body = serde_json::from_slice(&blob.data).ok().map(Arc::new);
@@ -315,6 +352,20 @@ impl Contents for Blobs {
 /// The empty file that says that a content is damaged.
 fn damage_note(file: &Path) -> PathBuf {
     file.with_extension("damaged")
+}
+
+/// The names of the files in a folder. One that does not exist has none.
+fn names_in(dir: &Path) -> io::Result<HashSet<String>> {
+    let files = match fs::read_dir(dir) {
+        Ok(files) => files,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(e) => return Err(e),
+    };
+    let mut names = HashSet::new();
+    for file in files {
+        names.extend(file?.file_name().into_string());
+    }
+    Ok(names)
 }
 
 /// Read the complete lines that were added to a file after position `from`. Returns them with
@@ -495,6 +546,36 @@ mod tests {
         assert_eq!(a.get(&id).unwrap(), None);
         assert!(a.erase(&BTreeSet::from([id])).unwrap());
         assert_eq!(walk(dir.path()), Vec::<PathBuf>::new());
+    }
+
+    /// Whoever asks for thousands of missing contents only has to look into each folder once.
+    #[test]
+    fn a_missing_content_is_looked_for_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (
+            Blobs::open(dir.path()).unwrap(),
+            Blobs::open(dir.path()).unwrap(),
+        );
+        let text = "x".repeat(SMALL + 1);
+        let body = Body {
+            text: text.clone(),
+            ..Body::default()
+        };
+        let blob = Blob::new(serde_json::to_vec(&body).unwrap());
+        let id = blob.digest();
+        let found =
+            |blobs: &Blobs| blobs.has(&id) && blobs.body(&id).is_some_and(|b| b.text == text);
+        assert!(!found(&a) && !found(&b));
+        a.add(vec![blob.clone(), blob.clone()]).unwrap();
+        assert!(found(&a));
+        // This one has looked before. But if somebody wants to have the content itself, it is there.
+        assert!(!b.has(&id) && b.body(&id).is_none());
+        assert_eq!(b.get(&id).unwrap(), Some(blob));
+        b.refresh().unwrap();
+        assert!(found(&b));
+        // A file that is gone is noticed at once, also without looking into the folder again.
+        assert!(a.erase(&BTreeSet::from([id.clone()])).unwrap());
+        assert!(!a.has(&id) && a.body(&id).is_none() && !b.has(&id));
     }
 
     #[test]
