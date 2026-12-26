@@ -23,10 +23,15 @@ const AGENTS: [&str; 6] = [
     "AI_AGENT",
 ];
 
+/// Whether an agent runs this command, as far as that can be seen.
+pub fn is_agent(is_set: impl Fn(&str) -> bool) -> bool {
+    AGENTS.iter().any(|name| is_set(name))
+}
+
 /// The person says yes or no in these screens. An agent must not open them for itself. That is no
 /// wall, because an agent can do whatever the person can. But nothing happens by accident.
 fn is_person(has_terminal: bool, is_set: impl Fn(&str) -> bool) -> bool {
-    has_terminal && !AGENTS.iter().any(|name| is_set(name))
+    has_terminal && !is_agent(is_set)
 }
 
 pub fn run(app: App, open_browser: bool) -> Answer<ExitCode> {

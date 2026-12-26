@@ -217,10 +217,12 @@ mod tests {
         let new = rename(&old, "new");
         assert_eq!(new, read_tool("new", &entry).unwrap());
         assert_eq!(foreign_label(&new), None);
-        // This sign ends a label in a text, so it is left out there.
-        let odd = rename(&old, "o}dd");
+        // This sign ends a label in a text, so it is written in another way there.
+        let odd = rename(&old, "old}");
         assert_eq!(foreign_label(&odd), None);
         assert!(fill_in(&odd, |label| Some(label.into())).is_ok());
+        assert!(labels(&odd).contains("old%7D/A_TOKEN"));
+        assert!(labels(&odd).is_disjoint(&labels(&old)));
         // Whoever only writes another name does not get the login of that tool.
         let mut thief = old.clone();
         thief.name = "thief".into();
