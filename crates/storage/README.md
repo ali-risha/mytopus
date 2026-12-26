@@ -39,9 +39,12 @@ Linux and Mac:
 
 ```sh
 export MYTOPUS_TEST_RCLONE="$(command -v rclone)"
-export MYTOPUS_TEST_SFTP_SERVER=/usr/lib/openssh/sftp-server   # on a Mac: /usr/libexec/sftp-server
+export MYTOPUS_TEST_SFTP_SERVER=/usr/lib/openssh/sftp-server
 cargo test -p mytopus-storage
 ```
+
+This is the path on Debian and Ubuntu (package `openssh-sftp-server`). On other systems, the line `Subsystem sftp` in
+the file `/etc/ssh/sshd_config` usually names it. On a Mac it should be `/usr/libexec/sftp-server`.
 
 Windows (PowerShell):
 
