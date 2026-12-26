@@ -49,16 +49,14 @@ pub fn list_app(base: &Path) -> Result<Found, AgentError> {
         let folders = files::folders(files::entries(&base.join(group)));
         stores.extend(folders.map(|folder| folder.path));
     }
+    let mut folders = Vec::new();
     for store in stores {
-        let folders = files::folders(files::entries(&store.join("sessions")));
-        found
-            .chats
-            .extend(folders.filter_map(|folder| chat(&folder, APP)));
+        folders.extend(files::folders(files::entries(&store.join("sessions"))));
         found
             .subagents
             .extend(subagents(base, &store.join("data.sqlite"))?);
     }
-    found.chats = files::newest(found.chats);
+    found.chats = files::newest(files::find(&folders, |folder| chat(folder, APP)));
     Ok(found)
 }
 
@@ -66,10 +64,11 @@ pub fn list_app(base: &Path) -> Result<Found, AgentError> {
 pub fn list_command_line(base: &Path) -> Result<Found, AgentError> {
     let mut found = Found::default();
     if let Some(chats) = files::below(base, &["chats"])? {
-        let folders = files::folders(files::entries(&chats))
-            .flat_map(|project| files::folders(files::entries(&project.path)));
-        let chats = folders.filter_map(|folder| chat(&folder, COMMAND_LINE));
-        found.chats = files::newest(chats.collect());
+        let folders: Vec<_> = files::folders(files::entries(&chats))
+            .flat_map(|project| files::folders(files::entries(&project.path)))
+            .collect();
+        let chats = files::find(&folders, |folder| chat(folder, COMMAND_LINE));
+        found.chats = files::newest(chats);
     }
     Ok(found)
 }
