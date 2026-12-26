@@ -6,6 +6,9 @@ use mytopus_core::remote::{RemoteError, RemoteFile, check_name};
 pub(crate) const MAX_FILES: usize = 200_000;
 /// The real layout needs a handful of folders.
 const MAX_FOLDERS: usize = 1_000;
+/// No real file is larger than this (16 TiB). A server that claims larger ones could make the sum
+/// of all sizes overflow.
+const MAX_SIZE: u64 = 1 << 44;
 
 /// Our unfinished files start with a dot, so [`check_name`] refuses them and no listing shows
 /// them. They end with `.tmp`, because the programs of the usual cloud drives leave such files
@@ -91,18 +94,25 @@ pub(crate) fn collect(
     let mut folders = vec![split(prefix).0.to_string()];
     let mut seen = 1;
     let mut files = Vec::new();
+    // The whole name of something directly inside a folder, if it is an allowed one.
+    let whole = |folder: &str, name: &str| {
+        let whole = join(folder, name);
+        (!name.contains('/') && check_name(&whole).is_ok()).then_some(whole)
+    };
     while let Some(folder) = folders.pop() {
         for entry in list_folder(&folder)? {
             match entry {
                 Entry::File { name, size } => {
-                    let name = join(&folder, &name);
-                    if name.starts_with(prefix) && check_name(&name).is_ok() {
+                    if let Some(name) = whole(&folder, &name)
+                        && name.starts_with(prefix)
+                    {
                         files.push(RemoteFile { name, size });
                     }
                 }
                 Entry::Folder { name } => {
-                    let name = join(&folder, &name);
-                    if format!("{name}/").starts_with(prefix) && check_name(&name).is_ok() {
+                    if let Some(name) = whole(&folder, &name)
+                        && format!("{name}/").starts_with(prefix)
+                    {
                         seen += 1;
                         folders.push(name);
                     }
@@ -116,10 +126,13 @@ pub(crate) fn collect(
     Ok(tidy(files))
 }
 
-/// Sorted, and each name only once, even if a server repeats itself.
+/// Sorted, each name only once even if a server repeats itself, and no impossible sizes.
 pub(crate) fn tidy(mut files: Vec<RemoteFile>) -> Vec<RemoteFile> {
     files.sort_by(|a, b| a.name.cmp(&b.name));
     files.dedup_by(|a, b| a.name == b.name);
+    for file in &mut files {
+        file.size = file.size.min(MAX_SIZE);
+    }
     files
 }
 
@@ -156,7 +169,14 @@ mod tests {
                 folder(".."),
             ],
             "packs" => vec![file("b.age"), file("a.age"), file("a.age"), folder("old")],
-            "packs/old" => vec![file("c.age"), file("../../escape.age")],
+            "packs/old" => vec![
+                file("c.age"),
+                file("../../escape.age"),
+                file("not/directly/inside.age"),
+                folder("not/directly"),
+                file("/etc/passwd"),
+                file(""),
+            ],
             "pair" => vec![file("1.age"), file(".mytopus-1.tmp")],
             _ => Vec::new(),
         }
@@ -237,6 +257,23 @@ mod tests {
             })
         });
         assert!(matches!(answer, Err(RemoteError::Other(_))));
+    }
+
+    #[test]
+    fn impossible_sizes_can_be_summed_up() {
+        let huge = (0..1000).map(|n| Entry::File {
+            name: format!("{n}.age"),
+            size: u64::MAX,
+        });
+        let huge: Vec<_> = huge.collect();
+        let mut answer = Some(huge);
+        let files = collect("", |_| Ok(answer.take().unwrap_or_default())).unwrap();
+        assert_eq!(files.len(), 1000);
+        let sum = files
+            .iter()
+            .try_fold(0u64, |sum, f| sum.checked_add(f.size));
+        assert!(sum.is_some());
+        assert!(MAX_SIZE.checked_mul(MAX_FILES as u64).is_some());
     }
 
     #[test]

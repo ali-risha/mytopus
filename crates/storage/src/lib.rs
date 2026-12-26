@@ -11,6 +11,9 @@ mod cloud;
 mod folder;
 mod names;
 mod place;
+mod web;
+mod webdav;
+mod xml;
 
 pub use check::check;
 pub use cloud::{CloudFolder, cloud_folders};

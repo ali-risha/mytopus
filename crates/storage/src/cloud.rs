@@ -102,14 +102,12 @@ fn find(
             found.add(label, path);
         }
     }
-    for info in [
-        var("APPDATA").map(|path| path.join("Dropbox")),
-        var("LOCALAPPDATA").map(|path| path.join("Dropbox")),
-        Some(home.join(".dropbox")),
-    ] {
-        if let Some(info) = info {
-            found.add_dropbox(&info.join(DROPBOX_INFO));
-        }
+    let dropbox = ["APPDATA", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(|name| Some(var(name)?.join("Dropbox")))
+        .chain([home.join(".dropbox")]);
+    for folder in dropbox {
+        found.add_dropbox(&folder.join(DROPBOX_INFO));
     }
     found.add_mac_cloud_storage(&home.join("Library").join("CloudStorage"));
     if let Some(drive) = google_drive {
