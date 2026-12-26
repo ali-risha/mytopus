@@ -5,6 +5,7 @@
 //! because each part has a lock of its own. It would only be a waste.
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -13,6 +14,7 @@ use mytopus_core::files;
 use mytopus_core::folder;
 use mytopus_core::ids::DeviceId;
 use mytopus_core::store::{Lock, lock, now_ms};
+use serde::{Deserialize, Serialize};
 
 use crate::brain::Access;
 use crate::config::{FileProblem, Status};
@@ -105,6 +107,8 @@ struct Worker {
     /// Content of the file `wake`, with which other programs ask for an update.
     wake: Vec<u8>,
     heights: BTreeMap<DeviceId, u64>,
+    /// The folder when nothing was left to do there.
+    seen: folder::Last,
     /// The state that is in the Git history.
     recorded: BTreeMap<DeviceId, u64>,
     history_at: Instant,
@@ -113,6 +117,35 @@ struct Worker {
     copy_at: Instant,
     chats_at: Instant,
     failed: u32,
+    /// Parts of the work in which Mytopus itself made a mistake: how often in a row, and when to
+    /// try them again.
+    broken: BTreeMap<Part, (u32, Instant)>,
+}
+
+/// The parts of the work in the background. A mistake in one of them does not end the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Part {
+    Look,
+    Folder,
+    History,
+    Agents,
+    Copy,
+    Chats,
+}
+
+impl Part {
+    /// Fits after "Mytopus made a mistake while".
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::Look => "looking for changes",
+            Self::Folder => "keeping the brain folder up to date",
+            Self::History => "writing the history",
+            Self::Agents => "keeping your agents up to date",
+            Self::Copy => "updating the encrypted copy",
+            Self::Chats => "saving chats",
+        }
+    }
 }
 
 /// Runs until [`Signal::stop`].
@@ -123,7 +156,7 @@ pub(crate) fn run(app: Arc<Inner>) {
         if wishes.stop {
             return;
         }
-        worker.step(wishes);
+        worker.careful(Part::Look, |worker| worker.step(wishes));
     }
 }
 
@@ -131,11 +164,13 @@ pub(crate) fn run(app: Arc<Inner>) {
 pub(crate) fn once(app: &Arc<Inner>) {
     let mut worker = Worker::new(app.clone());
     worker.folder();
+    worker.history();
     worker.agents();
     worker.chats();
     worker.copy();
     // What came from other computers goes to the folder and the agents.
     worker.folder();
+    worker.history();
     worker.agents();
 }
 
@@ -149,6 +184,7 @@ impl Worker {
             signed: None,
             wake: Vec::new(),
             heights: BTreeMap::new(),
+            seen: folder::Last::default(),
             recorded: BTreeMap::new(),
             history_at: now,
             changed: None,
@@ -157,7 +193,38 @@ impl Worker {
             // The start of a program is busy enough.
             chats_at: now + Duration::from_secs(20),
             failed: 0,
+            broken: BTreeMap::new(),
         }
+    }
+
+    /// Do a part of the work. If Mytopus itself makes a mistake in it, the other parts go on, the
+    /// person hears of it, and this part is tried again later.
+    fn careful(&mut self, part: Part, work: impl FnOnce(&mut Self)) {
+        let before = self.broken.get(&part).copied();
+        if before.is_some_and(|(_, next)| Instant::now() < next) {
+            return;
+        }
+        let is_fine = catch_unwind(AssertUnwindSafe(|| work(self))).is_ok();
+        if is_fine && before.is_none() {
+            return;
+        }
+        if is_fine {
+            self.broken.remove(&part);
+        } else {
+            let times = before.map_or(1, |(times, _)| (times + 1).min(10));
+            let pause = Duration::from_secs(10) * 2u32.pow(times - 1);
+            let next = Instant::now() + pause.min(COPY_AT_MOST);
+            self.broken.insert(part, (times, next));
+            // Nobody knows what state this was left in.
+            self.access = Access::new(&self.app.places.home);
+        }
+        let _ = Status::change(&self.app.places.home, |status| {
+            if is_fine {
+                status.broken.remove(&part);
+            } else {
+                status.broken.insert(part);
+            }
+        });
     }
 
     fn home(&self) -> &std::path::Path {
@@ -191,19 +258,22 @@ impl Worker {
             self.changed = None;
         }
         if settled || now >= self.folder_at {
-            self.folder();
+            self.careful(Part::Folder, Self::folder);
+            self.careful(Part::History, Self::history);
+        }
+        if settled || self.broken.contains_key(&Part::Agents) {
+            self.careful(Part::Agents, Self::agents);
         }
         if settled {
-            self.agents();
             if self.failed == 0 {
                 self.copy_at = now;
             }
         }
         if copy || now >= self.copy_at {
-            self.copy();
+            self.careful(Part::Copy, Self::copy);
         }
         if now >= self.chats_at {
-            self.chats();
+            self.careful(Part::Chats, Self::chats);
         }
     }
 
@@ -252,11 +322,14 @@ impl Worker {
 
     fn folder(&mut self) {
         self.folder_at = Instant::now() + FOLDER_EVERY;
+        let mut seen = std::mem::take(&mut self.seen);
+        let last = &mut seen;
         let _ = self.with(|app, brain| {
-            let result = folder::sync(brain.store, &app.places.brain);
+            let result = folder::sync_again(brain.store, &app.places.brain, last);
             let (problem, files) = match result {
-                Ok(report) if report.busy => return Ok(()),
-                Ok(report) => {
+                Ok(None) => return Ok(()),
+                Ok(Some(report)) if report.busy => return Ok(()),
+                Ok(Some(report)) => {
                     let count = report.problems.len();
                     let files = report.problems.into_iter().map(|p| FileProblem {
                         path: p.path,
@@ -285,7 +358,7 @@ impl Worker {
             }
             Ok(())
         });
-        self.history();
+        self.seen = seen;
     }
 
     fn history(&mut self) {

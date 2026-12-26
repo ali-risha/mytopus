@@ -231,7 +231,7 @@ def test_agents(start):
     assert {(f["kind"], f["known"]) for f in found} == {("instruction", False), ("skill", False), ("tool", False)}
     assert login not in json.dumps(found)
     answer = desk.ask("agents.bring_in", id="claude-code", area="personal", keys=[f["key"] for f in found])
-    assert answer == {"saved": 3, "skipped": []}
+    assert answer == {"saved": 3, "waiting": 0, "skipped": []}
     assert all(f["known"] for f in desk.ask("agents.look", id="claude-code")["found"])
     assert desk.ask("secrets.list")["secrets"] == [{"name": "files/FILES_KEY", "tools": ["files"], "saved": False}]
 

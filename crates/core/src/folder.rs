@@ -10,6 +10,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+mod again;
+
+pub use again::{Last, sync_again};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -81,6 +84,8 @@ pub struct Report {
     pub waiting: usize,
     /// Files that were written or removed.
     pub written: usize,
+    /// Something could not be done yet, but nobody has to know that.
+    pub unfinished: bool,
     pub problems: Vec<Problem>,
 }
 
@@ -1118,13 +1123,17 @@ impl<'a> Run<'a> {
             Source::Blob(blob) => match self.store.file(blob) {
                 Some(data) => data,
                 // It has not arrived from the storage yet.
-                None => return Ok(()),
+                None => {
+                    self.report.unfinished = true;
+                    return Ok(());
+                }
             },
         };
         let new_hash = hash(&data);
         if seen.is_none() || note_hash.as_ref() != Some(&new_hash) {
             if seen.is_some_and(|seen| !self.is_as_seen(path, seen)) {
                 // Somebody is writing it right now. Take that in the next time.
+                self.report.unfinished = true;
                 return Ok(());
             }
             let full = self.full(path);
@@ -1194,14 +1203,16 @@ fn stat(path: &Path) -> io::Result<Option<Stat>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let time = data
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
-    Ok(Some(Stat {
+    Ok(Some(stat_of(&data)))
+}
+
+fn stat_of(data: &fs::Metadata) -> Stat {
+    let time = data.modified().ok();
+    let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    Stat {
         size: data.len(),
-        time,
-    }))
+        time: time.map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)),
+    }
 }
 
 /// Set the content of an agent's own file, which does not have to be text.

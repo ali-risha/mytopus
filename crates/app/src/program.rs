@@ -2,11 +2,13 @@
 //! the app itself can be moved, updated, or run from a disk image, and because an update must work
 //! while agents have the program running.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use std::{fs, io};
 
 use mytopus_core::files;
 use mytopus_core::ids::{hex, random_bytes};
+use mytopus_core::store::lock;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Answer, ApiError, Code};
@@ -22,6 +24,14 @@ struct Origin {
     path: PathBuf,
     /// Size and time of the file.
     stamp: String,
+    /// Size and time of our copy, to notice if somebody or something changed it.
+    #[serde(default)]
+    copy: String,
+}
+
+fn stamp(file: &Path) -> io::Result<String> {
+    let found = fs::metadata(file)?;
+    Ok(format!("{} {:?}", found.len(), found.modified().ok()))
 }
 
 /// Where agents find the program, whether it is there yet or not.
@@ -48,7 +58,12 @@ pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
     }
     let folder = home.join("bin");
     let note = folder.join("origin.json");
-    let Ok(found) = fs::metadata(program) else {
+    // Two programs that start at the same time must not get in each other's way. If the other one
+    // takes very long, a second copy does no harm.
+    let _turn = files::private_dir(&folder)
+        .ok()
+        .and_then(|()| lock(&home.join("bin.lock"), Duration::from_secs(20)).ok());
+    let Ok(stamp_now) = stamp(program) else {
         if target.is_file() {
             return Ok(target);
         }
@@ -64,15 +79,18 @@ pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
     let origin = Origin {
         version: VERSION.into(),
         path: program.to_owned(),
-        stamp: format!("{} {:?}", found.len(), found.modified().ok()),
+        stamp: stamp_now,
+        copy: String::new(),
     };
     if target.is_file() {
         let data = files::read(&note, 10_000).ok().flatten();
         let old = data.and_then(|d| serde_json::from_slice::<Origin>(&d).ok());
         if let Some(old) = old {
             let is_newer = numbers(VERSION) > numbers(&old.version);
+            let is_older = numbers(VERSION) < numbers(&old.version);
             let is_rebuilt = old.path == origin.path && old.stamp != origin.stamp;
-            if !is_newer && !is_rebuilt {
+            let is_whole = stamp(&target).is_ok_and(|now| now == old.copy);
+            if is_whole && (is_older || (!is_newer && !is_rebuilt)) {
                 return Ok(target);
             }
         }
@@ -83,6 +101,8 @@ pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
     let number = hex(&random_bytes::<6>());
     let new = folder.join(format!("new-{number}"));
     let put = fs::copy(program, &new).and_then(|_| {
+        // Without this, a power cut could leave an empty file under the right name.
+        fs::OpenOptions::new().write(true).open(&new)?.sync_all()?;
         // A program that runs can't be replaced on Windows, but it can be renamed.
         if target.exists() {
             fs::rename(&target, folder.join(format!("{OLD}{number}")))?;
@@ -97,6 +117,10 @@ pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
         }
         return Err(failed(e));
     }
+    let origin = Origin {
+        copy: stamp(&target).map_err(failed)?,
+        ..origin
+    };
     let note_text = serde_json::to_vec_pretty(&origin).expect("this is valid JSON");
     files::replace(&note, &note_text).map_err(failed)?;
     // The ones that still run are removed the next time.
@@ -150,14 +174,15 @@ mod tests {
         let target = target(dir.path());
         fs::create_dir(target.parent().unwrap()).unwrap();
         let write = |version: &str, text: &str| {
+            fs::write(&target, text).unwrap();
             let origin = Origin {
                 version: version.into(),
                 path: "/somewhere".into(),
                 stamp: String::new(),
+                copy: stamp(&target).unwrap(),
             };
             let note = target.with_file_name("origin.json");
             fs::write(note, serde_json::to_vec(&origin).unwrap()).unwrap();
-            fs::write(&target, text).unwrap();
         };
         write("99.0.0", "new");
         settle(dir.path(), &program).unwrap();

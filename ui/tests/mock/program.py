@@ -860,12 +860,12 @@ class Program:
 
     def do_agents_look(self, id):
         self.need_agent(id)
-        return {"found": self.known.get(id, [])}
+        return {"found": [{"reasons": [], "files": [], **found} for found in self.known.get(id, [])]}
 
     def do_agents_bring_in(self, id, area, keys):
         one = self.need_agent(id)
         self.need_area(area)
-        saved, skipped = 0, []
+        saved, waiting, skipped = 0, 0, []
         for found in self.known.get(id, []):
             if found["key"] not in keys:
                 continue
@@ -875,7 +875,8 @@ class Program:
             self.add(found["kind"], area, found["title"], found["preview"], agent(id, one["name"], who="import"))
             found["known"] = True
             saved += 1
-        return {"saved": saved, "skipped": skipped}
+            waiting += bool(found.get("reasons"))
+        return {"saved": saved, "waiting": waiting, "skipped": skipped}
 
     # ---- tasks ----
 

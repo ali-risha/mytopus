@@ -3,7 +3,7 @@
 //! Several Mytopus programs run at the same time, so both files are read again for each use and
 //! only changed while holding a lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Answer, ApiError};
+use crate::worker::Part;
 
 const MAX_FILE: u64 = 16 << 20;
 
@@ -133,6 +134,8 @@ pub struct Status {
     pub history_until: i64,
     /// So many erased things are certainly not in the history.
     pub history_erased: usize,
+    /// Parts of the work in the background in which Mytopus itself made a mistake.
+    pub(crate) broken: BTreeSet<Part>,
 }
 
 trait Kept: Default + PartialEq + Serialize + DeserializeOwned {

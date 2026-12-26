@@ -309,13 +309,15 @@ METHODS = {
                     "path": TEXT,
                     "known": YES_NO,
                     "problem": Maybe(TEXT),
+                    "reasons": [TEXT],
+                    "files": [TEXT],
                 }
             ]
         },
     ),
     "agents.bring_in": (
         {"id": TEXT, "area": TEXT, "keys": [TEXT]},
-        {"saved": NUMBER, "skipped": [{"title": TEXT, "why": TEXT}]},
+        {"saved": NUMBER, "waiting": NUMBER, "skipped": [{"title": TEXT, "why": TEXT}]},
     ),
     "agents.other": ({"name": TEXT}, {"id": TEXT, "text": TEXT}),
     "agents.forget": ({"id": TEXT}, {}),
