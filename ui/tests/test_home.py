@@ -5,6 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
 from mock.program import DAY, HOUR, MINUTE, Problem, agent, person
 
 
@@ -157,6 +158,59 @@ def test_notices_of_the_program(open_app):
     app.program.notices[0]["level"] = "problem"
     app.look()
     app.title("Something needs you")
+
+
+def notice(app, about):
+    """The notice with these words. A screen reader says them together with each button in it."""
+    return app.page.get_by_role("group", name=re.compile(re.escape(about)))
+
+
+def test_notices_that_the_person_has_to_see(open_app):
+    def prepare(app):
+        app.program.notices = [NEW_COMPUTER, NEW_KIT, FOREIGN_CHANGES]
+
+    app = open_app(prepare=prepare)
+    app.title("Please look at these 3 things")
+    app.sees(NEW_COMPUTER["message"], NEW_COMPUTER["hint"], NEW_KIT["message"], NEW_KIT["hint"])
+    expect(app.page.locator("main .button.main")).to_have_text(["Look at all 4"])  # nothing here is only to be clicked away
+    # Computers and kits are something that only the person may add, so there it is a question. The rest is only news.
+    for one, seen, has_way in ((NEW_COMPUTER, "That was me", True), (NEW_KIT, "That was me", True), (FOREIGN_CHANGES, "Got it", False)):
+        box = notice(app, one["message"])
+        expect(box.get_by_role("button")).to_have_text([seen])
+        expect(box.get_by_role("link")).to_have_text(["Look at my computers"] if has_way else [])
+    notice(app, FOREIGN_CHANGES["message"]).get_by_role("button", name="Got it").click()
+    app.title("Please look at these 2 things")
+    app.misses(FOREIGN_CHANGES["message"])
+    assert app.asked("notices.close") == {"id": "refused"}
+    notice(app, "New laptop").get_by_role("link").click()
+    app.title("Computers and recovery")
+    app.go("#/home")
+    app.title("Please look at these 2 things")  # looking there is not an answer
+
+
+def test_a_double_click_closes_only_one_notice(open_app):
+    """The next one moves up to the same place, and its buttons were there all the time."""
+
+    def prepare(app):
+        app.program.notices = [NEW_COMPUTER, NEW_KIT]
+
+    app = open_app(prepare=prepare)
+    first = notice(app, "New laptop").get_by_role("button", name="That was me")
+    expect(first).to_be_enabled()
+    spot = first.bounding_box()
+    x, y = spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2
+    app.page.mouse.click(x, y)
+    app.title("Please look at this")
+    other = app.page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('button')?.innerText", [x, y])
+    assert other == "That was me", "The other one did not move up, so this test shows nothing."
+    app.page.mouse.down(click_count=2)
+    app.page.mouse.up(click_count=2)
+    app.settle()
+    assert app.program.called("notices.close") == [{"id": NEW_COMPUTER["id"]}]
+    app.has_focus("That was me")
+    app.press("Enter")
+    app.title("4 things wait for your OK")
+    assert app.program.called("notices.close")[-1] == {"id": NEW_KIT["id"]}
 
 
 def test_the_recovery_kit_comes_first(open_app):

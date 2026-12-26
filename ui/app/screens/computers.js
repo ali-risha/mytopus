@@ -9,7 +9,7 @@ import { go, goInstead, justArrived, linkTo } from '../lib/router.js';
 import { backLink, head, Screen } from '../lib/screen.js';
 import { clock, date, t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, button, Fold, icon, linkButton, loading, note, since, startInField, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, button, decide, Fold, icon, linkButton, loading, note, since, startInField, trouble } from '../lib/ui.js';
 import { KeyField, KitSteps } from './kit.js';
 
 const ASK_AGAIN = 2_000;
@@ -139,7 +139,8 @@ class AddComputer extends Part {
   question() {
     return h(
       'div',
-      { key: 'question', class: 'card stack' },
+      // For another name, it is a new question.
+      { key: `question ${this.name}`, class: 'card stack' },
       h('h1', { tabindex: -1, focus: true }, t('computers.question')),
       theirs(this.name ?? t('no_title'), 'p', { class: 'big-name' }),
       h('p', null, t('computers.question.text')),
@@ -147,8 +148,8 @@ class AddComputer extends Part {
       h(
         'div',
         { class: 'step-foot' },
-        button(t('computers.question.yes'), () => this.answer(true), { kind: 'main', sign: 'check' }),
-        button(t('computers.question.no'), () => this.answer(false), { sign: 'close' }),
+        decide(t('computers.question.yes'), () => this.answer(true), { kind: 'main', sign: 'check' }),
+        decide(t('computers.question.no'), () => this.answer(false), { sign: 'close' }),
       ),
     );
   }

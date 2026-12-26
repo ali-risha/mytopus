@@ -14,7 +14,7 @@ if __name__ == "__main__":
     if scene not in SCENES:
         raise SystemExit(f"Choose one of: {', '.join(SCENES)}")
     server = Server(SCENES[scene](), port)
-    print(f"Open {server.address}\nStop with Ctrl+C.", flush=True)
+    print(f"Open {server.address}\nThis address works once. Stop with Ctrl+C.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

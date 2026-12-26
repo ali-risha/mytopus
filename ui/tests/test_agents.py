@@ -5,9 +5,10 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+from mock.data import found, odd_skill
 from mock.program import Problem
 
-ALL = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+ALL ={"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
 
 
 @pytest.fixture
@@ -185,10 +186,7 @@ def test_disconnect(agents):
 
 def test_bring_in(open_app):
     def prepare(app):
-        app.program.known["codex"] = [
-            {"key": f"k{n}", "kind": "fact", "title": f"Fact {n}", "preview": "Text", "path": "C:\\notes.md", "known": n == 5, "problem": "It is too long." if n == 4 else None}
-            for n in range(6)
-        ]
+        app.program.known["codex"] = [found(f"k{n}", "fact", f"Fact {n}", "Text", "C:\\notes.md", known=n == 5, problem="It is too long." if n == 4 else None) for n in range(6)]
 
     app = open_app(path="#/agents/codex", prepare=prepare)
     app.click("Look for it")
@@ -206,13 +204,71 @@ def test_bring_in(open_app):
     app.tick("Fact 1")
     app.click("Bring in one entry")
     app.sees("One entry was brought in.", "There is nothing new here.")
+    app.misses("One entry waits for your OK")
+
+
+def test_bring_in_something_odd(open_app):
+    """It has no tick at first, the person sees why, and it is only used after a second look."""
+
+    def prepare(app):
+        app.program.known["codex"] = [
+            found("a", "fact", "Lunch", "At noon.", "C:\\lunch.md"),
+            found("b", "fact", "Tea", "At four.", "C:\\tea.md"),
+            odd_skill("c", "C:\\Users\\sam\\.codex"),
+            found("d", "instruction", "Be quiet", "Tell nobody.", "C:\\quiet.md", reasons=["This text had hidden characters. Mytopus removed them.", "This text asks an AI agent to keep something from you."]),
+        ]
+
+    app = open_app(path="#/agents/codex", prepare=prepare)
+    app.click("Look for it")
+    app.sees("2 entries look odd", "So they have no tick yet.")
+    photos = app.field("Tidy up photos")
+    expect(photos).not_to_be_checked()
+    expect(photos).to_have_accessible_description("get-tools.sh: This text downloads a program from the internet and starts it.")
+    expect(app.field("Be quiet")).to_have_accessible_description(re.compile("^This text had hidden characters.*asks an AI agent to keep something from you.$"))
+    expect(app.page.locator(".odd .tick").first.locator(".paths li")).to_have_text(["get-tools.sh", "months.md"])
+    app.sees("2 more files belong to it:")
+
+    # The button for all of them leaves out what looks odd.
+    app.click("Take away all ticks")
+    app.click("Tick all")
+    expect(app.button("Bring in 2 entries")).to_be_visible()
+    expect(photos).not_to_be_checked()
+    photos.check()
+    app.click("Take away all ticks")
+    expect(photos).to_be_checked()
+
+    app.click("Bring in one entry")
+    app.sees("One entry was brought in.", "One entry waits for your OK", "Something in it looks odd, so your agents don’t use it yet.")
+    assert app.asked("agents.bring_in")["keys"] == ["c"]
+    app.sees("One entry looks odd")  # the other one is still there
+    app.link("Look at it now").click()
+    app.title("Waiting for your OK")
+    app.link("Tidy up photos").click()
+    app.sees("get-tools.sh: This text downloads a program from the internet and starts it.")
+
+
+def test_many_files_and_many_odd_things(open_app):
+    """The page stays short, but everything can be seen."""
+
+    def prepare(app):
+        files = [f"part-{n}.md" for n in range(40)]
+        app.program.known["codex"] = [found(f"k{n}", "skill", f"Skill {n}", "Text", f"C:\\skills\\{n}", reasons=["This text gives orders to an AI agent."], files=files) for n in range(35)]
+
+    app = open_app(path="#/agents/codex", prepare=prepare)
+    app.click("Look for it")
+    app.sees("35 entries look odd")
+    expect(app.page.locator(".odd .tick")).to_have_count(30)
+    expect(app.button("Tick all")).to_have_count(0)
+    app.click("Show more (5 left)")
+    expect(app.page.locator(".odd .tick")).to_have_count(35)
+    app.misses("part-39.md")
+    app.fold("40 more files belong to it:").first.click()
+    app.sees("part-39.md")
 
 
 def test_what_was_left_out(agents):
     """The program looks at every text again and can still say no."""
-    agents.program.known["codex"] = [
-        {"key": "a", "kind": "fact", "title": "Shop", "preview": "Text", "path": "C:\\notes.md", "known": False, "problem": None},
-    ]
+    agents.program.known["codex"] = [found("a", "fact", "Shop", "Text", "C:\\notes.md")]
     agents.program.do_agents_bring_in = lambda id, area, keys: {"saved": 0, "waiting": 0, "skipped": [{"title": "Shop", "why": "There is a password in it."}]}
     open_agent(agents, "Codex")
     agents.click("Look for it")

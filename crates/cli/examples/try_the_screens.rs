@@ -4,18 +4,20 @@
 //! `cargo run -p mytopus --example try_the_screens [<folder>]`
 //!
 //! The folder must be empty. It gets a made-up personal folder, in which tests can put files of
-//! agents. The address of the page is the only thing that is printed.
+//! agents. The address of the page is the only thing that is printed. It works once. Each line that
+//! comes in (press Enter) makes a new one. With `MYTOPUS_ELSEWHERE` it is a name below `localhost`,
+//! like on a Mac and for tunnels.
 
 #[path = "../src/page.rs"]
 mod page;
 
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::{env, fs, io};
+use std::{env, fs, io, thread};
 
 use mytopus_agents::Machine;
 use mytopus_app::{App, Places};
+use page::{Browser, Page};
 
 fn main() -> io::Result<()> {
     let temporary = tempfile::tempdir()?;
@@ -34,10 +36,18 @@ fn main() -> io::Result<()> {
         program: env::current_exe()?,
         machine,
     });
-    let page = Arc::new(page::Page::new(app));
+    let browser = match env::var_os("MYTOPUS_ELSEWHERE") {
+        Some(_) => Browser::Elsewhere,
+        None => Browser::Here,
+    };
+    let page = Arc::new(Page::open(app, browser)?);
     page.app().start_working();
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    println!("{}", page.address(listener.local_addr()?.port()));
-    page.serve(&listener);
+    let server = page.clone();
+    let serving = thread::spawn(move || server.serve());
+    println!("{}", page.address());
+    for _ in io::stdin().lines() {
+        println!("{}", page.address());
+    }
+    let _ = serving.join();
     Ok(())
 }

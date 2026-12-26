@@ -147,25 +147,26 @@ impl Computer {
 
     /// Add a further computer with a code, as a person would.
     pub fn invite(&mut self, remote: &Memory, name: &str) -> Self {
-        let invitation = Invitation::new(remote).unwrap();
+        let Opened { store, ring } = &mut self.opened;
+        let mut invitation = Invitation::new(remote, store.key().clone()).unwrap();
         let typed = invitation.code().show().to_lowercase();
         let dir = tempfile::tempdir().unwrap();
         let keychain = in_file(dir.path());
         let mut joining = Joining::new(PairCode::from_text(&typed).unwrap(), name);
-        assert!(invitation.request(remote).unwrap().is_none());
-        let step = joining.step(dir.path(), &*keychain, remote).unwrap();
-        assert!(matches!(step, Step::Waiting));
-        let request = invitation.request(remote).unwrap().unwrap();
-        assert_eq!(request.name, name);
-        invitation
-            .accept(
-                &mut self.opened.store,
-                &mut self.opened.ring,
-                remote,
-                &request,
-            )
-            .unwrap();
-        let Step::Done(opened) = joining.step(dir.path(), &*keychain, remote).unwrap() else {
+        let step = |joining: &mut Joining| {
+            let step = joining.step(dir.path(), &*keychain, remote);
+            step.unwrap()
+        };
+        assert!(invitation.guest(remote).unwrap().is_none());
+        assert!(matches!(step(&mut joining), Step::Waiting));
+        let guest = invitation.guest(remote).unwrap().unwrap();
+        assert_eq!(guest.name(), name);
+        let number = guest.number();
+        assert!(matches!(step(&mut joining), Step::Compare));
+        assert!(joining.say_yes(&number));
+        assert!(matches!(step(&mut joining), Step::Waiting));
+        invitation.accept(store, ring, remote).unwrap();
+        let Step::Done(opened) = step(&mut joining) else {
             panic!("the new computer did not get in");
         };
         assert!(remote.names("pair/").is_empty());

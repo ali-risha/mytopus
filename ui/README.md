@@ -31,6 +31,8 @@ Every title, text, path and name can come from somebody who wants to do harm.
   become small boxes with a name.
 - No inline scripts, styles or handlers, and no address outside: the policy is in `tests/mock/server.py`.
 - Recovery keys, codes and passwords are never stored or logged, and leave the page when their step is over.
+- In a browser, the page and the program prove to each other who they are with every request, and never send the key. The
+  two sides of that are `app/bridge.js` and `crates/cli/src/page.rs`.
 - Use the words of the table in [docs/design.md](../docs/design.md). All texts are in `strings/en.js`.
 
 ## Run the tests
@@ -47,7 +49,7 @@ No window opens.
 |---|---|
 | `MYTOPUS_UI_BROWSER` | `chromium` is the browser that Playwright downloads. `msedge` or `chrome` is an installed one |
 | `MYTOPUS_AXE` | The path of `axe.min.js` for the check of accessibility. It is in the npm package `axe-core` and on its release page. Without it, these tests are skipped |
-| `MYTOPUS_SCREENS` | The path of the built program for `test_real_program.py` and `test_real_screens.py`. See there |
+| `MYTOPUS_SCREENS` | The path of the built program for `test_real_program.py`, `test_real_screens.py` and `test_address.py`. See there |
 
 `tests/tour.py` lists every screen and dialog. Add new ones there: then they are checked in all window sizes, light and dark,
 with large text, from right to left, with the keyboard, and with longer texts.

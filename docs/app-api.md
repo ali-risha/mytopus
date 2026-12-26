@@ -78,6 +78,10 @@ from the keychain right now, `damaged` the files of the brain on this computer c
 Mytopus is needed. `kit_saved` is false until `recovery.confirm` was successful once. A notice with `can_close` stays
 until `notices.close`. All others go away by themselves.
 
+The start of the `id` of some notices says where the person can do something about it. The screens show a way to the list
+of computers for these three: `computer:<id>` another computer was added somewhere else, `kit:<id>` a new recovery kit was
+made somewhere else (both ask the person whether that was them), and `twice:<name>` a computer seems to exist twice.
+
 In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
 stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if

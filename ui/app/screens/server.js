@@ -5,7 +5,7 @@ import { openDialog } from '../lib/dialog.js';
 import { h, Part } from '../lib/dom.js';
 import { t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, Fold, newId, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { decide, Fold, newId, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 
 // The part of the file name in which a server keeps its key, for each kind of key.
 const KEY_FILES = new Map([
@@ -66,8 +66,8 @@ class ServerQuestion extends Part {
       h(
         'div',
         { class: 'dialog-foot' },
-        button(t('server.yes'), null, { kind: problem ? 'danger' : 'main', type: 'submit' }),
-        button(t('cancel'), () => close(null), { 'data-first': problem ? '' : null }),
+        decide(t('server.yes'), null, { kind: problem ? 'danger' : 'main', type: 'submit' }),
+        decide(t('cancel'), () => close(null), { 'data-first': problem ? '' : null }),
       ),
     );
   }

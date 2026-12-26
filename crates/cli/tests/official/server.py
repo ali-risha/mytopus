@@ -145,6 +145,8 @@ def main(way, *options):
     app = locked(server.streamable_http_app(**options))
     line = socket.socket()
     line.bind(("127.0.0.1", 0))
+    # From now on, whoever is faster than the server only has to wait.
+    line.listen()
     print(f"http://127.0.0.1:{line.getsockname()[1]}/mcp", flush=True)
     threading.Thread(target=end_with_input, daemon=True).start()
     uvicorn.Server(uvicorn.Config(app, log_level="error")).run(sockets=[line])

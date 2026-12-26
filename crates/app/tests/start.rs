@@ -219,7 +219,7 @@ fn a_computer_that_nobody_wants_does_not_get_in() {
     desk.ask("computers.add_answer", json!({"yes": false}));
     assert_eq!(
         desk.ask("computers.add_status", json!({}))["state"],
-        "expired"
+        "refused"
     );
     assert_eq!(
         desk.fail("computers.add_answer", json!({"yes": true})).code,
@@ -227,7 +227,7 @@ fn a_computer_that_nobody_wants_does_not_get_in() {
     );
     assert_eq!(
         stranger.ask("setup.join_status", json!({})),
-        json!({"state": "refused"})
+        json!({"state": "refused", "check": null})
     );
     assert_eq!(stranger.state()["phase"], "new");
     assert_eq!(
@@ -237,6 +237,65 @@ fn a_computer_that_nobody_wants_does_not_get_in() {
             .len(),
         1
     );
+}
+
+#[test]
+fn both_computers_have_to_show_the_same_number() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::ready("Desk");
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let laptop = Computer::new();
+    let nobody = laptop.fail(
+        "setup.join_answer",
+        json!({"yes": true, "check": "123 456"}),
+    );
+    assert_eq!(nobody.code, Code::NotReady);
+    let code = desk.ask("computers.add_start", json!({}))["code"].clone();
+    let join = json!({"code": code, "place": place, "computer_name": "Laptop"});
+    laptop.ask("setup.join_start", join);
+    // Nobody has seen a number yet.
+    let early = laptop.fail("setup.join_answer", json!({"yes": true}));
+    assert_eq!(early.code, Code::Changed);
+    laptop.ask("setup.join_status", json!({}));
+    let check = desk.ask("computers.add_status", json!({}))["check"].clone();
+    let shown = laptop.ask("setup.join_status", json!({}));
+    assert_eq!(shown, json!({"state": "asking", "check": check}));
+
+    let other = if check == "123 456" {
+        "123 457"
+    } else {
+        "123 456"
+    };
+    for wrong in [json!({"yes": true}), json!({"yes": true, "check": other})] {
+        assert_eq!(
+            desk.fail("computers.add_answer", wrong.clone()).code,
+            Code::Changed
+        );
+        assert_eq!(laptop.fail("setup.join_answer", wrong).code, Code::Changed);
+    }
+    assert_eq!(laptop.ask("setup.join_status", json!({})), shown);
+
+    // A no on one side is a no on both.
+    laptop.ask("setup.join_answer", json!({"yes": false}));
+    let late = desk.fail("computers.add_answer", json!({"yes": true, "check": check}));
+    assert_eq!(late.code, Code::Changed);
+    for (pc, method) in [
+        (&desk, "computers.add_status"),
+        (&laptop, "setup.join_status"),
+    ] {
+        let state = pc.ask(method, json!({}));
+        assert_eq!(
+            (&state["state"], &state["check"]),
+            (&json!("refused"), &Value::Null)
+        );
+    }
+    assert_eq!(laptop.state()["phase"], "new");
+    let list = desk.ask("computers.list", json!({}));
+    assert_eq!(list["computers"].as_array().unwrap().len(), 1);
+    // The next try works.
+    desk.let_in(&laptop, "Laptop", &place);
 }
 
 #[test]

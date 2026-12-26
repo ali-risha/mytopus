@@ -90,19 +90,35 @@ impl Computer {
         let code = self.ask("computers.add_start", json!({}));
         assert!(code["qr"].as_str().unwrap().starts_with("<svg"));
         let status = || self.ask("computers.add_status", json!({}));
-        assert_eq!(status(), json!({"state": "waiting", "name": null}));
+        assert_eq!(
+            status(),
+            json!({"state": "waiting", "name": null, "check": null})
+        );
         let typed = code["code"].as_str().unwrap().to_lowercase();
         other.ask(
             "setup.join_start",
             json!({"code": typed, "place": place, "computer_name": name}),
         );
-        let joined = || other.ask("setup.join_status", json!({}))["state"].clone();
-        assert_eq!(joined(), "waiting");
-        assert_eq!(status(), json!({"state": "asking", "name": name}));
-        self.ask("computers.add_answer", json!({"yes": true}));
-        assert_eq!(status()["state"], "done");
-        assert_eq!(joined(), "ready");
-        assert_eq!(joined(), "ready");
+        let joined = || other.ask("setup.join_status", json!({}));
+        assert_eq!(joined(), json!({"state": "waiting", "check": null}));
+        let asking = status();
+        let check = &asking["check"];
+        assert_eq!(
+            asking,
+            json!({"state": "asking", "name": name, "check": check})
+        );
+        assert_eq!(joined(), json!({"state": "asking", "check": check}));
+        let yes = json!({"yes": true, "check": check});
+        other.ask("setup.join_answer", yes.clone());
+        assert_eq!(joined(), json!({"state": "waiting", "check": check}));
+        self.ask("computers.add_answer", yes);
+        assert_eq!(
+            status(),
+            json!({"state": "done", "name": name, "check": null})
+        );
+        for _ in 0..2 {
+            assert_eq!(joined(), json!({"state": "ready", "check": null}));
+        }
     }
 
     pub fn ask(&self, method: &str, params: Value) -> Value {

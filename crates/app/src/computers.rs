@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use mytopus_core::ids::DeviceId;
-use mytopus_core::pairing::{Invitation, Request};
+use mytopus_core::pairing::{Guest, Invitation};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{SetupError, remove_computer};
 use mytopus_core::store::{StoreError, now_ms};
@@ -38,23 +38,29 @@ pub(crate) struct ShownCode {
     until: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct AddState {
     state: &'static str,
     name: Option<String>,
+    /// The number that the other computer has to show as well.
+    check: Option<String>,
 }
 
+/// What the person says after they have compared the numbers of both computers.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AnswerRequest {
-    yes: bool,
+pub(crate) struct Compared {
+    pub yes: bool,
+    /// The number that they have seen.
+    #[serde(default)]
+    pub check: Option<String>,
 }
 
 /// Another computer may join with a code.
 pub(crate) struct Adding {
     invitation: Invitation,
     remote: Box<dyn Remote>,
-    request: Option<Request>,
+    guest: Option<Guest>,
     /// How it ended, if it did.
     end: Option<&'static str>,
 }
@@ -64,13 +70,28 @@ impl Adding {
         let state = match self.end {
             Some(end) => end,
             None if self.invitation.is_over() => "expired",
-            None if self.request.is_some() => "asking",
+            None if self.guest.is_some() => "asking",
             None => "waiting",
         };
+        let guest = self.guest.as_ref();
         AddState {
             state,
-            name: self.request.as_ref().map(|r| r.name.clone()),
+            name: guest.map(|guest| guest.name().to_owned()),
+            check: guest.filter(|_| state == "asking").map(Guest::number),
         }
+    }
+
+    /// Look whether the other computer has said something new.
+    fn look(&mut self) -> Answer<()> {
+        if self.end.is_some() || self.invitation.is_over() {
+            return Ok(());
+        }
+        if self.guest.is_none() {
+            self.guest = self.invitation.guest(&*self.remote)?.cloned();
+        } else if self.invitation.is_stopped(&*self.remote)? {
+            self.end = Some("refused");
+        }
+        Ok(())
     }
 }
 
@@ -105,11 +126,12 @@ impl Inner {
     }
 
     pub(crate) fn computers_add_start(&self) -> Answer<ShownCode> {
-        let config = self.brain(|brain| Ok(brain.config.clone()))?;
+        let (config, key) =
+            self.brain(|brain| Ok((brain.config.clone(), brain.store.key().clone())))?;
         let remote = self.remote(&config)?;
         // The new computer needs a complete copy, so bring it up to date in the meantime.
         self.signal.copy_now();
-        let invitation = Invitation::new(&*remote)?;
+        let invitation = Invitation::new(&*remote, key)?;
         let code = invitation.code().show();
         let answer = ShownCode {
             qr: qr(&code),
@@ -119,10 +141,13 @@ impl Inner {
         let adding = Adding {
             invitation,
             remote,
-            request: None,
+            guest: None,
             end: None,
         };
-        let old = hold(&self.adding).replace(adding);
+        let mut slot = hold(&self.adding);
+        *hold(&self.adding_seen) = Some(adding.state());
+        let old = slot.replace(adding);
+        drop(slot);
         if let Some(old) = old
             && old.end != Some("done")
         {
@@ -133,43 +158,44 @@ impl Inner {
 
     pub(crate) fn computers_add_status(&self) -> Answer<AddState> {
         let Ok(mut slot) = self.adding.try_lock() else {
-            return Ok(AddState {
-                state: "waiting",
-                name: None,
-            });
+            // Somebody else is asking the storage or letting the computer in right now.
+            return hold(&self.adding_seen).clone().ok_or_else(no_code);
         };
         let adding = slot.as_mut().ok_or_else(no_code)?;
-        if adding.end.is_none() && adding.request.is_none() && !adding.invitation.is_over() {
-            adding.request = adding.invitation.request(&*adding.remote)?;
-        }
-        Ok(adding.state())
+        adding.look()?;
+        let state = adding.state();
+        *hold(&self.adding_seen) = Some(state.clone());
+        Ok(state)
     }
 
-    pub(crate) fn computers_add_answer(&self, answer: AnswerRequest) -> Answer<()> {
+    pub(crate) fn computers_add_answer(&self, answer: Compared) -> Answer<()> {
         let mut slot = hold(&self.adding);
         let adding = slot.as_mut().ok_or_else(no_code)?;
+        // Maybe the person has just said no on the other computer.
+        adding.look()?;
         if adding.state().state != "asking" {
             return Err(no_code());
         }
-        let request = adding.request.as_ref().ok_or_else(no_code)?;
+        let guest = adding.guest.as_ref().ok_or_else(no_code)?;
         if !answer.yes {
-            adding.invitation.refuse(&*adding.remote)?;
-            adding.end = Some("expired");
-            return Ok(());
+            adding.end = Some("refused");
+            return Ok(adding.invitation.refuse(&*adding.remote)?);
         }
+        check_number(answer.check.as_deref(), Some(guest.number()))?;
         // The person knows about it, so this computer does not have to tell them.
         Config::change(&self.places.home, |config| {
             if let Some(known) = &mut config.known_keys {
-                known.computers.insert(request.key.id());
+                known.computers.insert(guest.id());
             }
         })?;
         // The work in the background may be using the storage right now.
         let mut tries = 0;
         loop {
             let result = self.own_brain(|brain| {
-                Ok(adding
-                    .invitation
-                    .accept(brain.store, brain.ring, &*adding.remote, request))
+                let Adding {
+                    invitation, remote, ..
+                } = &*adding;
+                Ok(invitation.accept(brain.store, brain.ring, &**remote))
             })?;
             match result {
                 Ok(()) => break,
@@ -210,6 +236,17 @@ impl Inner {
         self.signal.copy_now();
         Ok(())
     }
+}
+
+/// A yes only counts for the number that the person has really seen.
+pub(crate) fn check_number(seen: Option<&str>, right: Option<String>) -> Answer<()> {
+    if seen.is_some() && seen == right.as_deref() {
+        return Ok(());
+    }
+    Err(
+        ApiError::new(Code::Changed, "This is not the number that is shown now.")
+            .hint("Compare the numbers on both computers once more."),
+    )
 }
 
 fn no_code() -> ApiError {
