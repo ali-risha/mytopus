@@ -5,7 +5,8 @@ import { t } from './text.js';
 import { button, icon, iconButton, wayOut, wordsFor } from './ui.js';
 
 const STAYS = 7_000;
-const STAYS_WITH_BUTTON = 20_000;
+// With a button to undo it, or if something went wrong.
+const STAYS_LONGER = 20_000;
 const MOST = 3;
 
 let list = null;
@@ -22,7 +23,7 @@ class News extends Part {
     const id = ++this.last;
     this.entries = [...this.entries, { ...entry, id }].slice(-MOST);
     this.update();
-    this.wait(id, entry.undo || entry.level === 'problem' ? STAYS_WITH_BUTTON : STAYS);
+    this.wait(id, entry.undo || entry.level !== 'ok' ? STAYS_LONGER : STAYS);
   }
 
   /** News disappear by themselves, but not while somebody is pointing at them or has the focus in them. */

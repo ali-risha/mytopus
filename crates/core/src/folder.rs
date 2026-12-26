@@ -802,7 +802,35 @@ impl<'a> Run<'a> {
             draft.fields.insert("agent".into(), Some(agent.to_owned()));
             set_content(&mut draft, data, false);
         }
+        if !is_markdown(kind)
+            && let Some(id) = self.known_by_name(&draft)
+        {
+            self.note(paths, &id, None);
+            return Ok(());
+        }
         self.save(draft, paths)
+    }
+
+    /// Skills, connections and files of agents don't say which entry they belong to, so there is
+    /// only the name. If that entry has exactly this content, or had it before, the files only have
+    /// to be brought up to date. They are no answer to a proposal that waits.
+    fn known_by_name(&self, draft: &Draft) -> Option<ItemId> {
+        let store = &*self.store;
+        let agent = draft.fields.get("agent").and_then(Option::as_deref);
+        let id = store.find_named(draft.kind, &draft.space, &draft.name, agent)?;
+        store.view(&Who::Folder, &id)?;
+        let is_same = |body: &Body| {
+            let content = |path| body.files.get(path).and_then(|file| store.file(file));
+            body.text == draft.text
+                && body.files.len() == draft.files.len()
+                && draft
+                    .files
+                    .iter()
+                    .all(|(path, data)| content(path) == *data)
+        };
+        let versions = store.state().items.get(&id)?.versions.iter().rev();
+        let mut bodies = versions.filter_map(|v| store.step(&id, &v.op)?.after);
+        bodies.any(|body| is_same(&body)).then_some(id)
     }
 
     /// What a new file has to do with the entry whose id is in it.

@@ -224,9 +224,12 @@ impl App {
         self.inner.ready_tool(agent, name)
     }
 
-    /// Ends the background work soon. Nothing is lost when the program ends before that.
+    /// Ends the background work soon. Nothing is lost when the program ends before that. If
+    /// somebody is adding a computer just now, that counts as a no, and the other computer hears
+    /// of it. Only then this can take a few seconds.
     pub fn stop(&self) {
         self.inner.signal.stop();
+        self.inner.leave_codes();
         // Don't leave a brain here that the person has not decided about.
         if let Ok(mut recovering) = self.inner.recovering.try_lock() {
             *recovering = None;
@@ -354,7 +357,8 @@ impl Inner {
             "computers.add_start" => ask(params, |Empty {}| self.computers_add_start()),
             "computers.add_status" => ask(params, |Empty {}| self.computers_add_status()),
             "computers.add_answer" => ask(params, |p| self.computers_add_answer(p)),
-            "computers.remove" => done(params, |p: OneId| self.computers_remove(&p.id)),
+            "computers.look" => ask(params, |p| self.computers_look(p)),
+            "computers.remove" => done(params, |p| self.computers_remove(p)),
             "recovery.new" => ask(params, |Empty {}| self.recovery_new()),
             "recovery.confirm" => done(params, |p| self.recovery_confirm(p)),
             "recovery.test" => ask(params, |p| self.recovery_test(p)),
@@ -388,8 +392,20 @@ impl Inner {
         access: &mut Access,
         work: impl FnOnce(&mut Brain) -> Answer<T>,
     ) -> Answer<T> {
+        self.with_any(access, |brain| {
+            check_member(brain.store)?;
+            work(brain)
+        })
+    }
+
+    /// The same on a computer that does not belong to the brain any more. What it has can still be
+    /// looked at there, but nothing in it can be changed without the recovery kit.
+    fn with_any<T>(
+        &self,
+        access: &mut Access,
+        work: impl FnOnce(&mut Brain) -> Answer<T>,
+    ) -> Answer<T> {
         let (Opened { store, ring }, config) = access.open()?;
-        check_member(store)?;
         work(&mut Brain {
             store,
             ring,

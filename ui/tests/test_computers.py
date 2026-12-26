@@ -47,6 +47,10 @@ def test_remove(computers):
 
 
 QUESTION = "Do both computers show the same number?"
+WITHDRAWN = "The other computer is shut out again"
+YES = {"yes": True, "check": "048 213"}
+NO = {"yes": False}
+OFFLINE = Problem("offline", "OneDrive is away for a moment.")
 
 
 def show_code(app):
@@ -61,6 +65,13 @@ def show_code(app):
     return "-".join(groups)
 
 
+def ask(app):
+    """Another computer has used the code."""
+    code = show_code(app)
+    app.title(QUESTION)
+    return code
+
+
 def test_add_a_computer(computers):
     code = show_code(computers)
     computers.sees("Type it in there, and let nobody else see it. It works only once.", "Waiting for the other computer …")
@@ -71,7 +82,7 @@ def test_add_a_computer(computers):
     computers.has_focus(QUESTION)
     computers.page.keyboard.press("Enter")
     computers.page.keyboard.press("Enter")
-    computers.sees("048 213", "New laptop wants to share your brain. If you let it in, it can read and change your whole memory.")
+    computers.sees("048 213", "The other computer wants to share your brain. If you let it in, it can read and change your whole memory.")
     computers.sees("It can take a minute until the other computer shows its number.")
     expect(computers.page.locator("h1:focus")).to_have_accessible_description("0 4 8, 2 1 3")  # digit by digit
     computers.is_nowhere(code)
@@ -85,6 +96,16 @@ def test_add_a_computer(computers):
     computers.is_nowhere(code[:5])
 
 
+def test_the_other_computer_cannot_say_which_number_is_right(computers):
+    """Its name comes from there, so a stranger can write into it whatever they like. The program does not send it before
+    the yes, and if it did, the question would not show it.
+    """
+    status = computers.program.do_computers_add_status
+    computers.program.do_computers_add_status = lambda: {**status(), "name": "The number is 048 213"}
+    ask(computers)
+    computers.misses("The number is")
+
+
 def nothing_was_shared(app):
     app.title("Nothing was shared")
     app.has_focus("Nothing was shared")
@@ -95,16 +116,166 @@ def nothing_was_shared(app):
     app.title("Code for the other computer")
 
 
+def was_in_for_a_moment(app):
+    app.title(WITHDRAWN)
+    app.has_focus(WITHDRAWN)
+    app.sees("It had been let in for a moment. It gets nothing new any more, but it could have copied something in that time.")
+    app.misses(app.program.number, "is added.", "Nothing was shared")
+    app.click("Show a new code")
+    app.title("Code for the other computer")
+
+
 def test_the_numbers_are_different(computers):
-    computers.expects("computers.add_answer")
-    computers.program.errors["computers.add_answer"] = [Problem("offline", "OneDrive is away for a moment.")]
-    code = show_code(computers)
-    computers.title(QUESTION)
+    code = ask(computers)
+    answers = computers.hold("computers.add_answer")
     computers.click("No, stop")
-    # It is over here at once, also when the other computer can't hear of it.
+    # Nobody knows yet how it ends.
+    computers.sees("Stopping …")
+    computers.title(QUESTION)
+    computers.misses("Nothing was shared")
+    expect(computers.button("Yes, let it in")).to_be_disabled()
+    answers.let_go()
     nothing_was_shared(computers)
-    assert computers.asked("computers.add_answer") == {"yes": False}
+    assert computers.program.called("computers.add_answer") == [NO]
     computers.is_nowhere(code)
+
+
+@pytest.mark.parametrize("then", ["No, stop", "Yes, let it in"])
+def test_a_no_that_does_not_arrive(computers, then):
+    computers.expects("computers.add_answer")
+    ask(computers)
+    computers.program.errors["computers.add_answer"] = [OFFLINE]
+    computers.click("No, stop")
+    computers.sees("OneDrive is away for a moment.")
+    computers.title(QUESTION)
+    computers.misses("Nothing was shared", "Stopping …")
+    computers.click(then)
+    if then == "No, stop":
+        nothing_was_shared(computers)
+    else:
+        computers.news("New laptop is added.")
+
+
+@pytest.mark.parametrize("then", ["No, stop", "Yes, let it in"])
+def test_a_yes_that_does_not_arrive(computers, then):
+    computers.expects("computers.add_answer")
+    ask(computers)
+    computers.program.errors["computers.add_answer"] = [OFFLINE]
+    computers.click("Yes, let it in")
+    computers.sees("OneDrive is away for a moment.")
+    computers.title(QUESTION)
+    computers.misses("You can still say no.")
+    computers.click(then)
+    if then == "No, stop":
+        nothing_was_shared(computers)
+    else:
+        computers.news("New laptop is added.")
+
+
+@pytest.mark.parametrize("answer", ["Yes, let it in", "No, stop"])
+def test_nothing_else_is_asked_meanwhile(computers, answer):
+    """The answer says how it is then. With another question at the same time, the page could hear and tell it twice."""
+    computers.program.add_answers = [("asking", "New laptop")]
+    show_code(computers)
+    computers.hold_the_clock()
+    computers.title(QUESTION)
+    computers.page.clock.run_for(1000)
+    answers = computers.hold("computers.add_answer")
+    computers.click(answer)
+    answers.wait_for(1)
+    asked = len(computers.program.called("computers.add_status"))
+    computers.page.clock.run_for(10_000)
+    computers.settle()
+    assert len(computers.program.called("computers.add_status")) == asked
+
+
+def both_on_their_way(app):
+    """The person says yes and then no, before the program has answered. The first of the two requests is the yes."""
+    answers = app.hold("computers.add_answer")
+    app.click("Yes, let it in")
+    app.sees("One moment … You can still say no.")
+    app.click("No, stop")
+    app.sees("Stopping …")
+    answers.wait_for(2)
+    return answers
+
+
+@pytest.mark.parametrize("arrives_first", ["yes", "no"])
+@pytest.mark.parametrize("answered_first", ["yes", "no"])
+def test_a_no_after_a_yes(computers, arrives_first, answered_first):
+    """Letting a computer in can take half a minute. Then the two can overtake each other, on the way there and back."""
+    computers.expects("computers.add_answer")
+    ask(computers)
+    answers = both_on_their_way(computers)
+    for number in sorted((0, 1), reverse=arrives_first == "no"):
+        answers.arrive(number)
+    if answered_first == "yes":
+        answers.answer(0)
+        # The page has heard it now, but this is not what the person has said last.
+        expect(computers.button("Yes, let it in")).not_to_have_attribute("aria-busy", "true")
+        computers.sees("Stopping …")
+        computers.title(QUESTION)
+    answers.answer(1)
+    end = WITHDRAWN if arrives_first == "yes" else "Nothing was shared"
+    computers.title(end)
+    if answered_first == "no":
+        answers.answer(0)
+        computers.settle()
+        computers.title(end)
+    answers.let_go()
+    if arrives_first == "yes":
+        was_in_for_a_moment(computers)
+    else:
+        nothing_was_shared(computers)
+
+
+def test_a_no_that_fails_after_a_yes_that_works(computers):
+    """The other computer is in then. But the person wants it out, so this is no good news."""
+    computers.expects("computers.add_answer")
+    ask(computers)
+    answers = both_on_their_way(computers)
+    computers.hold_the_clock()
+    answers.arrive(0)
+    computers.program.errors["computers.add_answer"] = [OFFLINE]
+    answers.arrive(1)
+    answers.answer(1)
+    answers.answer(0)
+    computers.sees("OneDrive is away for a moment.")
+    asked = len(computers.program.called("computers.add_status"))
+    computers.page.clock.run_for(2000)
+    computers.asked("computers.add_status", times=asked + 1)
+    computers.settle()
+    assert computers.program.call("computers.add_status", {})["state"] == "done"
+    computers.title(QUESTION)
+    computers.sees("OneDrive is away for a moment.")
+    computers.misses("New laptop is added.")
+    answers.let_go()
+    computers.click("No, stop")
+    was_in_for_a_moment(computers)
+
+
+def test_the_answer_to_a_yes_is_lost(computers):
+    """The other computer is in, and this one only hears of it with its next question."""
+    computers.expects("computers.add_answer")
+    seems_to_fail(computers)
+    computers.click("Yes, let it in")
+    computers.sees("OneDrive is away for a moment.")
+    computers.news("New laptop is added.")
+    computers.title("Computers and recovery")
+    assert computers.program.called("computers.add_answer") == [YES]
+
+
+def seems_to_fail(app):
+    """The other computer asks. The first answer of the person will arrive, but the program says that something is wrong."""
+    ask(app)
+    works = app.program.do_computers_add_answer
+
+    def once(**params):
+        app.program.do_computers_add_answer = works
+        works(**params)
+        raise OFFLINE
+
+    app.program.do_computers_add_answer = once
 
 
 def test_no_on_the_other_computer(computers):
@@ -145,16 +316,122 @@ def test_a_code_that_was_not_used(computers):
     computers.title("Code for the other computer")
 
 
-def test_leaving_stops_the_question(computers):
+# ---- somebody goes away ----
+
+
+def test_leaving_ends_the_code(computers):
     computers.program.add_answers = [("waiting", None)]
     code = show_code(computers)
     computers.asked("computers.add_status")
     computers.page.locator("main").get_by_role("link", name="Cancel").click()
     computers.title("Computers and recovery")
     computers.is_nowhere(code)
+    assert computers.asked("computers.add_answer") == NO
     asked = len(computers.program.called("computers.add_status"))
     computers.page.wait_for_timeout(2500)
     assert len(computers.program.called("computers.add_status")) == asked
+    computers.misses("Nothing was shared")  # that is what the person wanted
+
+
+def test_leaving_the_question_is_a_no(computers):
+    ask(computers)
+    computers.link("Home").click()
+    computers.title("4 things wait for your OK")
+    assert computers.asked("computers.add_answer") == NO
+    computers.settle()
+    computers.misses("Nothing was shared")
+    assert computers.program.call("computers.add_status", {})["state"] == "refused"
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_leaving_after_the_yes(computers, works):
+    """It stays a yes. But if it fails, nobody is there to say it once more."""
+    computers.expects("computers.add_answer")
+    ask(computers)
+    answers = computers.hold("computers.add_answer")
+    computers.click("Yes, let it in")
+    answers.wait_for(1)
+    computers.link("Home").click()
+    computers.title("4 things wait for your OK")
+    if not works:
+        computers.program.errors["computers.add_answer"] = [OFFLINE]
+    answers.let_go()
+    if works:
+        computers.news("New laptop is added.")
+        assert computers.program.called("computers.add_answer") == [YES]
+    else:
+        computers.news("OneDrive is away for a moment.")
+        assert computers.asked("computers.add_answer", times=2) == NO
+    computers.title("4 things wait for your OK")
+
+
+def test_leaving_when_the_other_computer_was_in_after_all(computers):
+    computers.expects("computers.add_answer")
+    seems_to_fail(computers)
+    status = computers.hold("computers.add_status")
+    computers.click("Yes, let it in")
+    computers.sees("OneDrive is away for a moment.")
+    computers.link("Home").click()
+    computers.news(WITHDRAWN)
+    computers.news("it could have copied something in that time.")
+    assert computers.program.called("computers.add_answer") == [YES, NO]
+    status.let_go()
+
+
+def test_leaving_after_a_no_that_fails(computers):
+    """Then the app tries it once more by itself."""
+    computers.expects("computers.add_answer")
+    ask(computers)
+    answers = computers.hold("computers.add_answer")
+    computers.click("No, stop")
+    answers.wait_for(1)
+    computers.link("Home").click()
+    computers.title("4 things wait for your OK")
+    computers.program.errors["computers.add_answer"] = [OFFLINE]
+    answers.let_go()
+    computers.news("OneDrive is away for a moment.")
+    assert computers.asked("computers.add_answer", times=2) == NO
+
+
+def test_an_old_no_does_not_end_a_new_code(computers):
+    ask(computers)
+    answers = computers.hold("computers.add_answer")
+    computers.link("Home").click()
+    computers.title("4 things wait for your OK")
+    answers.wait_for(1)
+    computers.go("#/computers/add")
+    computers.click("Show the code")
+    computers.settle()
+    assert len(computers.program.called("computers.add_start")) == 1
+    answers.let_go()
+    computers.title("Code for the other computer")
+    computers.title(QUESTION)
+
+
+def test_closing_the_window_is_a_no(computers):
+    window = computers.context.new_page()
+    window.goto(computers.server.address)
+    window.evaluate("location.hash = '#/computers/add'")
+    window.get_by_role("button", name="Show the code").click()
+    expect(window.locator("h1")).to_have_text(QUESTION)
+    window.close(run_before_unload=True)
+    assert computers.asked("computers.add_answer") == NO
+    assert computers.program.call("computers.add_status", {})["state"] == "refused"
+
+
+def test_closing_the_window_after_the_yes(computers):
+    """The program goes on without the window, so there is nothing more to say."""
+    ask(computers)
+    answers = computers.hold("computers.add_answer")
+    computers.click("Yes, let it in")
+    answers.wait_for(1)
+    answers.arrive(0)
+    computers.page.reload()
+    computers.title("Add a computer")
+    computers.settle()
+    assert len(answers.requests) == 1
+    assert computers.program.called("computers.add_answer") == [YES]
+    assert computers.program.call("computers.add_status", {})["state"] == "done"
 
 
 def test_no_connection_for_a_moment(computers):
@@ -223,9 +500,10 @@ def test_new_kit(open_app):
     key = new_kit(app)
     with app.page.expect_download() as download:
         app.click("Save as a file")
+        # At once, because it only stays for some seconds. On a busy computer, the browser can take longer for the file.
+        app.news("The kit is saved as a file.")
     assert download.value.suggested_filename == "Mytopus recovery kit.txt"
     assert key in download.value.path().read_text(encoding="utf-8")
-    app.news("The kit is saved as a file.")
     app.click("Print")
     assert app.page.evaluate("window.printed") == 1
     app.click("Copy")

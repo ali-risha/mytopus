@@ -401,17 +401,55 @@ impl Store {
 
     /// Who would belong to the brain if this were signed now.
     pub fn preview(&self, by: &DeviceId, action: &Action) -> Membership {
+        self.preview_all(by, std::slice::from_ref(action))
+    }
+
+    /// The same for several changes, one after the other.
+    pub fn preview_all(&self, by: &DeviceId, actions: &[Action]) -> Membership {
         let mut trial = self.trial();
-        trial.add(by, action.clone());
+        actions.iter().for_each(|a| trial.add(by, a.clone()));
         trial.membership()
     }
 
-    /// To see what would come of several changes, one after the other.
+    /// To look at the result after each of several changes.
     pub(crate) fn trial(&self) -> Trial<'_> {
         Trial {
             store: self,
             graph: self.graph.clone(),
             changes: Vec::new(),
+        }
+    }
+
+    /// Everything that has to be signed to remove a computer with `first`. That can undo removals
+    /// that this computer has signed itself, but nobody may come in again whom the person has not
+    /// named in `back`. So they are shut out once more, and nothing begins to count that they did
+    /// after the removal that is undone. Sign all of it in one step, because a copy that is made in
+    /// between would give them the new keys.
+    pub fn removals(
+        &self,
+        signer: &DeviceId,
+        first: Action,
+        back: &BTreeSet<DeviceId>,
+    ) -> Vec<Action> {
+        let before = &self.state.membership;
+        let keep: Vec<&DeviceId> = back.iter().chain([&self.me, signer]).collect();
+        let mut trial = self.trial();
+        trial.add(signer, first.clone());
+        let mut actions = vec![first];
+        loop {
+            let after = trial.membership();
+            let present = after.active().map(|(id, _)| id);
+            let others = present.filter(|id| !before.belongs(id) && !keep.contains(id));
+            let others: Vec<DeviceId> = others.cloned().collect();
+            if others.is_empty() || actions.len() > before.members.len() {
+                return actions;
+            }
+            for device in others {
+                let last = self.last_that_counted(&device, before, &keep);
+                let action = Action::DeviceRemove { device, last };
+                trial.add(signer, action.clone());
+                actions.push(action);
+            }
         }
     }
 
@@ -595,10 +633,15 @@ impl Store {
             return Ok(None);
         }
         // Not if another program is only in the middle of writing them.
-        let _lock = lock(&self.dir.join("lock"), LOCK_WAIT)?;
+        let _lock = self.hold()?;
         self.refresh()?;
         let first = self.waiting.first();
         Ok(first.map(|(_, entry)| self.log_file(&entry.op.dev)))
+    }
+
+    /// Nobody can write as long as the result lives, not even through this store.
+    pub fn hold(&self) -> Result<Lock, StoreError> {
+        lock(&self.dir.join("lock"), LOCK_WAIT)
     }
 
     /// Make changes. Other programs can't write until this is done. `work` sees the newest state.
@@ -643,7 +686,7 @@ impl Store {
     /// Everything is up to date afterwards.
     fn lock_to_write(&mut self) -> Result<Lock, StoreError> {
         self.check_writable()?;
-        let lock = lock(&self.dir.join("lock"), LOCK_WAIT)?;
+        let lock = self.hold()?;
         self.refresh()?;
         Ok(lock)
     }
@@ -868,8 +911,19 @@ impl Writer<'_> {
         self.add_blob(serde_json::to_vec(body).expect("a content can be written as JSON"))
     }
 
+    /// Add a content that already has a salt, and with it a name.
+    pub(crate) fn add_as_it_is(&mut self, blob: Blob) {
+        self.blobs.push(blob);
+    }
+
     /// Sign and add one change of this device. Not if it is out, because nobody would listen.
     pub fn add(&mut self, action: Action) -> Result<OpId, StoreError> {
+        let now = self.store.now();
+        self.add_at(now, action)
+    }
+
+    /// The same for a change that was really made earlier.
+    pub(crate) fn add_at(&mut self, at: i64, action: Action) -> Result<OpId, StoreError> {
         let (membership, me) = (&self.store.state.membership, &self.store.me);
         if !membership.belongs(me) {
             return Err(match membership.is_out(me) {
@@ -878,7 +932,7 @@ impl Writer<'_> {
             });
         }
         let (key, me) = (self.store.key.clone(), me.clone());
-        self.sign(&key, me, action)
+        self.sign(&key, me, at, action)
     }
 
     /// Sign and add one change with a recovery kit that belongs to the brain. That works on every
@@ -889,16 +943,18 @@ impl Writer<'_> {
         if !self.store.state.membership.belongs(&id) || !action.is_for_kits() {
             return Err(StoreError::WrongKey);
         }
-        self.sign(kit, id, action)
+        let now = self.store.now();
+        self.sign(kit, id, now, action)
     }
 
     fn sign(
         &mut self,
         key: &SecretKey,
         signer: DeviceId,
+        at: i64,
         action: Action,
     ) -> Result<OpId, StoreError> {
-        let op = self.ends.next(&signer, action, self.store.now());
+        let op = self.ends.next(&signer, action, at);
         let signed = Signed::new(&self.store.vault, key, &op);
         if signed.op.len() > MAX_PAYLOAD {
             return Err(StoreError::TooLarge);

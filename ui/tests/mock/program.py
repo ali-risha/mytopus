@@ -60,6 +60,7 @@ NOT_JOINING = Problem("not_ready", "This computer is not joining a brain.", "Ent
 NOT_OPENED = Problem("not_ready", "No brain was opened with a recovery kit.", "Enter your recovery key again.")
 NO_CODE = Problem("changed", "This code can't be used any more.", "Start again to get a new code.")
 OTHER_NUMBER = Problem("changed", "This is not the number that is shown now.", "Compare the numbers on both computers once more.")
+TOO_LATE = Problem("exists", "This computer is already a part of the brain.", "If you don't want that, remove it on another one.")
 
 
 def person(computer="Laptop"):
@@ -177,6 +178,7 @@ class Program:
         self.next_key = None
         self.old_computers = []  # what the recovery kit finds in the copy
         self.missing = [[]]  # whose changes have not all arrived there, for one look after the other
+        self.unread = [False]  # whether there are files that can't be read yet, also for one look after the other
         self.opened = None  # the place of the copy that the kit has opened
         self.kit_problem = None  # why the kit can't open the copy
 
@@ -394,11 +396,17 @@ class Program:
         if self.phase == "newer" or (self.phase in ("locked", "damaged") and not put_aside):
             raise Problem("internal", *CLOSED[self.phase])
 
-    def do_setup_create(self, computer_name, put_aside=False):
-        self.may_set_up(put_aside)
+    def do_setup_create(self, computer_name, put_aside=False, take_over=False):
+        if not take_over:
+            self.may_set_up(put_aside)
+        elif self.phase in CLOSED and self.phase != "removed":
+            raise Problem("internal", *CLOSED[self.phase])
+        elif self.phase == "new":
+            raise Problem("not_ready", "There is no brain on this computer.", "Set up Mytopus in the app first.")
         self.start(computer_name)
         self.kit_saved = False
-        self.next_key = self.key
+        self.key = self.next_key = self.new_key()
+        self.place = self.place_label = self.copy_problem = None
         return {"kit": self.kit(self.key)}
 
     @staticmethod
@@ -420,7 +428,7 @@ class Program:
         if read != self.key:
             raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
         self.opened = place
-        return {"computers": self.old_computers, "missing": next_of(self.missing)}
+        return {"computers": self.old_computers, "missing": next_of(self.missing), "incomplete": next_of(self.unread)}
 
     def do_setup_recover(self, computer_name, remove):
         if self.opened is None:
@@ -447,7 +455,7 @@ class Program:
         if self.joining is None:
             raise NOT_JOINING
         state = next_of(self.join_left)
-        if state == "ready":
+        if state == "ready" and self.phase != "ready":
             self.start(self.joining[0])
             self.kit_saved = True
             self.use_place(self.joining[1])
@@ -455,8 +463,11 @@ class Program:
         return {"state": state, "check": self.number if is_known else None}
 
     def do_setup_join_answer(self, yes, check=None):
-        if self.joining is None or self.join_left[0] in ("refused", "expired"):
+        """A no always counts, or the answer says that it came too late."""
+        if self.joining is None or (yes and self.join_left[0] in ("refused", "expired")):
             raise NOT_JOINING
+        if self.phase == "ready":
+            raise TOO_LATE
         if not yes:
             self.join_left = ["refused"]
             return
@@ -1064,22 +1075,37 @@ class Program:
     def do_computers_add_status(self):
         if self.add_now is None:
             raise NO_CODE
-        self.add_now = state, name = next_of(self.add_left)
-        return {"state": state, "name": name, "check": self.number if state == "asking" else None}
+        self.add_now = next_of(self.add_left)
+        return self.adding()
+
+    def adding(self):
+        """The name comes from the other computer, so nobody gets to know it before that computer is let in."""
+        state, name = self.add_now
+        return {"state": state, "name": name if state in ("done", "withdrawn") else None, "check": self.number if state == "asking" else None}
 
     def do_computers_add_answer(self, yes, check=None):
-        state, name = self.add_now or (None, None)
-        if state != "asking":
+        """A no always counts, also right after a yes."""
+        if self.add_now is None:
             raise NO_CODE
-        if yes and check != self.number:
-            raise OTHER_NUMBER
-        self.add_now = ("done" if yes else "refused", name)
-        self.add_left = [self.add_now]
+        state, name = self.add_now
         if yes:
+            if state != "asking":
+                raise NO_CODE
+            if check != self.number:
+                raise OTHER_NUMBER
             self.computers.append(
                 {"id": self.new_id("computer"), "name": name, "this": False, "added": self.now(), "last_seen": self.now(), "removed": False}
             )
-            self.revision += 1
+            state = "done"
+        elif state == "done":
+            self.computers[-1]["removed"] = True
+            state = "withdrawn"
+        elif state in ("waiting", "asking"):
+            state = "refused"
+        self.add_now = (state, name)
+        self.add_left = [self.add_now]
+        self.revision += 1
+        return self.adding()
 
     def do_computers_remove(self, id):
         for computer in self.computers:

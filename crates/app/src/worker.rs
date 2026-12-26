@@ -388,7 +388,8 @@ impl Worker {
         self.copy_at = Instant::now() + COPY_EVERY;
         let app = self.app.clone();
         app.signal.tell(|w| w.copying = true);
-        let result = self.with(|app, brain| {
+        // Also if this computer is shut out.
+        let result = app.with_any(&mut self.access, |brain| {
             if brain.config.place.is_none() {
                 return Ok(true);
             }

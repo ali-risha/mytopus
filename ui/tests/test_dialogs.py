@@ -40,21 +40,20 @@ def test_a_double_click_does_not_answer(open_app, name, yes, method):
     expect(app.dialog).to_have_count(0)
 
 
-def ask_for(app, *names):
-    """The computers that use the code, one after the other. No time passes any more, only with `app.page.clock`."""
-    app.program.add_answers = [("asking", name) for name in names]
+def ask_now(app):
+    """Another computer uses the code. No time passes any more, only with `app.page.clock`."""
+    app.program.add_answers = [("asking", "New laptop")]
     app.click("Show the code")
     app.title("Code for the other computer")
     app.hold_the_clock()
     app.page.clock.run_for(2000)
     app.title(QUESTION)
-    app.sees(names[0])
 
 
 def test_the_question_about_a_computer(open_app):
     """It appears by itself, maybe just when the person clicks on something else there."""
     app = open_app(path="#/computers/add")
-    ask_for(app, "New laptop")
+    ask_now(app)
     for label in ("Yes, let it in", "No, stop"):
         app.button(label).click(force=True)
     app.settle()
@@ -85,13 +84,14 @@ def test_the_same_question_on_the_new_computer(open_app):
     app.title("Now say yes on your other computer as well")
 
 
-def test_the_question_is_about_one_computer(open_app):
-    """If another name comes in, nobody can say yes to it by a click that was meant for the first one."""
+def test_the_question_is_about_one_number(open_app):
+    """If another one comes in, nobody can say yes to it by a click that was meant for the first one."""
     app = open_app(path="#/computers/add")
-    ask_for(app, "New laptop", "Somebody else")
+    ask_now(app)
     app.page.clock.run_for(1000)
     expect(app.button("Yes, let it in")).to_be_enabled()
+    app.program.number = "777 000"
     app.page.clock.run_for(1000)
-    app.sees("Somebody else")
+    app.sees("777 000")
     app.has_focus(QUESTION)
     expect(app.button("Yes, let it in")).to_be_disabled()

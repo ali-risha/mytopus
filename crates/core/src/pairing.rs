@@ -333,6 +333,12 @@ impl Invitation {
         Ok(invitation)
     }
 
+    /// From now on, for another time than [`VALID_MS`].
+    pub fn valid_for(self, time: i64) -> Self {
+        let until = now_ms() + time;
+        Self { until, ..self }
+    }
+
     /// To be shown on the screen and typed on the new computer.
     pub fn code(&self) -> &PairCode {
         &self.code
@@ -524,6 +530,12 @@ impl Joining {
             asked: None,
             said_yes: false,
         }
+    }
+
+    /// From now on, for another time than [`VALID_MS`].
+    pub fn valid_for(self, time: i64) -> Self {
+        let until = now_ms() + time;
+        Self { until, ..self }
     }
 
     /// What the other computer has to show as well, once both know it.

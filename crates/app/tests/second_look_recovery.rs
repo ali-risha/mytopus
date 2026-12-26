@@ -3,9 +3,11 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use common::Computer;
+use mytopus_app::Code;
 use mytopus_core::store::lock;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -81,6 +83,49 @@ fn a_recovery_does_not_bring_back_what_was_erased() {
         desk.app.work_once();
     }
     assert_eq!(desk.titles(), ["Tea"]);
+}
+
+/// The program of a cloud drive is still copying, or somebody has damaged a file. The person hears
+/// of it before they say which computers are gone, although nobody knows from whom that file is.
+#[test]
+fn a_recovery_says_when_something_is_missing() {
+    let storage = tempfile::tempdir().unwrap();
+    let (desk, _tablet, key) = two_computers(&storage);
+    let packs = || {
+        let files = std::fs::read_dir(storage.path().join("packs")).unwrap();
+        files
+            .map(|file| file.unwrap().path())
+            .collect::<BTreeSet<_>>()
+    };
+    let before = packs();
+    desk.save("fact", "Tea", "Two bags of tea.");
+    desk.app.work_once();
+    let late = packs().difference(&before).next().unwrap().clone();
+    let whole = std::fs::read(&late).unwrap();
+
+    let new = Computer::new();
+    let open = json!({"key": key, "place": Computer::place(&storage)});
+    let finish = json!({"computer_name": "New", "remove": []});
+    let missing = || {
+        let answer = new.ask("setup.recover_open", open.clone());
+        assert_eq!(answer["missing"], json!([]));
+        answer["incomplete"].clone()
+    };
+    for part in [&whole[..0], &whole[..whole.len() / 2], b"something else"] {
+        std::fs::write(&late, part).unwrap();
+        assert_eq!(missing(), true);
+        std::fs::write(&late, &whole).unwrap();
+        assert_eq!(missing(), false);
+    }
+
+    // It goes away again while the person thinks. They have to hear of that as well.
+    std::fs::write(&late, &whole[..20]).unwrap();
+    let changed = new.fail("setup.recover", finish.clone());
+    assert_eq!(changed.code, Code::Changed);
+    std::fs::write(&late, &whole).unwrap();
+    assert_eq!(missing(), false);
+    new.ask("setup.recover", finish);
+    assert_eq!(new.titles(), ["Tea"]);
 }
 
 /// The key of the kit is only in memory. It is in no file and in no answer, also after a mistake.

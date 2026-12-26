@@ -33,4 +33,5 @@ pub mod spaces;
 pub mod state;
 pub mod store;
 pub mod sync;
+pub mod take_over;
 pub mod tasks;

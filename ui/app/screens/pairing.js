@@ -2,10 +2,10 @@
 // show a number. Somebody else who has seen the code can't make both show the same one. So the person compares the two
 // numbers and says yes on both computers.
 
-import { call } from '../bridge.js';
+import { call, whenClosed } from '../bridge.js';
 import { h, Part, pictureAddress } from '../lib/dom.js';
 import { act, live } from '../lib/live.js';
-import { tell } from '../lib/news.js';
+import { tell, tellProblem } from '../lib/news.js';
 import { goInstead, linkTo } from '../lib/router.js';
 import { head } from '../lib/screen.js';
 import { clock, t } from '../lib/text.js';
@@ -17,6 +17,7 @@ const ASK_AGAIN = 2_000;
 const CODE_LETTERS = 25;
 const CODE_LOOKS_LIKE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
 const NUMBER = 'number-to-compare';
+const NO = { yes: false };
 
 /** Asks the program again and again what the other computer says. `hear(answer)` returns whether to go on. */
 class Listener {
@@ -35,16 +36,15 @@ class Listener {
     this.askLater();
   }
 
-  /** An answer that is still on the way does not count any more. */
+  /** The next question is not asked any more, and an answer that is still on the way does not count. */
   stop() {
     this.turn += 1;
-    clearTimeout(this.timer);
   }
 
   askLater() {
     this.stop();
     const { turn } = this;
-    this.timer = setTimeout(() => this.askNow(turn), ASK_AGAIN);
+    setTimeout(() => turn === this.turn && this.askNow(turn), ASK_AGAIN);
   }
 
   async askNow(turn) {
@@ -71,41 +71,144 @@ const showNumber = (check) =>
     h('span', { class: 'sr' }, check.split(' ').map((half) => [...half].join(' ')).join(', ')),
   );
 
-/**
- * Both computers ask this. The title takes the focus and not a button, so that nobody says yes by pressing Enter once
- * more.
- */
-const compare = ({ key, check, hint, text, yes, answer, error }) =>
-  h(
-    'div',
-    { key: `compare ${key}`, class: 'stack' },
-    h('h1', { tabindex: -1, focus: true, 'aria-describedby': NUMBER }, t('pair.question')),
-    showNumber(check),
-    hint && h('p', { class: 'hint' }, hint),
-    h('p', null, text),
-    h('p', null, t('pair.different')),
-    error && trouble(error),
-    foot(decide(yes, () => answer(true), { kind: 'main', sign: 'check' }), decide(t('pair.no'), () => answer(false), { sign: 'close' })),
-  );
+/** The last yes or no, also of a page that is not open any more. A new code waits for it, or an old no would end the new code. */
+let lastWord = null;
 
-/** The computer that already has the brain. */
-export class AddComputer extends Part {
-  step = 'start';
-  /** The code with its picture, only as long as it is on the screen. */
-  shown = null;
-  name = null;
+/**
+ * What both sides have in common: a code that is in use, and a person who says yes or no. `asks` and `tells` are the two
+ * requests for that.
+ *
+ * A yes can be on its way for half a minute. A no still counts in that time and right after it. So only the answer of the
+ * program to what the person has said last tells how it ended. Somebody who goes away without a yes says no.
+ */
+class Pairing extends Part {
+  /** The number that is shown now. */
   check = null;
+  /** Why the program could not take the answer of the person. */
   error = null;
-  /** The no that is still on its way to the other computer. */
-  no = null;
+  /** What the person has said last, as { yes }. */
+  said = null;
+  /** The program has not answered to it yet. */
+  isOnItsWay = false;
+  /** Only while a code is in use, see whenClosed(). */
+  takeBack = null;
   other = new Listener(
     this,
-    () => call('computers.add_status'),
+    () => call(this.asks),
     (answer) => this.hear(answer),
   );
 
+  get isStopping() {
+    return this.isOnItsWay && !this.said.yes;
+  }
+
+  /** A code is in use now. */
+  begin() {
+    Object.assign(this, { said: null, isOnItsWay: false });
+    this.takeBack = whenClosed(this.tells, NO, () => this.isNoWhenClosed);
+    if (this.isOpen) this.other.start();
+    else this.closed();
+  }
+
+  /** The code is over. */
+  end() {
+    this.other.stop();
+    this.takeBack?.();
+    this.takeBack = null;
+  }
+
+  /** A no of somebody who does not wait for the answer. */
+  leave() {
+    this.end();
+    lastWord = act(this.tells, NO).catch(() => null);
+    return lastWord;
+  }
+
   closed() {
     this.other.stop();
+    return this.takeBack && !this.isOnItsWay ? this.leave() : null;
+  }
+
+  say(yes) {
+    const done = this.settle(yes);
+    lastWord = done.catch(() => null);
+    return done;
+  }
+
+  async settle(yes) {
+    const { check } = this;
+    const said = { yes };
+    this.other.stop();
+    Object.assign(this, { said, isOnItsWay: true, error: null });
+    this.update();
+    const [{ value, reason }] = await Promise.allSettled([act(this.tells, yes ? { yes, check } : NO)]);
+    // The person has said something else in the meantime, or it is over.
+    if (said !== this.said) return;
+    this.isOnItsWay = false;
+    if (reason) this.failed(reason, yes);
+    else this.heard(value, yes);
+    this.update();
+    if (this.isOpen) return;
+    // Nobody is here to say it once more. But the news are on every screen.
+    if (reason) tellProblem(reason);
+    await this.closed();
+  }
+
+  /**
+   * The question of both computers. The title takes the focus and not a button, so that nobody says yes by pressing Enter
+   * once more. For another number, it is a new question.
+   */
+  compare({ hint, text, yes }) {
+    const { check, isStopping } = this;
+    const error = this.error ?? this.other.error;
+    return h(
+      'div',
+      { key: `compare ${check}`, class: 'stack' },
+      h('h1', { tabindex: -1, focus: true, 'aria-describedby': NUMBER }, t('pair.question')),
+      showNumber(check),
+      hint && h('p', { class: 'hint' }, hint),
+      h('p', null, text),
+      h('p', null, t('pair.different')),
+      error && trouble(error),
+      foot(
+        // It stays in its place, so that a click on the no never comes down on it.
+        decide(yes, () => this.say(true), { kind: 'main', sign: 'check', disabled: isStopping }),
+        decide(t('pair.no'), () => this.say(false), { sign: 'close' }),
+        this.isOnItsWay && loading(t(isStopping ? 'pair.stopping' : 'pair.meanwhile')),
+      ),
+    );
+  }
+}
+
+/** How it can end on the old computer without a new one: the title and the text for each state. */
+const ENDS = new Map([
+  ['refused', ['computers.refused', 'computers.refused.text']],
+  ['withdrawn', ['computers.withdrawn', 'computers.withdrawn.text']],
+  ['expired', ['computers.expired', 'computers.expired.text']],
+]);
+
+/** The computer that already has the brain. */
+export class AddComputer extends Pairing {
+  asks = 'computers.add_status';
+  tells = 'computers.add_answer';
+  step = 'start';
+  /** The code with its picture, only as long as it is on the screen. */
+  shown = null;
+
+  /** After a yes, nothing more has to be said here. */
+  get isNoWhenClosed() {
+    return !this.isOnItsWay || this.isStopping;
+  }
+
+  /** The person has to know if the other computer was in after all, for example because an earlier yes seemed to fail. */
+  async leave() {
+    const answer = await super.leave();
+    if (answer?.state === 'withdrawn') this.tellEnd(answer.state);
+  }
+
+  tellEnd(state) {
+    const [title, text] = ENDS.get(state);
+    tell(t(title), { level: 'warn', hint: t(text) });
   }
 
   view() {
@@ -113,18 +216,12 @@ export class AddComputer extends Part {
   }
 
   page() {
-    switch (this.step) {
-      case 'code':
-        return this.code();
-      case 'compare':
-        return this.question();
-      case 'refused':
-        return this.over('computers.refused', 'computers.refused.text');
-      case 'expired':
-        return this.over('computers.expired', 'computers.expired.text');
-      default:
-        return this.first();
+    if (this.step === 'code') return this.code();
+    if (this.step === 'compare') {
+      // The other computer has a name too. But it comes from there, so it could say that the number is right.
+      return this.compare({ hint: t('computers.question.wait'), text: t('computers.question.text'), yes: t('computers.question.yes') });
     }
+    return ENDS.has(this.step) ? this.over() : this.first();
   }
 
   noPlace() {
@@ -163,21 +260,8 @@ export class AddComputer extends Part {
     );
   }
 
-  question() {
-    const { name, check } = this;
-    return compare({
-      // For another name or number, it is a new question.
-      key: `${check} ${name}`,
-      check,
-      hint: t('computers.question.wait'),
-      text: say('computers.question.text', { name }),
-      yes: t('computers.question.yes'),
-      answer: (yes) => (yes ? this.letIn() : this.refuse()),
-      error: this.error ?? this.other.error,
-    });
-  }
-
-  over(title, text) {
+  over() {
+    const [title, text] = ENDS.get(this.step);
     return h(
       'div',
       { key: this.step, class: 'stack' },
@@ -190,24 +274,41 @@ export class AddComputer extends Part {
   async start() {
     this.error = null;
     try {
-      await this.no;
+      await lastWord;
       this.shown = await call('computers.add_start');
       this.step = 'code';
-      if (this.isOpen) this.other.start();
+      this.begin();
     } catch (error) {
       this.error = error;
     }
     this.update();
   }
 
+  /** What the program says about the other computer. Returns whether the question is still open. */
   hear({ state, name, check }) {
+    if (state === 'asking') this.goTo('compare', { check });
+    // A no that did not arrive has to be said again, also if an earlier yes has worked by now.
+    if (state === 'waiting' || state === 'asking' || (state === 'done' && this.said?.yes === false)) return true;
+    this.end();
     if (state === 'done') {
-      this.finish(name);
-      return false;
+      tell(say('computers.add.done', { name: name ?? '' }));
+      if (this.isOpen) goInstead('computers');
+    } else if (this.isOpen) {
+      this.goTo(state);
+    } else if (this.said.yes || state === 'withdrawn') {
+      // With a no, everything else is what the person wants.
+      this.tellEnd(state);
     }
-    if (state === 'asking') this.goTo('compare', { name, check });
-    else if (state !== 'waiting') this.goTo(state);
-    return state === 'asking' || state === 'waiting';
+    return false;
+  }
+
+  heard(state) {
+    if (this.hear(state)) this.other.start();
+  }
+
+  failed(error) {
+    this.error = error;
+    this.other.start();
   }
 
   /** The code is only on its own page. What went wrong with a click stays as long as the question. */
@@ -215,63 +316,31 @@ export class AddComputer extends Part {
     if (step !== this.step) this.error = null;
     Object.assign(this, more, { step, shown: null });
   }
-
-  async letIn() {
-    const { name, check } = this;
-    this.other.stop();
-    this.error = null;
-    try {
-      await act('computers.add_answer', { yes: true, check });
-      this.finish(name);
-    } catch (error) {
-      // The person could have said no while the yes was on its way.
-      if (!this.isOpen || this.step !== 'compare') return;
-      this.error = error;
-      this.other.start();
-      this.update();
-    }
-  }
-
-  /** Without a yes nothing is shared. So it is over at once, even if the no takes a while to get to the other computer. */
-  refuse() {
-    this.other.stop();
-    this.no = call('computers.add_answer', { yes: false }).catch(() => null);
-    this.goTo('refused');
-    this.update();
-  }
-
-  finish(name) {
-    tell(say('computers.add.done', { name: name ?? '' }));
-    if (this.isOpen) goInstead('computers');
-  }
 }
 
 /** The code as the program wants it. O, I and L are not used in codes, because they look like 0 and 1. */
 const lettersOf = (code) => code.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
 
+/** Errors that end it on the new computer after a no: the no came too late, or there is nothing to stop any more. */
+const STOPPED = new Map([
+  ['exists', 'added'],
+  ['not_ready', 'refused'],
+]);
+
 /** The new computer, as a step of the set-up, see there. `next()` goes on once the brain is here. */
-export class JoinStep extends Part {
+export class JoinStep extends Pairing {
+  asks = 'setup.join_status';
+  tells = 'setup.join_answer';
+  /** It only gets in as long as this page asks for it. So also after a yes, nobody comes any more. */
+  isNoWhenClosed = true;
   step = 'type';
   code = '';
   /** What is wrong with the code in the field. */
   wrong = null;
   /** The last code was used, so it does not work again. */
   isUsed = false;
-  check = null;
   /** The number to which the person has said yes here. */
   agreed = null;
-  error = null;
-  /** The no that is still on its way to the other computer. */
-  no = null;
-  other = new Listener(
-    this,
-    () => call('setup.join_status'),
-    (answer) => this.hear(answer),
-  );
-
-  closed() {
-    this.other.stop();
-  }
 
   view({ back }) {
     return h('div', null, this.page(back));
@@ -282,11 +351,13 @@ export class JoinStep extends Part {
       case 'wait':
         return this.wait();
       case 'compare':
-        return this.question();
+        return this.compare({ text: t('setup.compare.text'), yes: t('setup.compare.yes') });
       case 'agreed':
         return this.thenThere();
       case 'refused':
         return this.refused();
+      case 'added':
+        return this.added();
       default:
         return this.type(back);
     }
@@ -332,32 +403,31 @@ export class JoinStep extends Part {
       stepHead(t('setup.wait'), t('setup.wait.text')),
       loading(t('pair.waiting')),
       this.other.error && trouble(this.other.error),
-      foot(button(t('cancel'), () => this.stop('type'))),
+      foot(button(t('cancel'), () => this.cancel())),
     );
   }
 
-  question() {
-    const { check } = this;
-    return compare({
-      key: check,
-      check,
-      text: t('setup.compare.text'),
-      yes: t('setup.compare.yes'),
-      answer: (yes) => (yes ? this.agree() : this.stop('refused')),
-      error: this.error ?? this.other.error,
-    });
-  }
-
   thenThere() {
+    const error = this.error ?? this.other.error;
     return h(
       'div',
       { key: 'agreed', class: 'stack' },
       stepHead(t('setup.agreed')),
       showNumber(this.agreed),
       h('p', null, t('setup.agreed.text')),
-      loading(t('pair.waiting')),
-      this.other.error && trouble(this.other.error),
-      foot(button(t('setup.agreed.stop'), () => this.stop('refused'))),
+      this.isStopping ? loading(t('pair.stopping')) : this.said.yes && loading(t('pair.waiting')),
+      error && trouble(error),
+      foot(button(t('setup.agreed.stop'), () => this.say(false))),
+    );
+  }
+
+  added() {
+    return h(
+      'div',
+      { key: 'added', class: 'stack' },
+      stepHead(t('setup.added'), t('setup.added.text')),
+      h('p', null, t('setup.added.remove')),
+      foot(button(t('next'), () => this.props.next(), { kind: 'main' })),
     );
   }
 
@@ -386,10 +456,10 @@ export class JoinStep extends Part {
     this.wrong = letters.length === CODE_LETTERS ? null : t('setup.code.length', { n: letters.length });
     if (!this.wrong) {
       try {
-        await this.no;
+        await lastWord;
         await call('setup.join_start', { code: letters.match(/.{5}/g).join('-'), ...asRequest(choice), computer_name: name, ...aside });
-        if (this.isOpen) this.other.start();
         this.goTo('wait', { code: '', agreed: null });
+        this.begin();
         return;
       } catch (error) {
         if (error.code === 'wrong') this.wrong = asWrong(error);
@@ -400,41 +470,42 @@ export class JoinStep extends Part {
     if (this.wrong) toFirstWrong(this.node);
   }
 
+  /** What the program says about the other computer. Returns whether it goes on. */
   hear({ state, check }) {
-    if (state === 'ready') {
-      this.props.next();
-      return false;
-    }
-    if (state === 'refused' || state === 'expired') {
-      this.goTo(state === 'refused' ? 'refused' : 'type', { isUsed: state === 'expired' });
-      return false;
-    }
     // Right after the yes, an older answer can still come in.
     if (state === 'asking' && check !== this.agreed) this.goTo('compare', { check });
-    return true;
+    if (state === 'waiting' || state === 'asking') return true;
+    this.end();
+    if (state === 'ready') this.props.next();
+    else if (state === 'refused') this.goTo('refused');
+    else this.goTo('type', { isUsed: true });
+    return false;
   }
 
-  async agree() {
-    const { check } = this;
-    this.other.stop();
-    this.error = null;
-    let problem = null;
-    try {
-      await call('setup.join_answer', { yes: true, check });
-    } catch (error) {
-      problem = error;
+  heard(_, yes) {
+    if (yes) {
+      this.goTo('agreed', { agreed: this.check });
+      this.other.start();
+    } else {
+      this.end();
+      this.goTo('refused');
     }
-    // The person could have said no while the yes was on its way.
-    if (!this.isOpen || this.step !== 'compare') return;
-    if (problem) this.goTo('compare', { error: problem });
-    else this.goTo('agreed', { agreed: check });
-    this.other.start();
   }
 
-  /** Here it is over at once. If the other computer does not hear of it, the person can say no there. */
-  stop(step) {
-    this.other.stop();
-    this.no = call('setup.join_answer', { yes: false }).catch(() => null);
-    this.goTo(step, { isUsed: step === 'type' });
+  failed(error, yes) {
+    if (!yes && STOPPED.has(error.code)) {
+      this.end();
+      this.goTo(STOPPED.get(error.code));
+      return;
+    }
+    this.error = error;
+    // Each question to the program is also a step into the brain. After a no there is none, even if it did not arrive.
+    if (yes) this.other.start();
+  }
+
+  /** There was no question yet, so there is nothing to wait for. */
+  cancel() {
+    this.leave();
+    this.goTo('type', { isUsed: true });
   }
 }

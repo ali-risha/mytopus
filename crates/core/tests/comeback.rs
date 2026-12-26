@@ -310,3 +310,41 @@ fn a_file_waits_until_its_text_has_arrived() {
     let text = case.read("personal/facts/tea.md");
     assert!(text.contains("Three bags."));
 }
+
+/// The files of a skill don't say to which entry they belong. An agent has proposed a newer version
+/// in the meantime, and only the person decides about that.
+#[test]
+fn old_files_are_no_answer_to_a_proposal() {
+    let mut case = Case::new();
+    let agent = Who::Agent {
+        id: "codex".into(),
+        session: "one".into(),
+    };
+    let ids = ["notes", "bread"].map(|name| add(&mut case.desk, Kind::Skill, name, "# First"));
+    case.bring_over();
+    case.shut_out();
+    let propose = |case: &mut Case, id: &ItemId, who: &Who, text: &str| {
+        let store = &mut case.desk.opened.store;
+        let mut draft = Draft::of(&store.view(&Who::Person, id).unwrap());
+        draft.text = text.into();
+        assert_eq!(store.save(who, draft).unwrap().waiting, *who != Who::Person);
+    };
+    propose(&mut case, &ids[0], &agent, "# Second, from the agent");
+    propose(
+        &mut case,
+        &ids[1],
+        &Who::Person,
+        "# Second, from the person",
+    );
+    case.come_back(false);
+
+    let report = case.look();
+    assert_eq!((report.taken, report.waiting), (0, 0));
+    assert_eq!(report.problems, []);
+    let waiting = case.laptop.opened.store.waiting();
+    let waiting: Vec<_> = waiting.iter().map(|w| (&w.id, &*w.body.text)).collect();
+    assert_eq!(waiting, [(&ids[0], "# Second, from the agent")]);
+    let read = |name: &str| case.read(&format!("personal/skills/{name}/SKILL.md"));
+    assert_eq!(read("notes"), "# First");
+    assert_eq!(read("bread"), "# Second, from the person");
+}

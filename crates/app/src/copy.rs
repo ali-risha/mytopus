@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 use crate::config::{Config, Lost, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::place::{self, Shown, Suggestion, same_login, suggestions};
-use crate::{Brain, Inner};
+use crate::{Brain, Inner, hold};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Copy {
@@ -245,6 +245,7 @@ impl Inner {
             status.missing.clear();
             status.lost = Lost::default();
             status.twice.clear();
+            status.is_copied = false;
             status.refused = 0;
             status.alarms.clear();
             status.no_key = false;
@@ -256,9 +257,11 @@ impl Inner {
         Ok(())
     }
 
+    /// A computer that is shut out can ask for it as well. So the person sees at once whether it was
+    /// let in again.
     pub(crate) fn copy_now(&self) -> Answer<()> {
-        self.check_ready()?;
-        if Config::load(&self.places.home)?.place.is_some() {
+        let mut access = hold(&self.brain);
+        if self.with_any(&mut access, |brain| Ok(brain.config.place.is_some()))? {
             self.signal.copy_now();
         }
         Ok(())
@@ -266,16 +269,27 @@ impl Inner {
 
     /// Bring this computer and the copy to the same state. Returns `false` if another program is
     /// doing it at the moment.
+    ///
+    /// Also a computer that is shut out does this. It tells the others whom it had removed itself
+    /// before that, and it hears if the person lets it in again.
     pub(crate) fn bring_copy_up_to_date(&self, brain: &mut Brain) -> Answer<bool> {
+        let home = &self.places.home;
         let result = self.remote(&brain.config).and_then(|remote| {
             let report = sync::sync(brain.store, brain.ring, &*remote)?;
-            if report.busy || report.removed {
-                return Ok(report);
+            if !report.busy {
+                // Some of this is only ever said once, so nothing else may fail before.
+                let show = brain.show();
+                let twice = report.forked.iter().map(|id| show.computer(id)).collect();
+                Status::change(home, |status| {
+                    status.is_copied |= report.forked.contains(brain.store.me());
+                    status.found(twice, report.refused);
+                })?;
             }
-            Chats::new(brain.store, brain.ring).sync(&*remote)?;
+            if !(report.busy || report.removed) {
+                Chats::new(brain.store, brain.ring).sync(&*remote)?;
+            }
             Ok(report)
         });
-        let home = &self.places.home;
         let report = match result {
             Ok(report) => report,
             Err(error) => {
@@ -301,7 +315,6 @@ impl Inner {
             status
                 .lost
                 .found(report.missing_contents, status.copy_tried);
-            status.found(names(&report.forked), report.refused);
             status.no_key = report.no_key;
         })?;
         Ok(true)

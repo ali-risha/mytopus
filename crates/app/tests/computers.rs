@@ -150,46 +150,118 @@ fn a_new_code_ends_the_one_before() {
     assert_eq!(desk.names(), ["Desk", "Laptop"]);
 }
 
-/// Somebody has a copy of the desk, and their changes came first. Now the others don't listen to
-/// the desk any more, so it must not look as if anything that is decided here has an effect.
+/// The person goes away while the code is on the screen. Then it opens nothing any more, whether
+/// somebody has typed it already or not.
 #[test]
-fn a_doubled_computer_decides_nothing() {
+fn a_no_ends_a_code_that_nobody_has_used() {
+    let refused = json!({"state": "refused", "name": null, "check": null});
+    for (is_typed_before, is_looking) in [(false, false), (true, false), (true, true)] {
+        let storage = tempfile::tempdir().unwrap();
+        let (desk, place, _) = desk(&storage);
+        let laptop = Computer::new();
+        let code = desk.ask("computers.add_start", json!({}))["code"].clone();
+        assert_eq!(adding(&desk)["state"], "waiting");
+        let request = json!({"code": code, "place": place, "computer_name": "Laptop"});
+        if is_typed_before {
+            laptop.ask("setup.join_start", request.clone());
+            assert_eq!(joining(&laptop), "waiting");
+        }
+        for _ in 0..2 {
+            assert_eq!(desk.ask("computers.add_answer", no()), refused);
+        }
+        let messages = fs::read_dir(storage.path().join("pair")).unwrap();
+        assert_eq!(messages.count(), 0);
+
+        if !is_typed_before {
+            laptop.ask("setup.join_start", request);
+        }
+        for _ in 0..2 {
+            assert_eq!(joining(&laptop), "waiting");
+            if is_looking {
+                assert_eq!(adding(&desk), refused);
+            }
+            desk.app.work_once();
+        }
+        let late = json!({"yes": true, "check": "123 456"});
+        assert_eq!(desk.ask("computers.add_answer", late), refused);
+        assert_eq!(desk.names(), ["Desk"]);
+        // The next try works on both of them.
+        desk.let_in(&laptop, "Laptop", &place);
+    }
+}
+
+/// One of the two programs ends before the person has said yes on both sides.
+#[test]
+fn a_program_that_ends_says_no() {
+    let storage = tempfile::tempdir().unwrap();
+    let (mut desk, place, _) = desk(&storage);
+    let mut laptop = Computer::new();
+    let check = desk.meet(&laptop, "Laptop", &place);
+    laptop.ask("setup.join_answer", yes(&check));
+    desk.restart();
+    assert_eq!(joining(&laptop), "refused");
+
+    let check = desk.meet(&laptop, "Laptop", &place);
+    laptop.ask("setup.join_answer", yes(&check));
+    laptop.restart();
+    assert_eq!(adding(&desk)["state"], "refused");
+    assert_eq!(desk.names(), ["Desk"]);
+
+    // Once both have said yes, nothing is taken back.
+    let check = desk.meet(&laptop, "Laptop", &place);
+    laptop.ask("setup.join_answer", yes(&check));
+    desk.ask("computers.add_answer", yes(&check));
+    desk.restart();
+    assert_eq!(joining(&laptop), "ready");
+    laptop.restart();
+    desk.app.work_once();
+    laptop.app.work_once();
+    assert_eq!(desk.names(), ["Desk", "Laptop"]);
+    assert_eq!(laptop.names(), ["Laptop", "Desk"]);
+    assert_eq!(desk.notices(), Vec::<String>::new());
+}
+
+/// Somebody has a copy of the desk. Nothing gets lost that either of the two does, but the person
+/// has to hear of it, also if the two take turns. With the kit, the real one gets a new identity.
+#[test]
+fn both_copies_of_a_computer_go_on_until_the_person_ends_it() {
     let storage = tempfile::tempdir().unwrap();
     let (desk, place, key) = desk(&storage);
     let laptop = desk.invite("Laptop", &place);
     desk.app.work_once();
+    let again = json!({"key": key, "place": place});
+    assert_eq!(desk.fail("setup.recover_open", again).code, Code::Exists);
+
     let copy = desk.copied();
     copy.save("fact", "Bait", "From the copy.");
     copy.app.work_once();
-    desk.save("fact", "Only here", "Nobody else has this.");
     desk.app.work_once();
     assert_eq!(desk.notices(), ["twice:Desk"]);
+    desk.ask("notices.close", json!({"id": "twice:Desk"}));
+    desk.app.work_once();
+    assert_eq!(desk.notices(), Vec::<String>::new());
 
-    let id = laptop.state()["computer"]["id"].clone();
-    let new = desk.ask("recovery.new", json!({}))["kit"]["key"].clone();
-    let new = new.as_str().unwrap();
-    let typed = &new[new.len() - 6..];
-    for (method, params) in [
-        ("computers.remove", json!({"id": id})),
-        ("computers.add_start", json!({})),
-        ("recovery.confirm", json!({"typed": typed})),
-    ] {
-        assert_eq!(desk.fail(method, params).code, Code::NotAllowed, "{method}");
+    copy.save("fact", "More bait", "At the same time.");
+    desk.save("fact", "Only here", "Nobody else has this yet.");
+    let mini = desk.invite("Mini", &place);
+    copy.app.work_once();
+    for pc in [&desk, &laptop, &mini] {
+        pc.app.work_once();
+        assert_eq!(pc.titles(), ["Bait", "More bait", "Only here"]);
+        assert_eq!(pc.notices().last().unwrap(), "twice:Desk");
     }
-    assert_eq!(desk.names(), ["Desk", "Laptop"]);
 
-    // With the kit it gets a new name of its own, and the copy is shut out.
     assert_eq!(
         desk.recover("Desk", &key, &place, &["Desk"]),
-        ["Desk", "Laptop"]
+        ["Desk", "Laptop", "Mini"]
     );
     desk.app.work_once();
-    assert_eq!(desk.names(), ["Desk", "Laptop"]);
-    assert_eq!(desk.titles(), ["Bait", "Only here"]);
+    assert_eq!(desk.names(), ["Desk", "Laptop", "Mini"]);
+    assert_eq!(desk.notices(), Vec::<String>::new());
     copy.app.work_once();
     assert_eq!(copy.state()["phase"], "removed");
     laptop.app.work_once();
-    assert_eq!(laptop.titles(), ["Bait", "Only here"]);
+    assert_eq!(laptop.titles(), ["Bait", "More bait", "Only here"]);
 }
 
 /// The kit was replaced on another computer, and this one has not heard of it yet.

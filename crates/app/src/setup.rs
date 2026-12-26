@@ -1,6 +1,6 @@
 //! The first start: a new brain, or getting the one from another computer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,18 +11,18 @@ use std::time::Duration;
 use mytopus_agents::Os;
 use mytopus_core::files;
 use mytopus_core::ids::DeviceId;
-use mytopus_core::keychain::{self, KeychainKind};
+use mytopus_core::keychain::{self, Keychain, KeychainKind};
 use mytopus_core::keys::PairCode;
 use mytopus_core::pairing::{Joining, Step, Stop, VALID_MS};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{self, Opened, Recovery, SetupError};
 use mytopus_core::store::{Lock, StoreError, lock, now_ms};
-use mytopus_core::sync::is_twin;
+use mytopus_core::take_over::take_over;
 use mytopus_storage::Place;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::brain::{Closed, is_member};
+use crate::brain::{Closed, check_member};
 use crate::computers::{Compared, Computer, check_number, computers_of, pass_on};
 use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
@@ -62,6 +62,14 @@ pub(crate) struct CreateRequest {
     /// The brain that is here can't be opened, and the person wants to go on without it.
     #[serde(default)]
     put_aside: bool,
+    /// The person wants a new brain that knows everything that this computer knows now, because the
+    /// old one can't be made safe again.
+    #[serde(default)]
+    take_over: bool,
+    /// Nothing comes along that these computers did from the given time on, by their own clocks, and
+    /// nothing from the computers that they added since then.
+    #[serde(default)]
+    without: BTreeMap<String, i64>,
 }
 
 #[derive(Deserialize)]
@@ -235,6 +243,8 @@ struct Begin {
     kit_saved: bool,
     /// Everybody else gives a notice.
     known_keys: Option<KnownKeys>,
+    /// The new brain has everything from the old one. So the settings still fit.
+    goes_on: bool,
 }
 
 /// What was done until now of a move that has not come to its end.
@@ -326,11 +336,14 @@ impl Inner {
     }
 
     /// Whether a brain may be set up here. If this computer was removed from its old one, or if
-    /// the others listen to a copy of it, or if the old one can't be opened and the person wants
-    /// to go on without it, then it may. In any other case an existing brain is never touched.
+    /// there is a copy of it somewhere, or if the old one can't be opened and the person wants to go
+    /// on without it, then it may. In any other case an existing brain is never touched.
     fn may_set_up(&self, put_aside: bool) -> Answer<()> {
         match hold(&self.brain).open() {
-            Ok((opened, _)) if is_member(&opened.store) && !is_twin(&opened.store)? => {
+            Ok((opened, _))
+                if check_member(&opened.store).is_ok()
+                    && !Status::load(&self.places.home)?.is_copied =>
+            {
                 Err(StoreError::Exists.into())
             }
             Ok(_) | Err(Closed::New) => Ok(()),
@@ -344,10 +357,14 @@ impl Inner {
         Ok(lock(&self.places.home.join("setup.lock"), wait)?)
     }
 
-    /// An empty room for a new brain, if one may be set up here.
+    /// A room for a new brain, if one may be set up here.
     fn room(&self, wait: Duration, put_aside: bool) -> Answer<Room> {
         let lock = self.hold_setup(wait)?;
         self.may_set_up(put_aside)?;
+        self.empty_room(lock)
+    }
+
+    fn empty_room(&self, lock: Lock) -> Answer<Room> {
         let room = self.room_as_it_is(lock);
         let made = room.clear().and_then(|()| files::private_dir(&room.path));
         made.map_err(|e| ApiError::file(&room.path, &e))?;
@@ -424,18 +441,21 @@ impl Inner {
         undo.rename(room.join("device.json"), home.join("device.json"), home)?;
         undo.secret = self.keep_secret(begin.secret.clone())?;
         let place_secret = undo.secret.clone();
-        // How the app looks stays as it is.
         let old = Config::change(home, |config| {
-            let new = Config {
-                place: begin.place.clone(),
-                place_secret,
-                kit_saved: begin.kit_saved,
-                known_keys: begin.known_keys.clone(),
-                theme: config.theme,
-                language: config.language.clone(),
-                ..Config::default()
-            };
-            std::mem::replace(config, new)
+            let old = config.clone();
+            if !begin.goes_on {
+                // How the app looks stays as it is.
+                *config = Config {
+                    theme: old.theme,
+                    language: old.language.clone(),
+                    ..Config::default()
+                };
+            }
+            config.place = begin.place.clone();
+            config.place_secret = place_secret;
+            config.kit_saved = begin.kit_saved;
+            config.known_keys = begin.known_keys.clone();
+            old
         })?;
         undo.config = Some(old);
         undo.status = Some(Status::change(home, std::mem::take)?);
@@ -463,20 +483,72 @@ impl Inner {
     pub(crate) fn setup_create(&self, request: CreateRequest) -> Answer<NewKitAnswer> {
         needs_name(&request.computer_name)?;
         self.give_up_others();
-        let room = self.room(SETUP_WAIT, request.put_aside)?;
+        let lock = self.hold_setup(SETUP_WAIT)?;
+        if !request.take_over {
+            self.may_set_up(request.put_aside)?;
+        }
+        let room = self.empty_room(lock)?;
         let keychain = keychain::open(&self.places.home)?;
-        let (opened, key) = setup::create(&room.path, &*keychain, &request.computer_name)?;
+        let (mut opened, key) = setup::create(&room.path, &*keychain, &request.computer_name)?;
+        let old = match request.take_over {
+            true => Some(self.fill(&mut opened, &*keychain, &request.without)?),
+            false => None,
+        };
         let begin = Begin {
             place: None,
             secret: None,
             kit_saved: false,
             known_keys: Some(known_in(&opened)),
+            goes_on: request.take_over,
         };
         drop(opened);
         self.move_in(&room, &begin, || true)?;
+        drop(old);
         let kit = Kit::of(&key, &setup::clean_computer_name(&request.computer_name));
         *hold(&self.kit) = Some(NewKit::first(key));
         Ok(NewKitAnswer { kit })
+    }
+
+    /// Bring everything that this computer knows into a new brain. Nobody can write into the old one
+    /// as long as the result lives, because that would be lost.
+    ///
+    /// If this computer is shut out, then the new brain begins as if that had not happened. What the
+    /// others who did it have done after that does not come along either.
+    fn fill(
+        &self,
+        new: &mut Opened,
+        keychain: &dyn Keychain,
+        without: &BTreeMap<String, i64>,
+    ) -> Answer<Lock> {
+        let home = &self.places.home;
+        let mut old = setup::open(home, keychain)?;
+        let store = &mut old.store;
+        let lock = store.hold()?;
+        store.refresh()?;
+        let config = Config::load(home)?;
+        store.set_strict(config.approve_on_each_computer);
+
+        let me = store.me().clone();
+        let membership = &store.state().membership;
+        let mut since: BTreeMap<DeviceId, Option<i64>> = BTreeMap::new();
+        for reason in &membership.members[&me].out {
+            since.insert(reason.by.by.clone(), None);
+        }
+        for (id, time) in without {
+            let id = DeviceId::parse(id).filter(|id| membership.members.contains_key(id));
+            let id = id.filter(|id| *id != me).ok_or_else(ApiError::not_found)?;
+            since.insert(id, Some(time.saturating_sub(1)));
+        }
+        if !since.is_empty() {
+            let end = |(id, until)| {
+                let last = store.last_to_count(&id, until, &[&me]);
+                (id, last)
+            };
+            let ends = since.into_iter().map(end).collect();
+            store.read_as(&me, ends);
+        }
+        take_over(&old, new)?;
+        Ok(lock)
     }
 
     /// Open the brain with the recovery kit, and tell which computers belong to it. Nothing
@@ -500,7 +572,8 @@ impl Inner {
             missing: missing.map(|member| member.name.clone()).collect(),
             incomplete: recovery.is_incomplete(),
         };
-        answer.computers.retain(|computer| !computer.removed);
+        let is_open = |computer: &Computer| !computer.removed || computer.contested;
+        answer.computers.retain(is_open);
         *slot = Some(Recovering {
             asked: members.keys().cloned().collect(),
             recovery,
@@ -550,6 +623,7 @@ impl Inner {
             secret: open.secret.clone(),
             kit_saved: true,
             known_keys: Some(known),
+            goes_on: false,
         };
         self.move_in(&open.room, &begin, || true)?;
         *slot = None;
@@ -592,6 +666,7 @@ impl Inner {
                 secret: request.secret,
                 kit_saved: true,
                 known_keys: None,
+                goes_on: false,
             },
             arrived: None,
             talk: Arc::clone(&talk),
@@ -628,7 +703,7 @@ impl Inner {
 
     /// The person said no. After that, the brain does not get its place here, unless it has it
     /// already.
-    fn stop_joining(&self, talk: &Arc<JoinTalk>) -> Answer<()> {
+    pub(crate) fn stop_joining(&self, talk: &Arc<JoinTalk>) -> Answer<()> {
         let mut step = None;
         loop {
             let mut now = hold(&talk.now);

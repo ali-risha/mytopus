@@ -289,6 +289,11 @@ pub struct State {
     pub forgotten_chats: BTreeSet<ChatId>,
     /// Contents that must not be kept anywhere.
     pub erased: BTreeSet<Digest>,
+    /// Items about which somebody who is contested has said something that does not count, and
+    /// nobody who belongs has changed them since. No agent gets them until the person has decided.
+    /// Otherwise somebody with a stolen computer could bring back what was deleted because of them.
+    /// For areas, these are also the settings that do not count.
+    pub disputed: BTreeMap<ItemId, BTreeSet<Digest>>,
     /// There are changes that only a newer Mytopus understands.
     pub newer: bool,
 }
@@ -442,12 +447,52 @@ impl State {
                 item.forgotten = true;
             }
         }
+        let disputed = disputed_in(&membership, logs);
         Self {
             membership,
             items,
             forgotten_chats,
             erased,
+            disputed,
             newer,
         }
     }
+}
+
+/// See [`State::disputed`].
+fn disputed_in(membership: &Membership, logs: &Logs) -> BTreeMap<ItemId, BTreeSet<Digest>> {
+    let mut disputed: BTreeMap<ItemId, BTreeSet<Digest>> = BTreeMap::new();
+    let contested = logs.iter().filter(|(id, _)| membership.is_contested(id));
+    let void = contested.flat_map(|(_, log)| log);
+    let void = void.filter(|entry| !membership.counts(&entry.id));
+    let void: HashMap<&OpId, &Action> = void.map(|e| (&e.id, &e.op.action)).collect();
+    if void.is_empty() {
+        return disputed;
+    }
+    let counted = logs.values().flatten();
+    let counted = counted.filter(|entry| membership.counts(&entry.id));
+    let mut open: Vec<&OpId> = counted.flat_map(|e| e.op.action.replaces()).collect();
+    let mut replaced: BTreeSet<&OpId> = BTreeSet::new();
+    while let Some(op) = open.pop() {
+        if let Some(action) = void.get(op)
+            && replaced.insert(op)
+        {
+            open.extend(action.replaces());
+        }
+    }
+    for (op, action) in void {
+        let Some(item) = action.item().filter(|_| !replaced.contains(op)) else {
+            continue;
+        };
+        let settings = disputed.entry(item.clone()).or_default();
+        if let Action::Put {
+            kind: Kind::Space,
+            body,
+            ..
+        } = action
+        {
+            settings.insert(body.clone());
+        }
+    }
+    disputed
 }

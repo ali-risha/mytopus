@@ -200,7 +200,9 @@ yet.
 4. Type the code in on the other computer, and let nobody else see it. It works only once, and for 30 minutes.
 5. Now both computers show a number. If it is the same one, click **Yes, the same number** on the other computer and
    **Yes, let it in** on the first one. If the numbers are different, somebody else has used your code: click
-   **No, stop** on both, and show a new code. In a cloud drive, it can take a minute until both show their number.
+   **No, stop** on both, and show a new code. In a cloud drive, it can take a minute until both show their number. If the
+   other computer still waits after some minutes, the code was probably stopped. Click **Cancel** there and take a new
+   one.
 
 After that, both have the same memory. These things are different on each computer, so choose them there again: which
 agents are connected, which folders belong to an area, and the [passwords for tools](#passwords-for-tools).
@@ -254,13 +256,15 @@ Most agents keep rules, skills and connections to tools in files. Claude Code, C
 they learn about you. Mytopus can copy all of this into your memory, so that your other agents know it, too.
 
 1. On the page **Agents**, click on a connected agent. Below **What it already knows**, click **Look for it**.
-2. Everything new is ticked. Take the tick away from what should not come in.
+2. What is new is ticked. If something looks odd, for example like an order to an agent, Mytopus says so and leaves out
+   the tick. Take the tick away from everything else that should not come in.
 3. If you have several areas, choose one below **Into which area?**.
 4. Click **Bring in**.
 
-**What you bring in counts at once**, also rules, skills and connections. The list shows only the beginning of each
-entry, and where its file is. So take the tick away from everything that you don't know, for example a skill that you
-once got from somewhere, or open its file first.
+**What you bring in counts at once**, also rules, skills and connections. Only what looks odd waits for your OK after
+that. The list shows the beginning of each entry, where its file is, and the names of the other files of a skill. So
+take the tick away from everything that you don't know, for example a skill that you once got from somewhere, or open
+its files first.
 
 The files of the agent stay as they are. Some entries can't come in, for example because there is a password in them.
 Mytopus lists them with the reason. What is already in your memory does not come in twice.

@@ -142,6 +142,17 @@ impl Computer {
             .collect()
     }
 
+    /// What this computer knows about one with this name.
+    pub fn computer(&self, name: &str) -> Value {
+        let list = self.ask("computers.list", json!({}));
+        let mut list = list["computers"].as_array().unwrap().iter();
+        list.find(|c| c["name"] == name).unwrap().clone()
+    }
+
+    pub fn id_of(&self, name: &str) -> String {
+        self.computer(name)["id"].as_str().unwrap().to_owned()
+    }
+
     /// The ids of all notices that this computer shows.
     pub fn notices(&self) -> Vec<String> {
         let state = self.state();
