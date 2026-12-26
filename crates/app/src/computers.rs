@@ -126,6 +126,15 @@ impl Talk {
         }
     }
 
+    /// If no computer has used the code yet, from now on none can. Says how it was going.
+    fn no(&self) -> Progress {
+        let mut progress = hold(&self.progress);
+        if progress.how == How::Waiting {
+            progress.how = How::Refused;
+        }
+        progress.clone()
+    }
+
     /// It ends like this if it has not ended yet.
     fn end(&self, end: How) {
         let mut progress = hold(&self.progress);
@@ -251,13 +260,29 @@ impl Inner {
         if answer.yes {
             self.let_in(&talk, answer.check.as_deref())?;
         } else {
-            let Progress { how, guest } = talk.progress();
-            let (_, refusal) = guest.ok_or_else(no_code)?;
-            if matches!(how, How::Asking | How::Done) {
-                self.turn_away(&talk, refusal, How::Refused)?;
-            }
+            self.say_no(&talk)?;
         }
         Ok(talk.state())
+    }
+
+    /// The person said no, or went away while the code was on the screen. Both end the code.
+    fn say_no(&self, talk: &Arc<Talk>) -> Answer<()> {
+        match talk.no() {
+            Progress {
+                how: How::Asking | How::Done,
+                guest: Some((_, refusal)),
+            } => self.turn_away(talk, refusal, How::Refused),
+            Progress { guest: None, .. } => {
+                // If somebody else has it, they see that it has ended as soon as they are done.
+                if let Ok(mut all) = self.adding.try_lock()
+                    && let Some(adding) = all.last_mut().filter(|a| Arc::ptr_eq(&a.talk, talk))
+                {
+                    self.give_up(adding)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The person said yes. If this does not work, the question is still open.
@@ -325,16 +350,22 @@ impl Inner {
         let is_over = invitation.is_over();
         let Progress { how, guest } = talk.progress();
         let Some((_, refusal)) = guest else {
-            if is_over {
+            if is_over || how != How::Waiting {
                 return self.give_up(adding);
             }
             let guest = invitation.guest(remote)?.cloned();
-            let guest = guest.zip(invitation.refusal().cloned());
-            if guest.is_some() {
-                let how = How::Asking;
-                *hold(&talk.progress) = Progress { how, guest };
+            let Some((guest, refusal)) = guest.zip(invitation.refusal().cloned()) else {
+                return Ok(());
+            };
+            let mut progress = hold(&talk.progress);
+            progress.guest = Some((guest, refusal.clone()));
+            if progress.how == How::Waiting {
+                progress.how = How::Asking;
+                return Ok(());
             }
-            return Ok(());
+            drop(progress);
+            // The person has said no in the meantime.
+            return self.turn_away(talk, refusal, How::Refused);
         };
         if !matches!(how, How::Asking | How::Done) {
             // Until then, the other computer can still be looking for the answer.
@@ -412,7 +443,7 @@ impl Inner {
         for adding in all.iter_mut().filter(|a| at_once || a.next_look <= now) {
             let before = adding.talk.progress();
             // As long as nobody looks at the number, no computer may ask.
-            if before.guest.is_none() && !adding.invitation.is_over() {
+            if before.how == How::Waiting && !adding.invitation.is_over() {
                 continue;
             }
             adding.next_look = now
@@ -420,16 +451,41 @@ impl Inner {
                     Ok(()) => WATCH_EVERY,
                     Err(_) => WATCH_LATER,
                 };
-            let after = adding.talk.progress();
-            if before.how != How::Withdrawn
-                && after.how == How::Withdrawn
-                && let Some((guest, _)) = after.guest
-            {
-                let alarm = Alarm::Withdrawn(guest.name().to_owned());
-                let _ = Status::change(&self.places.home, |status| status.alarms.insert(alarm));
-            }
+            self.tell_if_withdrawn(before.how, &adding.talk);
         }
         all.retain(|adding| !adding.is_finished);
+    }
+
+    /// The person has to hear that a computer was in for a moment, also when they don't look at
+    /// the page any more.
+    fn tell_if_withdrawn(&self, before: How, talk: &Talk) {
+        let Progress { how, guest } = talk.progress();
+        if before != How::Withdrawn
+            && how == How::Withdrawn
+            && let Some((guest, _)) = guest
+        {
+            let alarm = Alarm::Withdrawn(guest.name().to_owned());
+            let _ = Status::change(&self.places.home, |status| status.alarms.insert(alarm));
+        }
+    }
+
+    /// This program ends, and with it every code. Without a yes that has arrived, that is a no.
+    /// Otherwise the other computer would wait for a long time, or stay in the list although it
+    /// never got the brain.
+    pub(crate) fn leave_codes(&self) {
+        let added = hold(&self.added).clone();
+        if let Some(talk) = added {
+            let before = talk.progress().how;
+            if before != How::Done {
+                let _ = self.say_no(&talk);
+                self.tell_if_withdrawn(before, &talk);
+            }
+        }
+        let joining = hold(&self.join_talk).clone();
+        if let Some(talk) = joining {
+            // If the brain has its place here already, this changes nothing.
+            let _ = self.stop_joining(&talk);
+        }
     }
 
     /// The computer that the person is adding at the moment, if it is or could be a part of the

@@ -628,7 +628,7 @@ impl Inner {
 
     /// The person said no. After that, the brain does not get its place here, unless it has it
     /// already.
-    fn stop_joining(&self, talk: &Arc<JoinTalk>) -> Answer<()> {
+    pub(crate) fn stop_joining(&self, talk: &Arc<JoinTalk>) -> Answer<()> {
         let mut step = None;
         loop {
             let mut now = hold(&talk.now);

@@ -224,9 +224,12 @@ impl App {
         self.inner.ready_tool(agent, name)
     }
 
-    /// Ends the background work soon. Nothing is lost when the program ends before that.
+    /// Ends the background work soon. Nothing is lost when the program ends before that. If
+    /// somebody is adding a computer just now, that counts as a no, and the other computer hears
+    /// of it. Only then this can take a few seconds.
     pub fn stop(&self) {
         self.inner.signal.stop();
+        self.inner.leave_codes();
         // Don't leave a brain here that the person has not decided about.
         if let Ok(mut recovering) = self.inner.recovering.try_lock() {
             *recovering = None;

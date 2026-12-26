@@ -150,6 +150,77 @@ fn a_new_code_ends_the_one_before() {
     assert_eq!(desk.names(), ["Desk", "Laptop"]);
 }
 
+/// The person goes away while the code is on the screen. Then it opens nothing any more, whether
+/// somebody has typed it already or not.
+#[test]
+fn a_no_ends_a_code_that_nobody_has_used() {
+    let refused = json!({"state": "refused", "name": null, "check": null});
+    for (is_typed_before, is_looking) in [(false, false), (true, false), (true, true)] {
+        let storage = tempfile::tempdir().unwrap();
+        let (desk, place, _) = desk(&storage);
+        let laptop = Computer::new();
+        let code = desk.ask("computers.add_start", json!({}))["code"].clone();
+        assert_eq!(adding(&desk)["state"], "waiting");
+        let request = json!({"code": code, "place": place, "computer_name": "Laptop"});
+        if is_typed_before {
+            laptop.ask("setup.join_start", request.clone());
+            assert_eq!(joining(&laptop), "waiting");
+        }
+        for _ in 0..2 {
+            assert_eq!(desk.ask("computers.add_answer", no()), refused);
+        }
+        let messages = fs::read_dir(storage.path().join("pair")).unwrap();
+        assert_eq!(messages.count(), 0);
+
+        if !is_typed_before {
+            laptop.ask("setup.join_start", request);
+        }
+        for _ in 0..2 {
+            assert_eq!(joining(&laptop), "waiting");
+            if is_looking {
+                assert_eq!(adding(&desk), refused);
+            }
+            desk.app.work_once();
+        }
+        let late = json!({"yes": true, "check": "123 456"});
+        assert_eq!(desk.ask("computers.add_answer", late), refused);
+        assert_eq!(desk.names(), ["Desk"]);
+        // The next try works on both of them.
+        desk.let_in(&laptop, "Laptop", &place);
+    }
+}
+
+/// One of the two programs ends before the person has said yes on both sides.
+#[test]
+fn a_program_that_ends_says_no() {
+    let storage = tempfile::tempdir().unwrap();
+    let (mut desk, place, _) = desk(&storage);
+    let mut laptop = Computer::new();
+    let check = desk.meet(&laptop, "Laptop", &place);
+    laptop.ask("setup.join_answer", yes(&check));
+    desk.restart();
+    assert_eq!(joining(&laptop), "refused");
+
+    let check = desk.meet(&laptop, "Laptop", &place);
+    laptop.ask("setup.join_answer", yes(&check));
+    laptop.restart();
+    assert_eq!(adding(&desk)["state"], "refused");
+    assert_eq!(desk.names(), ["Desk"]);
+
+    // Once both have said yes, nothing is taken back.
+    let check = desk.meet(&laptop, "Laptop", &place);
+    laptop.ask("setup.join_answer", yes(&check));
+    desk.ask("computers.add_answer", yes(&check));
+    desk.restart();
+    assert_eq!(joining(&laptop), "ready");
+    laptop.restart();
+    desk.app.work_once();
+    laptop.app.work_once();
+    assert_eq!(desk.names(), ["Desk", "Laptop"]);
+    assert_eq!(laptop.names(), ["Laptop", "Desk"]);
+    assert_eq!(desk.notices(), Vec::<String>::new());
+}
+
 /// Somebody has a copy of the desk, and their changes came first. Now the others don't listen to
 /// the desk any more, so it must not look as if anything that is decided here has an effect.
 #[test]
