@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
-from mock.program import KEY_START, agent, pretend_server_key
+from mock.program import KEY_START, TOO_LATE, agent, pretend_server_key
 from window import App
 
 CODE = "0123456789ABCDEFGHJKMNPQR"
@@ -43,6 +43,11 @@ def sees(text):
 
 def title(text):
     return lambda app: app.title(text)
+
+
+def hold(method):
+    """What comes after this waits for the program, and it never answers."""
+    return lambda app: app.hold(method)
 
 
 def type_the_end_of_the_key(app):
@@ -105,6 +110,15 @@ def nobody_answers(app):
 
 def nobody_agrees(app):
     app.program.join_after_yes = ["waiting"]
+
+
+def was_let_in_for_a_moment(app):
+    app.program.add_answers = [("waiting", None), ("withdrawn", "New laptop")]
+
+
+def was_let_in_already(app):
+    app.expects("setup.join_answer")
+    app.program.errors["setup.join_answer"] = [TOO_LATE]
 
 
 def still_copying(app):
@@ -201,6 +215,8 @@ OPEN_COPY = (*RECOVER, type_the_key, click("Next"))
 OLD_COMPUTERS = (*OPEN_COPY, title("Which of these computers do you still have?"))
 ANSWERED = (*OLD_COMPUTERS, answer("Laptop", "I still have it"), answer("Desktop", "It is gone, or I don’t know it"))
 TO_NUMBER = (*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Do both computers show the same number?"))
+AGREED = (*TO_NUMBER, click("Yes, the same number"), title("Now say yes on your other computer as well"))
+LET_IN = (click("Show the code"), title("Do both computers show the same number?"))
 OTHER_PLACE = (click("Choose another place"), fold("My own server"))
 SSH = (*OTHER_PLACE, tick("Server with SSH"), fill("Server", "server.example"), fill("User name", "sam"), fill("Folder on the server", "brain"))
 
@@ -258,8 +274,11 @@ TOUR = [
     Stop("computers, remove", "#/computers", (click("Remove: Desktop"), sees("Remove this computer?"))),
     Stop("computers, add", "#/computers/add", (sees("Show the code"),)),
     Stop("computers, the code", "#/computers/add", (click("Show the code"), title("Code for the other computer")), prepare=nobody_answers),
-    Stop("computers, the number", "#/computers/add", (click("Show the code"), title("Do both computers show the same number?"))),
-    Stop("computers, not added", "#/computers/add", (click("Show the code"), click("No, stop"), title("Nothing was shared"))),
+    Stop("computers, the number", "#/computers/add", LET_IN),
+    Stop("computers, a yes on its way", "#/computers/add", (*LET_IN, hold("computers.add_answer"), click("Yes, let it in"), sees("You can still say no."))),
+    Stop("computers, a no on its way", "#/computers/add", (*LET_IN, hold("computers.add_answer"), click("No, stop"), sees("Stopping …"))),
+    Stop("computers, not added", "#/computers/add", (*LET_IN, click("No, stop"), title("Nothing was shared"))),
+    Stop("computers, shut out again", "#/computers/add", (click("Show the code"), title("The other computer is shut out again")), prepare=was_let_in_for_a_moment),
     Stop("computers, new kit", "#/computers/kit", (click("Show my new kit"), sees("Save as a file"))),
     Stop("computers, is it saved", "#/computers/kit", (click("Show my new kit"), click("I have saved it"), click("Check"), sees("This is still empty."))),
     Stop("computers, test a kit", "#/computers/test", (type_the_key, click("Test it"), sees("This kit works."))),
@@ -283,8 +302,10 @@ TOUR = [
     Stop("set-up, the code", steps=ADD_THIS, scene="new"),
     Stop("set-up, waiting", steps=(*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("In a moment, both computers show a number")), scene="new", prepare=nobody_answers),
     Stop("set-up, the number", steps=TO_NUMBER, scene="new"),
-    Stop("set-up, the other yes", steps=(*TO_NUMBER, click("Yes, the same number"), title("Now say yes on your other computer as well")), scene="new", prepare=nobody_agrees),
+    Stop("set-up, the other yes", steps=AGREED, scene="new", prepare=nobody_agrees),
+    Stop("set-up, stopping", steps=(*AGREED, hold("setup.join_answer"), click("Stop"), sees("Stopping …")), scene="new", prepare=nobody_agrees),
     Stop("set-up, not added", steps=(*TO_NUMBER, click("No, stop"), title("This computer was not added")), scene="new"),
+    Stop("set-up, already added", steps=(*TO_NUMBER, was_let_in_already, click("No, stop"), title("This computer was already added")), scene="new"),
     Stop("set-up, the key", steps=RECOVER, scene="new"),
     Stop("set-up, not all here", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=still_copying),
     Stop("set-up, files without a name", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=files_without_a_name),

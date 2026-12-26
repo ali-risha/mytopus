@@ -123,10 +123,11 @@ def test_adding_a_computer_with_a_hostile_name(hostile):
     expect(hostile.page.locator("img.qr")).to_be_visible()
     hostile.is_tidy()
     hostile.title("Do both computers show the same number?")
-    hostile.sees(f"{PICTURE} wants to share your brain.")
+    hostile.misses(PICTURE)
+    hostile.click("Yes, let it in")
+    hostile.news(f"{PICTURE} is added.")
+    hostile.title("Computers and recovery")
     hostile.is_tidy()
-    hostile.click("No, stop")
-    hostile.title("Nothing was shared")
 
 
 def test_a_hostile_kit(hostile):

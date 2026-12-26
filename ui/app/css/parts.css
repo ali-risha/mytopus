@@ -98,6 +98,18 @@
   inset-inline-end: -0.375rem;
 }
 
+/* Without a movement, an open ring looks like a letter. */
+@media (prefers-reduced-motion: reduce) {
+  .button::after {
+    border: 2px dotted currentcolor !important;
+  }
+}
+
+/* Words beside the buttons say it already. */
+.step-foot:has(> .loading) > .button::after {
+  content: none;
+}
+
 /* The button that opened a dialog waits for it, but nothing is working then. */
 #app[data-behind] .button::after,
 .dialog:not(:last-child) .button::after {
@@ -128,6 +140,12 @@
 .step-foot,
 .dialog-foot {
   margin-block-start: var(--s2);
+}
+
+/* Beside the buttons, so that nothing moves when it comes. Most of the time it is over before that. */
+.step-foot > .loading {
+  padding: 0;
+  animation: appear 0.2s 0.3s backwards;
 }
 
 /* ---- fields ---- */
