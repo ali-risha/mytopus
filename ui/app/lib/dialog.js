@@ -3,7 +3,7 @@
 
 import { focusOn, h, mount, Part } from './dom.js';
 import { t } from './text.js';
-import { button, iconButton, newId, trouble } from './ui.js';
+import { button, decide, iconButton, newId, trouble } from './ui.js';
 
 class Frame extends Part {
   id = newId();
@@ -96,8 +96,8 @@ class Question extends Part {
       h(
         'div',
         { class: 'dialog-foot' },
-        button(yes, () => this.go(act, close), { kind: danger ? 'danger' : 'main' }),
-        button(no ?? t('cancel'), () => close(null), { 'data-first': danger ? '' : null }),
+        decide(yes, () => this.go(act, close), { kind: danger ? 'danger' : 'main' }),
+        decide(no ?? t('cancel'), () => close(null), { 'data-first': danger ? '' : null }),
       ),
     );
   }

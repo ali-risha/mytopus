@@ -243,7 +243,7 @@ def test_a_page_that_was_ready_does_not_go_to_the_set_up(app):
     app.look()
     app.title("Please open Mytopus again")
     app.sees("Mytopus can’t find your memory on this computer.", "Put the folder back if you can.")
-    app.click("Try again")
+    app.try_again()
     app.title("Please open Mytopus again")
     app.program.phase = "ready"
     app.click("Try again")

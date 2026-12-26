@@ -12,7 +12,7 @@ import { head, Screen, split, splitScreen } from '../lib/screen.js';
 import { t } from '../lib/text.js';
 import { askToLeave, keepSafe, TextBox } from '../lib/textbox.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, Fold, icon, linkButton, nothing, since, trouble } from '../lib/ui.js';
+import { button, decide, Fold, icon, linkButton, nothing, since, trouble } from '../lib/ui.js';
 import { areaName, isArea, isCode, kindTag, whoSaved } from '../lib/words.js';
 
 export class Waiting extends Screen {
@@ -73,28 +73,14 @@ export class Waiting extends Screen {
 /** What it is and where it belongs. The settings of an area have the area as their title already. */
 const kindLine = ({ kind, area }, areas) => h('div', { class: 'detail-kind' }, kindTag(kind), !isArea(kind) && areaName(areas, area));
 
-const TIME_TO_LOOK = 600;
-
-/** Something to decide. For a moment the buttons do nothing, or a double click would also decide the one that comes next. */
+/** Something to decide. The next one comes at the same place, so a double click could decide that one too: see decide(). */
 class Decision extends Part {
-  isReady = false;
   text = null;
   hasStopped = false;
   error = null;
 
-  opened() {
-    this.timer = setTimeout(() => {
-      this.isReady = true;
-      this.update();
-    }, TIME_TO_LOOK);
-  }
-
-  closed() {
-    clearTimeout(this.timer);
-  }
-
   /** Tell the program, then go on. If it does not work, stay here and say why. */
-  async decide(method, request, text) {
+  async carryOut(method, request, text) {
     try {
       await act(method, request);
     } catch (error) {
@@ -170,23 +156,22 @@ class Proposal extends Decision {
 
   buttons(one) {
     const { id, version, title } = one;
-    const disabled = !this.isReady;
     return [
-      button(t('waiting.yes'), () => this.approve(one), { kind: 'main', sign: 'check', disabled }),
+      decide(t('waiting.yes'), () => this.approve(one), { kind: 'main', sign: 'check' }),
       // The settings of an area are changed on the page of the area, not as a text.
       !isArea(one.kind) &&
-        button(t('waiting.edit'), () => {
+        decide(t('waiting.edit'), () => {
           this.text = one.text;
           this.update();
-        }, { sign: 'edit', disabled }),
-      button(t('waiting.no'), () => this.decide('waiting.reject', { id, version }, say('waiting.no.done', { title })), { sign: 'close', disabled }),
+        }, { sign: 'edit', focus: this.hasStopped }),
+      decide(t('waiting.no'), () => this.carryOut('waiting.reject', { id, version }, say('waiting.no.done', { title })), { sign: 'close' }),
     ];
   }
 
   editButtons({ id, version, title, text }) {
     return [
-      button(t('waiting.edit.yes'), () => this.decide('waiting.approve', { id, version, text: this.text }, say('waiting.yes.done', { title })), { kind: 'main', sign: 'check' }),
-      button(t('waiting.edit.back'), () => this.stopWriting(text)),
+      decide(t('waiting.edit.yes'), () => this.carryOut('waiting.approve', { id, version, text: this.text }, say('waiting.yes.done', { title })), { kind: 'main', sign: 'check' }),
+      decide(t('waiting.edit.back'), () => this.stopWriting(text)),
     ];
   }
 
@@ -195,7 +180,7 @@ class Proposal extends Decision {
       const sure = await askFirst({ title: t('waiting.unseen'), text: [t('waiting.unseen.text')], yes: t('waiting.unseen.yes'), no: t('waiting.unseen.no'), danger: true });
       if (!sure) return;
     }
-    await this.decide('waiting.approve', { id, version }, say('waiting.yes.done', { title }));
+    await this.carryOut('waiting.approve', { id, version }, say('waiting.yes.done', { title }));
   }
 }
 
@@ -235,7 +220,7 @@ class TwoVersions extends Decision {
       h('p', { class: 'meta' }, h('span', null, whoSaved(version.by)), since(version.at)),
       h(Lines, { text: version.text, className: code ? 'mono page' : 'page' }),
       h(Fold, { label: t('two.diff'), inside: () => h(Changes, { diff: version.diff, mono: code }) }),
-      !isWriting && button(t('two.use'), () => this.choose({ version: version.version }), { sign: 'check', disabled: !this.isReady, 'aria-label': t('two.use.which', { n: index + 1 }) }),
+      !isWriting && decide(t('two.use'), () => this.choose({ version: version.version }), { sign: 'check', 'aria-label': t('two.use.which', { n: index + 1 }) }),
     );
   }
 
@@ -258,14 +243,14 @@ class TwoVersions extends Decision {
       h(
         'div',
         { class: 'actions' },
-        button(t('two.write.save'), () => this.choose({ text: this.text }), { kind: 'main' }),
-        button(t('cancel'), () => this.stopWriting(newest.text)),
+        decide(t('two.write.save'), () => this.choose({ text: this.text }), { kind: 'main' }),
+        decide(t('cancel'), () => this.stopWriting(newest.text)),
       ),
     );
   }
 
   choose(choice) {
     const { id, title } = this.props.one;
-    return this.decide('waiting.choose', { id, ...choice }, say('two.done', { title }));
+    return this.carryOut('waiting.choose', { id, ...choice }, say('two.done', { title }));
   }
 }

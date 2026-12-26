@@ -10,7 +10,7 @@ import { backLink, gone, head, Screen } from '../lib/screen.js';
 import { t, visible } from '../lib/text.js';
 import { askToLeave, keepSafe } from '../lib/textbox.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, cardLink, Field, Fold, icon, linkButton, newId, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { button, cardLink, decide, Field, Fold, icon, linkButton, newId, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { agentName, kindCount } from '../lib/words.js';
 
 // Not a name that an area can have.
@@ -319,7 +319,7 @@ class DeleteArea extends Part {
           h(Tick, { type: 'radio', name: this.group, label: t('areas.delete.all'), hint: t('areas.delete.all.hint'), checked: !this.moves, onchange: () => this.set(false) }),
         ),
       this.error && trouble(this.error),
-      h('div', { class: 'dialog-foot' }, button(t('areas.delete'), null, { kind: 'danger', type: 'submit' }), button(t('cancel'), () => close(null), { 'data-first': '' })),
+      h('div', { class: 'dialog-foot' }, decide(t('areas.delete'), null, { kind: 'danger', type: 'submit' }), decide(t('cancel'), () => close(null), { 'data-first': '' })),
     );
   }
 

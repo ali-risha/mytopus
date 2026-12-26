@@ -45,7 +45,7 @@ class Piece {
 
 /**
  * Describe an element or a Part. Children can be texts, numbers, pieces and lists of them. null and false are nothing.
- * Special properties: `key` (which one of several in a list), `ref` (called with the element or Part once it is on the
+ * Special properties: `key` (which one it is; for another key everything is made anew), `ref` (called with the element or Part once it is on the
  * page), `focus` (move the focus here once), `initial` (first value of a field; `value` instead always holds the field
  * to it).
  */
@@ -188,7 +188,8 @@ function change(made, piece) {
 function redraw(made) {
   made.part.props = made.piece.props;
   const next = made.part.view(made.part.props);
-  if (made.inner.piece.type === next.type) {
+  const { type, props } = made.inner.piece;
+  if (type === next.type && props.key === next.props.key) {
     change(made.inner, next);
     return;
   }
