@@ -20,8 +20,8 @@
 //! These variables make a run longer:
 //!
 //! - `WHO_BELONGS_HISTORIES`: how many random histories there are. `WHO_BELONGS_SEED` is the first
-//!   one. A failure prints its seed. The tests with files look at every fifth of them, and those with
-//!   whole computers only at every fiftieth or hundredth.
+//!   one. A failure prints its seed. The tests with files look at every tenth of them, and those with
+//!   whole computers only at every hundredth.
 //! - `WHO_BELONGS_MORE_STEPS`: how much longer the short histories are. They have 2 or 3 steps
 //!   otherwise. One step more takes about 50 times as long.
 

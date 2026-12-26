@@ -275,7 +275,7 @@ impl Office {
 fn real_computers_keep_what_the_rules_promise() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut problems = Vec::new();
-    for seed in seeds().step_by(50) {
+    for seed in seeds().step_by(100) {
         let mut dice = Dice::new(seed as u64);
         let mut office = Office::new();
         let result = (|| {

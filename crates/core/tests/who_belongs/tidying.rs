@@ -26,10 +26,9 @@ struct Reach {
 }
 
 impl Office {
-    /// Two computers exchange at the same moment, or the first one stops. Try every moment for that.
-    fn try_every_moment(&mut self, first: usize, second: usize) -> Check {
+    fn reach(&self) -> Vec<Reach> {
         let members = self.members().into_iter();
-        let before = members.map(|reader| {
+        let reach = members.map(|reader| {
             let keys = self.keys_for(&reader);
             let items = self.within_reach(&reader, &keys);
             Reach {
@@ -38,7 +37,12 @@ impl Office {
                 items,
             }
         });
-        let before: Vec<Reach> = before.collect();
+        reach.collect()
+    }
+
+    /// The second one does a whole exchange during that of the first one. Try every moment for that.
+    fn let_another_one_come_in(&mut self, first: usize, second: usize) -> Check {
+        let before = self.reach();
         let mut calls = 0;
         while self.on_copies([first, second], |office| {
             let (result, result_of_guest) = office.exchange_at_once(first, second, calls)?;
@@ -52,6 +56,12 @@ impl Office {
         })? {
             calls += 1;
         }
+        Ok(())
+    }
+
+    /// The exchange of the first one stops. Try every moment for that, too.
+    fn let_it_stop(&mut self, first: usize, second: usize) -> Check {
+        let before = self.reach();
         let mut calls = 1;
         while self.on_copies([first, second], |office| {
             office.storage.memory.fail_after(calls);
@@ -68,7 +78,6 @@ impl Office {
         }
         Ok(())
     }
-
     /// Whether everybody can still have all that they could have before.
     fn compare(&mut self, before: &[Reach], first: usize, second: usize) -> Check {
         let both = [first, second].map(Reader::Computer);
@@ -134,8 +143,7 @@ impl Office {
 /// X has made a vault key, and A and H have sent texts with it. Then the person says on both of them
 /// that X was in wrong hands before that. So the key does not count any more, and both want to send
 /// everything again and to delete the old packs.
-#[test]
-fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
+fn both_tidy_up(attack: impl Fn(&mut Office, usize, usize) -> Check) -> Check {
     let mut office = Office::new();
     let [a, h, x, v] = [0, 1, 2, 3];
     for _ in [h, x, v] {
@@ -166,16 +174,11 @@ fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
             .is_some_and(|pack| pack.key > 0)
     });
     assert!(packs.len() > 2);
+    let nobody = BTreeSet::new();
     for computer in [a, h] {
-        assert!(office.shut_out(
-            computer,
-            None,
-            thief.clone(),
-            Some(before),
-            &BTreeSet::new()
-        )?);
+        assert!(office.shut_out(computer, None, thief.clone(), Some(before), &nobody)?);
     }
-    office.try_every_moment(a, h)?;
+    attack(&mut office, a, h)?;
     // Nothing is away for a while either, not even if one of them breaks at that moment.
     assert_eq!(office.examples, BTreeMap::new());
 
@@ -190,6 +193,15 @@ fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
     Ok(())
 }
 
+#[test]
+fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
+    both_tidy_up(Office::let_another_one_come_in)
+}
+
+#[test]
+fn a_computer_can_stop_while_it_deletes_packs() -> Check {
+    both_tidy_up(Office::let_it_stop)
+}
 /// The same with whatever comes out of a random course.
 #[test]
 #[ignore = "takes minutes"]
@@ -217,7 +229,8 @@ fn nothing_gets_lost_at_any_moment() {
                 return Ok(());
             };
             office.prepare(first, second, &mut dice)?;
-            office.try_every_moment(first, second)
+            office.let_another_one_come_in(first, second)?;
+            office.let_it_stop(first, second)
         })();
         if let Err(problem) = result {
             println!("seed {seed}: {problem}");

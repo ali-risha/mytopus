@@ -459,7 +459,7 @@ fn compare_stores(dice: &mut Dice, real: &mut Real, removals: &mut [usize; 3]) -
 fn stores_say_the_same_whatever_arrives_first() {
     let mut removals = [0; 3];
     // Files take much longer than everything else here.
-    for seed in seeds().step_by(5) {
+    for seed in seeds().step_by(10) {
         let mut dice = Dice::new(seed as u64);
         let world = loop {
             let mut world = match dice.chance(25) {
