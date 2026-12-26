@@ -13,6 +13,7 @@ use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Wanted};
 use mytopus_core::chats::Chats;
 use mytopus_core::files;
 use mytopus_core::folder;
+use mytopus_core::guard::clean;
 use mytopus_core::ids::hex;
 use mytopus_core::items::{BrainError, Draft, View, Who};
 use mytopus_core::keychain;
@@ -286,7 +287,9 @@ impl Thing {
         Self {
             kind,
             title,
-            text,
+            // The brain keeps it this way, so it is recognized later. For example, files on
+            // Windows have other line endings.
+            text: clean(&text),
             files,
             path: found.origin,
         }

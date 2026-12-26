@@ -122,7 +122,7 @@ impl Inner {
             let show = brain.show();
             let items = brain.store.waiting().into_iter().map(|w| {
                 let mut reasons = consequences(&w);
-                reasons.extend(w.reasons.iter().cloned());
+                reasons.extend(brain.store.reasons(&w));
                 ShownWaiting {
                     id: w.id.to_string(),
                     version: w.version.to_string(),

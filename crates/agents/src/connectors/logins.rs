@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use mytopus_core::screen::screen;
+use mytopus_core::secrets;
 use serde_json::{Map, Value};
 
 use super::secrets::{OPEN, label, placeholder};
@@ -405,7 +405,7 @@ fn is_login_text(text: &str) -> bool {
         || is_uuid(text)
         || has_random_run(text)
         || is_json_with_login(text)
-        || screen(text).secret.is_some()
+        || !secrets::find(text).is_empty()
 }
 
 /// Whether a long run of mixed letters and digits is in the text. Words and dates are shorter, or

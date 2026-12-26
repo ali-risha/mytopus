@@ -12,7 +12,7 @@ use crate::body::{Author, Body, FileRef, How, merge};
 use crate::ids::{DeviceId, Digest, ItemId, OpId};
 use crate::names::{check_rel_path, same_file_name, slug};
 use crate::op::{Action, Kind};
-use crate::screen::screen;
+use crate::screen::{Screened, reason, screen, was_hidden};
 use crate::spaces::{Space, body_of};
 use crate::state::{Contents, Item, Version};
 use crate::store::{Store, StoreError, Writer};
@@ -117,8 +117,6 @@ pub struct Waiting {
     pub body: Arc<Body>,
     /// What is used at the moment. `None` if this would be new.
     pub now: Option<Arc<Body>>,
-    /// Plain sentences that say what looks odd.
-    pub reasons: Vec<String>,
 }
 
 /// A new thing, or a new version of one.
@@ -280,8 +278,8 @@ impl Draft {
         self.clone().check(who).map(|_| ())
     }
 
-    /// Check sizes, names and contents. Returns plain sentences about what looks odd.
-    fn check(&mut self, who: &Who) -> Result<Vec<String>, BrainError> {
+    /// Check sizes, names and contents, and clean the texts.
+    fn check(&mut self, who: &Who) -> Result<Odd, BrainError> {
         let too_large = |what: &str| Err(BrainError::TooLarge(what.to_owned()));
         if self.text.len() > MAX_TEXT {
             return too_large("This text is too long to be kept in one piece.");
@@ -328,37 +326,54 @@ impl Draft {
             }
         }
 
-        let mut reasons = Vec::new();
-        let mut look = |text: &str| -> Result<String, BrainError> {
+        let mut odd = Odd::default();
+        let mut look = |text: &str| -> Result<Screened, BrainError> {
             let result = screen(text);
-            if let Some(secret) = result.secret
+            if let Some(secret) = &result.secret
                 && !(self.even_if_secret && *who == Who::Person)
             {
-                return Err(BrainError::Secret(secret));
+                return Err(BrainError::Secret(secret.clone()));
             }
-            for reason in result.reasons {
-                if !reasons.contains(&reason) {
-                    reasons.push(reason);
-                }
-            }
+            let reason = result.reason.iter().filter(|r| !odd.reasons.contains(r));
+            odd.reasons.extend(reason.cloned().collect::<Vec<_>>());
+            Ok(result)
+        };
+        let mut hidden = false;
+        let mut clean = |text: &str| -> Result<String, BrainError> {
+            let result = look(text)?;
+            hidden |= result.hidden;
             Ok(result.text)
         };
-        self.name = look(&self.name)?;
-        self.text = look(&self.text)?;
-        for tag in self.tags.iter().flatten() {
-            look(tag)?;
+        self.name = clean(&self.name)?;
+        self.text = clean(&self.text)?;
+        if let Some(tags) = &mut self.tags {
+            *tags = tags
+                .iter()
+                .map(|tag| clean(tag))
+                .collect::<Result<_, _>>()?;
         }
-        for (key, value) in &self.fields {
-            look(key)?;
-            look(value.as_deref().unwrap_or_default())?;
+        for value in self.fields.values_mut().flatten() {
+            *value = clean(value)?;
         }
-        for data in self.files.values().flatten() {
-            if let Ok(text) = std::str::from_utf8(data) {
+        // Files stay as they are, because a script may need every character.
+        for (path, data) in &self.files {
+            look(path)?;
+            if let Some(Ok(text)) = data.as_deref().map(std::str::from_utf8) {
                 look(text)?;
             }
         }
-        Ok(reasons)
+        odd.hidden = hidden;
+        Ok(odd)
     }
+}
+
+/// What the person should know about a text before others read it.
+#[derive(Debug, Default)]
+struct Odd {
+    /// Plain sentences that say what looks odd.
+    reasons: Vec<String>,
+    /// There were hidden characters in it. They are gone now.
+    hidden: bool,
 }
 
 impl Store {
@@ -405,6 +420,24 @@ impl Store {
         })
     }
 
+    /// Plain sentences that say what looks odd in something that waits. For a skill with many
+    /// files, this takes a moment.
+    pub fn reasons(&self, waiting: &Waiting) -> Vec<String> {
+        let body = &waiting.body;
+        let texts = [&body.name, &body.text].into_iter();
+        let texts = texts.chain(&body.tags).chain(body.fields.values());
+        let mut reasons: BTreeSet<String> = texts.filter_map(|text| reason(text)).collect();
+        for (path, file) in &body.files {
+            let text = self
+                .file(file)
+                .and_then(|data| String::from_utf8(data).ok());
+            let odd = text.and_then(|text| reason(&text)).or_else(|| reason(path));
+            reasons.extend(odd.map(|odd| format!("{path}: {odd}")));
+        }
+        reasons.extend(body.hidden.then(was_hidden));
+        reasons.into_iter().collect()
+    }
+
     /// Everything that waits for the person, oldest first.
     pub fn waiting(&self) -> Vec<Waiting> {
         let mut list = Vec::new();
@@ -416,18 +449,7 @@ impl Store {
                 let Some(body) = body_of(self, version.body.as_ref()) else {
                     continue;
                 };
-                let mut reasons = screen(&body.name).reasons;
-                for text in [&body.text].into_iter().chain(body.fields.values()) {
-                    reasons.extend(screen(text).reasons);
-                }
-                for file in body.files.values() {
-                    let blob = self.blobs().get(&file.blob).ok().flatten();
-                    if let Some(text) = blob.and_then(|b| String::from_utf8(b.data).ok()) {
-                        reasons.extend(screen(&text).reasons);
-                    }
-                }
-                reasons.sort();
-                reasons.dedup();
+
                 list.push(Waiting {
                     id: item.id.clone(),
                     kind: item.kind,
@@ -436,7 +458,6 @@ impl Store {
                     dev: version.dev.clone(),
                     body,
                     now: item.current(self).map(|c| c.body),
-                    reasons,
                 });
             }
         }
@@ -572,8 +593,8 @@ impl Store {
         if draft.kind == Kind::Unknown || (draft.kind == Kind::Space && *who != Who::Person) {
             return Err(BrainError::PersonOnly);
         }
-        let reasons = draft.check(who)?;
-        self.write(|w| write_draft(w, who, draft, reasons))
+        let odd = draft.check(who)?;
+        self.write(|w| write_draft(w, who, draft, odd))
     }
 
     /// Delete things. This can be undone.
@@ -701,11 +722,9 @@ impl Store {
             parents.push(version.clone());
             let mut body = Body::clone(&body);
             if let Some(text) = text.filter(|_| !same_text) {
-                if text.len() > MAX_TEXT {
-                    return Err(BrainError::TooLarge("This text is too long.".into()));
-                }
-                body.text = text;
+                body.text = own_words(&text)?;
                 body.by = who.author();
+                body.hidden = false;
             }
             let kind = item.kind;
             let body = w.add_body(&body)?;
@@ -775,10 +794,8 @@ impl Store {
                 None => Body::clone(&view.body),
             };
             if let Some(text) = text {
-                if text.len() > MAX_TEXT {
-                    return Err(BrainError::TooLarge("This text is too long.".into()));
-                }
-                body.text = text;
+                body.text = own_words(&text)?;
+                body.hidden = false;
             }
             put(w, who, id, &view.heads, body)
         })
@@ -929,12 +946,19 @@ fn put(
     Ok(())
 }
 
-fn write_draft(
-    w: &mut Writer,
-    who: &Who,
-    draft: Draft,
-    reasons: Vec<String>,
-) -> Result<Saved, BrainError> {
+/// A text that the person wrote while deciding about a version.
+fn own_words(text: &str) -> Result<String, BrainError> {
+    if text.len() > MAX_TEXT {
+        return Err(BrainError::TooLarge("This text is too long.".into()));
+    }
+    let result = screen(text);
+    match result.secret {
+        Some(secret) => Err(BrainError::Secret(secret)),
+        None => Ok(result.text),
+    }
+}
+
+fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Saved, BrainError> {
     let store = w.store();
     let spaces = store.spaces();
     if draft.kind != Kind::Space
@@ -1060,6 +1084,7 @@ fn write_draft(
         body.created = store.now();
     }
     body.by = who.author();
+    body.hidden = odd.hidden;
     for (path, data) in new_files {
         let size = data.len() as u64;
         let blob = w.add_blob(data)?;
@@ -1067,7 +1092,7 @@ fn write_draft(
     }
 
     let id = target.unwrap_or_else(ItemId::random);
-    let hold = !reasons.is_empty() && !who.approves();
+    let hold = !odd.reasons.is_empty() && !who.approves();
     let body = w.add_body(&body)?;
     let version = w.add(Action::Put {
         item: id.clone(),
@@ -1081,7 +1106,7 @@ fn write_draft(
         id,
         version: Some(version),
         waiting: (hold || draft.kind.needs_approval()) && !who.approves(),
-        reasons,
+        reasons: odd.reasons,
     })
 }
 

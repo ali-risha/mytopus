@@ -209,9 +209,47 @@ def test_several_computers(start, tmp_path):
     assert not desk.ask("state")["copy"]["on"]
 
 
+def test_agents(start):
+    """Claude Code and Codex with made-up files. What one of them knows arrives in the other one."""
+    desk = start("desk")
+    login = "_".join(["sk", "live", "4242424242424242"])
+    server = {"type": "stdio", "command": "npx", "args": ["some-server"], "env": {"FILES_KEY": login}}
+    desk.write(".claude.json", json.dumps({"mcpServers": {"files": server}}))
+    desk.write(".claude/CLAUDE.md", "Always answer in Dutch.\n")
+    desk.write(".claude/skills/tidy/SKILL.md", "---\nname: tidy\ndescription: Tidies up.\n---\nSort by date.\n")
+    desk.write(".codex/AGENTS.md", "My rule: be kind.\n")
+    desk.ask("setup.create", computer_name="Desk")
+
+    installed = {a["id"] for a in desk.ask("agents.list")["agents"] if a["installed"]}
+    assert {"claude-code", "codex"} <= installed
+    found = desk.ask("agents.look", id="claude-code")["found"]
+    assert {(f["kind"], f["known"]) for f in found} == {("instruction", False), ("skill", False), ("tool", False)}
+    assert login not in json.dumps(found)
+    answer = desk.ask("agents.bring_in", id="claude-code", area="personal", keys=[f["key"] for f in found])
+    assert answer == {"saved": 3, "skipped": []}
+    assert all(f["known"] for f in desk.ask("agents.look", id="claude-code")["found"])
+    assert desk.ask("secrets.list")["secrets"] == [{"name": "files/FILES_KEY", "tools": ["files"], "saved": False}]
+
+    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+    preview = desk.ask("agents.preview", id="codex", options=everything)
+    assert {c["what"] for c in preview["changes"]} == {"new", "changed"}
+    assert desk.refused("agents.connect", id="codex", options=everything, stamp="old") == "changed"
+    desk.ask("agents.connect", id="codex", options=everything, stamp=preview["stamp"])
+    rules = desk.folder / "user" / ".codex" / "AGENTS.md"
+    text = rules.read_text(encoding="utf-8")
+    assert text.startswith("My rule: be kind.\n") and "Always answer in Dutch." in text
+    assert (desk.folder / "user" / ".agents" / "skills" / "tidy" / "SKILL.md").is_file()
+    codex = next(a for a in desk.ask("agents.list")["agents"] if a["id"] == "codex")
+    assert (codex["connected"], codex["outdated"], codex["options"]) == (True, False, everything)
+
+    preview = desk.ask("agents.preview", id="codex", remove=True)
+    desk.ask("agents.disconnect", id="codex", stamp=preview["stamp"])
+    assert rules.read_text(encoding="utf-8") == "My rule: be kind.\n"
+    assert not (desk.folder / "user" / ".agents").exists()
+
+
 def test_every_method_was_used():
-    """Without `open`, which shows a folder on the screen, and what needs an agent with files."""
+    """Without `open`, which shows a folder on the screen, and what needs a chat of an agent."""
     if len(used) < 5:
         pytest.skip("Only together with the other tests of this file.")
-    agents = {"agents.preview", "agents.connect", "agents.disconnect", "agents.look", "agents.bring_in"}
-    assert set(METHODS) - used == agents | {"open", "chats.move"}
+    assert set(METHODS) - used == {"open", "chats.move"}
