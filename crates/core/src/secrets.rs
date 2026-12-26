@@ -6,7 +6,7 @@
 //! around it looks like every other word.
 //!
 //! An invisible character in the middle of a secret would hide it from these rules, so text has
-//! to go through `guard::clean` first.
+//! to go through [`crate::guard::clean`] first.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
