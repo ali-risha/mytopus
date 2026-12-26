@@ -160,6 +160,8 @@ pub struct Status {
     pub copy_problem: Option<ApiError>,
     /// Names of computers whose changes have not arrived completely.
     pub missing: Vec<String>,
+    /// Texts and files that are neither on this computer nor in the copy.
+    pub lost: Lost,
     /// Names of computers that existed twice when the storage was last looked at.
     pub twice: Vec<String>,
     /// Foreign records that were ignored then.
@@ -184,6 +186,36 @@ pub struct Status {
     pub history_erased: usize,
     /// Parts of the work in the background in which Mytopus itself made a mistake.
     pub(crate) broken: BTreeSet<Part>,
+}
+
+/// Contents that changes point to and that are nowhere to be found. Mostly they are only on their
+/// way, because a cloud drive copies the files in any order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lost {
+    pub count: usize,
+    /// When there were more of them than before.
+    pub since: i64,
+    /// So many of them the person knows about.
+    pub known: usize,
+}
+
+impl Lost {
+    /// After this time, they are hardly on their way any more.
+    const LONG: i64 = 30 * 60 * 1000;
+
+    pub fn found(&mut self, count: usize, now: i64) {
+        if count > self.count {
+            self.since = now;
+        }
+        self.count = count;
+        self.known = self.known.min(count);
+    }
+
+    /// Whether the person has to hear of it. `looked` is when somebody last looked for them.
+    pub fn is_news(&self, looked: i64) -> bool {
+        self.count > self.known && looked - self.since >= Self::LONG
+    }
 }
 
 trait Kept: Default + PartialEq + Serialize + DeserializeOwned {

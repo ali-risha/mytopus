@@ -16,8 +16,9 @@ use crate::kit::day;
 use crate::place::label;
 use crate::{Inner, hold};
 
-/// The id of the notice about damaged settings.
+/// The ids of the notices about damaged settings, and about contents that are nowhere to be found.
 const SETTINGS: &str = "settings";
+const LOST: &str = "lost";
 /// How the ids of notices about a new computer and a new recovery kit begin.
 const COMPUTER: &str = "computer:";
 const KIT: &str = "kit:";
@@ -254,6 +255,30 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
     if let Some(problem) = &status.history_problem {
         list.push(from_problem("history", "warn", problem));
     }
+    let looked = status.copied.unwrap_or_default();
+    if status.missing.is_empty() && status.lost.is_news(looked) {
+        let message = match status.lost.count {
+            1 => "A text or file of your memory is missing on this computer, and it is not in the \
+                  encrypted copy either."
+                .into(),
+            count => format!(
+                "{count} texts or files of your memory are missing on this computer, and they are \
+                 not in the encrypted copy either."
+            ),
+        };
+        list.push(Notice {
+            can_close: true,
+            ..notice(
+                LOST,
+                "warn",
+                message,
+                Some(
+                    "Open Mytopus on your other computers. What one of them still has comes back \
+                     by itself.",
+                ),
+            )
+        });
+    }
     if !status.missing.is_empty() {
         list.push(notice(
             "missing",
@@ -390,6 +415,9 @@ impl Inner {
         })?;
         Status::change(home, |status| {
             status.alarms.retain(|alarm| alarm.id() != request.id);
+            if request.id == LOST {
+                status.lost.known = status.lost.count;
+            }
         })
     }
 

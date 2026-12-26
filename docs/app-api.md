@@ -95,6 +95,9 @@ The start of the `id` of some notices says where the person can do something abo
 of computers for these three: `computer:<id>` another computer was added somewhere else, `kit:<id>` a new recovery kit was
 made somewhere else (both ask the person whether that was them), and `twice:<name>` a computer seems to exist twice.
 
+`lost` says that texts or files are damaged or missing on this computer and in the copy. It comes only when they were
+nowhere for half an hour, because a cloud drive can bring them later than the change that they belong to.
+
 In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
 stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if

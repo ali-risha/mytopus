@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::path::PathBuf;
 
 use common::Computer;
 use mytopus_app::Code;
@@ -599,6 +600,60 @@ fn notices(pc: &Computer) -> Vec<String> {
     let list = state["notices"].as_array().unwrap().iter();
     let ids = list.map(|notice| notice["id"].as_str().unwrap().to_owned());
     ids.collect()
+}
+
+/// The files of contents that are too large for the shared file.
+fn large_contents(pc: &Computer) -> Vec<PathBuf> {
+    let blobs = pc.dir.path().join("home/vault/blobs");
+    let files = walkdir::WalkDir::new(blobs).min_depth(2).into_iter();
+    let files = files.map(|entry| entry.unwrap().into_path());
+    files.filter(|path| path.extension().is_none()).collect()
+}
+
+#[test]
+fn a_text_that_is_nowhere_is_reported_until_another_computer_brings_it_back() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::ready("Desk");
+    let text = "All about coffee. ".repeat(1100);
+    let id = desk.save("instruction", "Coffee", text.trim());
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let laptop = desk.invite("Laptop", &place);
+
+    // Here the text is damaged, and the copy is gone.
+    let [file] = &large_contents(&desk)[..] else {
+        panic!("there is one large text");
+    };
+    fs::write(file, "damaged").unwrap();
+    for pack in fs::read_dir(storage.path().join("packs")).unwrap() {
+        fs::remove_file(pack.unwrap().path()).unwrap();
+    }
+    for _ in 0..2 {
+        desk.app.work_once();
+    }
+    let status = desk.dir.path().join("home/status.json");
+    let read = || serde_json::from_slice::<Value>(&fs::read(&status).unwrap()).unwrap();
+    assert_eq!(read()["lost"]["count"], 1);
+    assert_eq!(notices(&desk), [""; 0], "it could still be on its way");
+
+    // An hour later.
+    let mut later = read();
+    let since = later["lost"]["since"].as_i64().unwrap();
+    later["lost"]["since"] = json!(since - 60 * 60 * 1000);
+    fs::write(&status, later.to_string()).unwrap();
+    desk.app.work_once();
+    assert_eq!(notices(&desk), ["lost"]);
+    desk.ask("notices.close", json!({"id": "lost"}));
+    desk.app.work_once();
+    assert_eq!(notices(&desk), [""; 0], "the person knows it already");
+
+    laptop.app.work_once();
+    desk.app.work_once();
+    let lost = json!({"count": 0, "since": since - 60 * 60 * 1000, "known": 0});
+    assert_eq!(read()["lost"], lost);
+    let found = desk.ask("items.get", json!({"id": id}));
+    assert_eq!(found["text"], text.trim());
 }
 
 #[test]
