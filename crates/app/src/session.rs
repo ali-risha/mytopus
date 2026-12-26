@@ -24,7 +24,7 @@ use time::OffsetDateTime;
 
 use crate::agents::check_connected;
 use crate::areas::area_for;
-use crate::brief::fact_line;
+use crate::brief::{FACTS_HEADING, fact_line, source};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{plain_words, tool_text};
 use crate::show::{Show, short};
@@ -255,6 +255,12 @@ fn part(text: &str, from: usize, bytes: usize) -> (&str, Option<usize>) {
 }
 
 /// The beginning of a text, with its line breaks.
+/// A longer text of an agent. Nothing in it can look like a heading or a rule of Mytopus.
+fn quoted(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(|line| format!("> {line}")).collect();
+    lines.join("\n")
+}
+
 fn beginning(text: &str, bytes: usize) -> String {
     match part(text.trim(), 0, bytes) {
         (all, None) => all.to_owned(),
@@ -307,7 +313,7 @@ fn head(show: &Show, view: &View) -> String {
         from_whom(show, view)
     );
     if !view.body.tags.is_empty() {
-        let tags: Vec<&str> = view.body.tags.iter().map(String::as_str).collect();
+        let tags: Vec<String> = view.body.tags.iter().map(|t| short(t, 60)).collect();
         let _ = write!(line, ", tags: {}", tags.join(", "));
     }
     line.push(')');
@@ -327,7 +333,7 @@ fn task_line(show: &Show, task: &Task) -> String {
         task.view.body.name
     );
     if let Some(branch) = &task.branch {
-        let _ = write!(line, ", branch {branch}");
+        let _ = write!(line, ", branch {}", short(branch, 100));
     }
     line
 }
@@ -726,7 +732,7 @@ impl Session {
         let mut left = room.rules;
         let mut has_heading = false;
         let mut left_out = Vec::new();
-        for rule in rules.filter(|r| !known.contains(&plain_words(&r.body.text))) {
+        for rule in rules.filter(|r| !known.rules.contains(&plain_words(&r.body.text))) {
             let part = format!("\n### {}\n\n{}\n", rule.body.name, rule.body.text.trim());
             if part.len() > left {
                 left_out.push(format!("[{}] {}", rule.id.short(), rule.body.name));
@@ -749,12 +755,14 @@ impl Session {
 
         let facts = of_kind(Kind::Fact).into_iter();
         let facts: Vec<&View> = facts
-            .filter(|f| !known.contains(&plain_words(&fact_line(f))))
+            .filter(|f| !known.facts.contains(&plain_words(&fact_line(f))))
             .collect();
         if room.facts > 0 && !facts.is_empty() {
-            text.push_str("\n## Known facts\n\n");
+            text.push_str(FACTS_HEADING);
             for fact in facts.iter().take(room.facts) {
-                let _ = writeln!(text, "- [{}] {}", fact.id.short(), fact_line(fact));
+                let (id, line) = (fact.id.short(), fact_line(fact));
+                let source = source(fact, &|id| show.agent(id));
+                let _ = writeln!(text, "- [{id}] {line}{source}");
             }
             if facts.len() > room.facts {
                 let _ = writeln!(
@@ -789,7 +797,7 @@ impl Session {
                 "\n## Last handoff ({}, {})\n\n{}\n",
                 when(note.at),
                 from_whom(&show, &note),
-                beginning(&note.body.text, room.handoff)
+                quoted(&beginning(&note.body.text, room.handoff))
             );
         }
         text

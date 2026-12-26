@@ -107,7 +107,8 @@ fn harmless(block: &str) -> String {
                 } else {
                     unclear |= line.contains(['<', '|', '\\'])
                         || line.contains("``")
-                        || line.matches('`').count() % 2 == 1;
+                        || line.matches('`').count() % 2 == 1
+                        || has_links_in_code(line);
                 }
                 lines.push(if fence.is_some() {
                     line.to_owned()
@@ -121,6 +122,13 @@ fn harmless(block: &str) -> String {
         lines.push(open.sign.to_string().repeat(open.length));
     }
     lines.join("\n")
+}
+
+/// Some programs look for links before they look for code. For them, such a line has its code in
+/// other places.
+fn has_links_in_code(line: &str) -> bool {
+    let mut code = line.split('`').skip(1).step_by(2);
+    code.any(|code| code.contains(['[', ']']))
 }
 
 /// Puts a space behind each `@` that could start an import such as `@~/notes.md`. E-mail addresses

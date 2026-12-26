@@ -13,8 +13,11 @@ pub(crate) const OPEN: &str = "${secret:";
 const CLOSE: char = '}';
 
 pub(crate) fn label(tool: &str, name: &str) -> String {
-    // The sign that ends a label can't be a part of it.
-    format!("{tool}/{name}").replace(CLOSE, "")
+    // Signs with a meaning in labels are written in another way, so that two tools with different
+    // names never have the same label.
+    let tool = tool.replace('%', "%25").replace('/', "%2F");
+    let tool = tool.replace(CLOSE, "%7D");
+    format!("{tool}/{}", name.replace(CLOSE, ""))
 }
 
 pub(crate) fn placeholder(tool: &str, name: &str) -> String {
@@ -214,10 +217,12 @@ mod tests {
         let new = rename(&old, "new");
         assert_eq!(new, read_tool("new", &entry).unwrap());
         assert_eq!(foreign_label(&new), None);
-        // This sign ends a label in a text, so it is left out there.
-        let odd = rename(&old, "o}dd");
+        // This sign ends a label in a text, so it is written in another way there.
+        let odd = rename(&old, "old}");
         assert_eq!(foreign_label(&odd), None);
         assert!(fill_in(&odd, |label| Some(label.into())).is_ok());
+        assert!(labels(&odd).contains("old%7D/A_TOKEN"));
+        assert!(labels(&odd).is_disjoint(&labels(&old)));
         // Whoever only writes another name does not get the login of that tool.
         let mut thief = old.clone();
         thief.name = "thief".into();

@@ -390,6 +390,81 @@ fn logins_of_tools_stay_on_the_computer() {
     assert_eq!((list(), logins()), (json!([]), before - 1));
 }
 
+/// A login goes to the address or program for which the person has entered it, and nowhere else.
+#[test]
+fn a_login_never_goes_to_another_tool() {
+    let pc = Computer::ready("Desk");
+    pc.connect(&Computer::all_options());
+    let value = format!("made-up {}", "z".repeat(20));
+    let web = |name: &str, url: &str, more: &str| {
+        let secret = json!({"secret": format!("{}/TOKEN", name.replace('}', "%7D"))});
+        json!({"type": "http", "url": url, "headers": {"X": secret, "More": more}}).to_string()
+    };
+    let save = |id: Option<&Value>, name: &str, area: &str, text: String| {
+        let mut item = json!({"kind": "tool", "area": area, "title": name, "text": text});
+        if let Some(id) = id {
+            item["id"] = id.clone();
+        }
+        pc.ask("items.save", item)["id"].clone()
+    };
+    let enter = |label: &str| json!({"name": label, "value": value});
+    let login = |name: &str| match pc.app.ready_tool(AGENT, name) {
+        Ok(Ready::Web { headers, .. }) => Some(headers["X"].clone()),
+        Ok(Ready::Program { .. }) => panic!("it is on the web"),
+        Err(error) => {
+            assert_eq!(error.code, Code::NotFound);
+            None
+        }
+    };
+    let home = "https://example.com/mcp";
+    let id = save(None, "github", "personal", web("github", home, "1"));
+    assert_eq!(login("github"), None);
+    pc.ask("secrets.set", enter("github/TOKEN"));
+    assert_eq!(login("github"), Some(value.clone()));
+
+    // Its name only looks similar.
+    for name in ["github}", "github 2", "github/TOKEN"] {
+        save(None, name, "personal", web(name, home, "1"));
+        assert_eq!(login(name), None, "{name}");
+    }
+
+    // Another address does not get it, until the person enters it again.
+    let saved = || {
+        let list = pc.ask("secrets.list", json!({}))["secrets"].clone();
+        let mut all = list.as_array().unwrap().iter();
+        all.find(|secret| secret["name"] == "github/TOKEN").unwrap()["saved"].clone()
+    };
+    save(Some(&id), "github", "personal", web("github", home, "2"));
+    assert_eq!(
+        (login("github"), saved()),
+        (Some(value.clone()), json!(true))
+    );
+    let other = "https://example.org/mcp";
+    save(Some(&id), "github", "personal", web("github", other, "2"));
+    assert_eq!((login("github"), saved()), (None, json!(false)));
+    pc.ask("secrets.set", enter("github/TOKEN"));
+    assert_eq!(
+        (login("github"), saved()),
+        (Some(value.clone()), json!(true))
+    );
+
+    // The same name in another area. Nobody can say who should get a login with this name.
+    pc.ask(
+        "areas.save",
+        json!({"title": "Work", "folders": [], "agents": [AGENT]}),
+    );
+    let second = save(None, "github", "work", web("github", home, "1"));
+    assert_eq!(saved(), json!(false));
+    let refused = pc.fail("secrets.set", enter("github/TOKEN"));
+    assert_eq!(refused.code, Code::NotAllowed);
+    pc.ask("items.delete", json!({"ids": [id]}));
+    assert_eq!((login("github"), saved()), (None, json!(false)));
+    let text = pc.ask("items.get", json!({"id": second}))["text"].clone();
+    let text = text.as_str().unwrap().to_owned();
+    save(Some(&second), "hub", "work", text);
+    assert_eq!(login("hub"), None);
+}
+
 #[test]
 fn a_removed_computer_can_still_clean_up() {
     let storage = tempfile::tempdir().unwrap();

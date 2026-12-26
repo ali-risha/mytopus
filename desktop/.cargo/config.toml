@@ -1,0 +1,9 @@
+# Without this, Windows would ask for a package from Microsoft before the app can start.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Ctarget-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-Ctarget-feature=+crt-static"]
+
+[alias]
+xtask = "run --quiet --package xtask --"

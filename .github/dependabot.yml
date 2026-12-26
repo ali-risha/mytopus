@@ -4,9 +4,9 @@
 #
 # Nothing newer than a week comes in, because most bad versions are found within a few days.
 #
-# Dependabot doesn't know these. Look at them by hand now and then:
-# - the version of Rust in rust-toolchain.toml
-# - the Python libraries in requirements.txt, for the tests
+# These only change when somebody does it by hand, so look at them now and then:
+# - the version of Rust in rust-toolchain.toml. A new one often finds something new in our code.
+# - the Python libraries for the tests, in the files requirements.txt
 # - the programs that the workflows download, with their checksums
 
 version: 2

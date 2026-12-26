@@ -1,0 +1,235 @@
+"""What is in the installer for Windows, and what the uninstaller does. Nothing is installed here.
+
+Build it first with `cargo tauri build`.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import native
+from conftest import TARGET
+from unpack import parts_of, texts_in
+
+DESKTOP = Path(__file__).resolve().parents[1]
+# With `cargo tauri build --debug` and MYTOPUS_TEST_BUILD=debug, the installer itself can be tried much faster.
+RELEASE = TARGET / os.environ.get("MYTOPUS_TEST_BUILD", "release")
+PARTS = RELEASE / "nsis" / "x64"
+VERSION = "0.1.0"
+INSTALLER = RELEASE / "bundle" / "nsis" / f"Mytopus_{VERSION}_x64-setup.exe"
+PROGRAM = DESKTOP / "binaries" / "mytopus-x86_64-pc-windows-msvc.exe"
+
+pytestmark = pytest.mark.skipif(not INSTALLER.is_file(), reason="The installer is not built.")
+
+ALL = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+
+
+# ---- what is inside ----
+
+
+@pytest.fixture(scope="module")
+def parts():
+    return parts_of(INSTALLER)
+
+
+def test_it_brings_everything_along(parts):
+    for file in (PROGRAM, DESKTOP.parent / "LICENSE", DESKTOP / "binaries" / "libraries.txt"):
+        assert file.read_bytes() in parts, f"{file.name} is missing"
+    app = without_mark((RELEASE / "mytopus-desktop.exe").read_bytes())
+    assert app in [without_mark(p) for p in parts if len(p) == len(app)], "The app is missing"
+
+
+def without_mark(app):
+    """Tauri can write into the app what kind of installer it came with. Everything else stays the same."""
+    return app.replace(b"__TAURI_BUNDLE_TYPE_VAR_NSS", b"__TAURI_BUNDLE_TYPE_VAR_UNK")
+
+
+def test_it_is_for_one_person_and_needs_no_administrator():
+    data = INSTALLER.read_bytes()
+    assert b'level="asInvoker"' in data
+    assert b"requireAdministrator" not in data and b"highestAvailable" not in data
+
+
+def test_it_says_everything_in_plain_words(parts):
+    texts = texts_in(parts[0])
+    assert "Mytopus gives all your AI agents one private memory" in texts
+    # The words that Tauri uses by default.
+    for word in ("Unable to uninstall", "Add/Reinstall components", "Failed to kill", "Delete the application data"):
+        assert word not in texts, word
+
+
+def test_nobody_can_see_who_built_it():
+    name = Path.home().name
+    for program in (RELEASE / "mytopus-desktop.exe", PROGRAM):
+        data = program.read_bytes()
+        for text in (str(Path.home()), str(DESKTOP), Path.home().as_posix()):
+            for way in ("utf-8", "utf-16-le"):
+                assert text.encode(way) not in data, f"{program.name} contains {name}"
+
+
+def test_the_programs_need_nothing_from_microsoft():
+    for program in (RELEASE / "mytopus-desktop.exe", PROGRAM):
+        data = program.read_bytes().lower()
+        for library in (b"vcruntime140.dll", b"msvcp140.dll", b"api-ms-win-crt"):
+            assert library not in data, f"{program.name} needs {library}"
+
+
+# ---- what the uninstaller does ----
+
+
+@pytest.fixture(scope="module")
+def make(tmp_path_factory):
+    """Builds a small program that does what our part of the installer does."""
+    tools = TARGET / ".tauri"
+    compiler = next(tools.glob("NSIS-3*/makensis.exe"))
+    plugins = next(tools.glob("NSIS-plugins/*/Plugins/x86-unicode"))
+    folder = tmp_path_factory.mktemp("hooks")
+
+    def one(version=VERSION, key="Software\\there is nothing"):
+        out = folder / f"try{len(list(folder.iterdir()))}.exe"
+        values = {
+            "OUT": out, "PLUGINS": plugins, "PARTS": PARTS, "HOOKS": DESKTOP / "windows", "VERSION": version, "KEY": key,
+        }
+        order = [compiler, "-INPUTCHARSET", "UTF8", "-V2", *(f"-D{k}={v}" for k, v in values.items())]
+        subprocess.run([*order, DESKTOP / "tests" / "hooks.nsi"], check=True, stdout=sys.stderr)
+        return out
+
+    return one
+
+
+@pytest.fixture
+def installed(home, start, look_into, tmp_path):
+    """The app in a folder of its own, used by a person with one made-up agent."""
+    folder = tmp_path / "Programme für alle"
+    folder.mkdir()
+    shutil.copy2(TARGET / "debug" / "mytopus-desktop.exe", folder)
+    shutil.copy2(PROGRAM, folder / "mytopus.exe")
+    (home.user / ".claude").mkdir()
+    (home.user / ".claude" / "settings.json").write_text('{"theme": "dark"}', encoding="utf-8")
+    app = start(program=folder / "mytopus-desktop.exe")
+    with look_into(app) as page:
+        page.set_up()
+        page.call("items.save", kind="instruction", area="personal", title="Tea", text="Always offer tea.", tags=[])
+        stamp = page.call("agents.preview", id="claude-code", options=ALL)["stamp"]
+        assert "error" not in page.call("agents.connect", id="claude-code", options=ALL, stamp=stamp)
+    assert (home.own / "bin" / "mytopus.exe").is_file()
+    assert traces(home), "The agent is not connected."
+    return app, folder
+
+
+def traces(home):
+    """The files of the agent in which Mytopus is."""
+    files = [f for f in home.user.rglob("*") if f.is_file() and home.own not in f.parents]
+    files = [f for f in files if home.user / "Mytopus" not in f.parents]
+    return [f for f in files if b"mytopus" in f.read_bytes().lower()]
+
+
+def with_app(home, folder):
+    return {**home.variables(), "MYTOPUS_TEST_APP": str(folder)}
+
+
+def run(program, home, folder, *args):
+    """Without /S, a message would wait for a person."""
+    return subprocess.run([program, "/S", *args], env=with_app(home, folder), timeout=180).returncode
+
+
+def test_removing_the_app_leaves_the_memory_and_nothing_else(installed, make, home):
+    app, folder = installed
+    before = {f for f in (home.user / "Mytopus").rglob("*") if f.is_file()}
+    assert before
+    assert run(make(), home, folder) == 0
+    assert app.ends(5) == 0, "The app was not closed."
+    assert traces(home) == []
+    settings = json.loads((home.user / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert settings == {"theme": "dark"}
+    assert not (home.own / "bin").exists()
+    assert not (home.own / "webview").exists()
+    assert before <= {f for f in (home.user / "Mytopus").rglob("*") if f.is_file()}
+    assert any(home.own.iterdir()), "The keys and the history are gone."
+    assert (home.own / "desktop.json").is_file()
+
+
+def test_the_checkbox_only_forgets_the_window(installed, make, home):
+    app, folder = installed
+    app.close_window()
+    app.ends()
+    kept = {f.name for f in home.own.iterdir()} - {"bin", "webview", "desktop.json"}
+    assert run(make(), home, folder, "/FORGET") == 0
+    assert {f.name for f in home.own.iterdir()} == kept
+    assert (home.user / "Mytopus").is_dir()
+
+
+def test_a_program_that_an_agent_still_uses_is_stopped(installed, make, home):
+    app, folder = installed
+    app.close_window()
+    app.ends()
+    # The agent talks to it as long as it is open.
+    used = subprocess.Popen(
+        [home.own / "bin" / "mytopus.exe", "mcp", "--agent", "claude-code"],
+        env=home.variables(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert run(make(), home, folder) == 0
+        assert not (home.own / "bin").exists()
+        used.wait(10)
+    finally:
+        used.kill()
+        used.wait()
+
+
+def test_a_new_version_keeps_the_agents_connected(installed, make, home):
+    app, folder = installed
+    app.close_window()
+    app.ends()
+    before = {f: f.read_bytes() for f in home.user.rglob("*") if f.is_file()}
+    # Every Windows has a version there, and it is never ours.
+    other = make(key="SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
+    assert run(other, home, folder, "/INSTALL") == 0
+    assert {f: f.read_bytes() for f in home.user.rglob("*") if f.is_file()} == before
+
+
+def test_the_same_version_can_be_removed_with_its_installer(installed, make, home):
+    _, folder = installed
+    same = make(version=windows_version(), key="SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
+    assert run(same, home, folder, "/INSTALL") == 0
+    assert traces(home) == []
+
+
+def windows_version():
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
+        return winreg.QueryValueEx(key, "DisplayVersion")[0]
+
+
+def test_somebody_who_never_used_the_app_can_remove_it(make, home, tmp_path):
+    shutil.copy2(PROGRAM, tmp_path / "mytopus.exe")
+    program = make()
+    for _ in range(2):
+        assert run(program, home, tmp_path) == 0
+        assert list(home.user.iterdir()) == []
+        # The second time, not even the program is there.
+        (tmp_path / "mytopus.exe").unlink(missing_ok=True)
+
+
+def test_a_person_reads_that_the_memory_stays(make, home, tmp_path):
+    (home.user / "Mytopus").mkdir()
+    process = subprocess.Popen([make()], env=with_app(home, tmp_path))
+    try:
+        # The window of the uninstaller itself is a dialog too.
+        message = native.wait_until(
+            lambda: next((d for d in native.windows_of(process.pid, native.DIALOG) if "still on this" in native.words_in(d)), None),
+            "the message")
+        text = native.words_in(message)
+        assert str(home.user / "Mytopus") in text and str(home.own) in text
+        native.click(message, "OK")
+        assert process.wait(20) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+    assert os.listdir(home.user / "Mytopus") == []
