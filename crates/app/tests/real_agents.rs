@@ -368,3 +368,34 @@ fn everything_from_one_agent_works_in_the_others() {
         }
     }
 }
+
+/// Cursor also reads the skills of Claude Code, so it gets no second copy of them. It needs one, in
+/// the folder that several agents share, as soon as Claude Code has none any more.
+#[test]
+fn a_skill_stays_when_the_agent_that_has_it_leaves() {
+    let pc = computer();
+    for agent in agents() {
+        if ["claude-code", "cursor"].contains(&agent.id) {
+            agent.fill(&pc);
+        }
+    }
+    let before = everything(&pc);
+    let text = "---\nname: tidy\ndescription: Tidies up.\n---\nSort by date.\n";
+    pc.save("skill", "tidy", text);
+    let user = pc.dir.path().join("user");
+    let has = |folder: &str| user.join(folder).join("skills/tidy/SKILL.md").is_file();
+
+    pc.connect_agent("claude-code", &Computer::all_options());
+    pc.connect_agent("cursor", &Computer::all_options());
+    pc.app.work_once();
+    assert_eq!((has(".claude"), has(".agents")), (true, false));
+    pc.disconnect_agent("claude-code");
+    pc.app.work_once();
+    assert_eq!((has(".claude"), has(".agents")), (false, true));
+    pc.connect_agent("claude-code", &Computer::all_options());
+    pc.app.work_once();
+    assert!(has(".claude"));
+    pc.disconnect_agent("cursor");
+    pc.disconnect_agent("claude-code");
+    assert_eq!(everything(&pc), before);
+}
