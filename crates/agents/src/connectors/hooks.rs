@@ -48,7 +48,8 @@ pub(crate) enum Runner {
 pub(crate) struct Start {
     pub program: String,
     pub args: [String; 3],
-    /// Both together as one line for the shell of the agent.
+    /// Both together as one line for the shell of the agent. Not for [`Runner::Program`], which
+    /// has no shell.
     pub line: String,
     pub windows: bool,
 }
@@ -280,7 +281,7 @@ fn line(runner: Runner, windows: bool, program: &str, args: &[String]) -> Option
             || matches!(letter, '/' | '.' | '_' | '-')
             || windows && matches!(letter, '\\' | ':' | '~')
     };
-    let program = if program.chars().all(is_plain) {
+    let program = if runner == Runner::Program || program.chars().all(is_plain) {
         program.to_owned()
     } else if !windows {
         format!("'{}'", program.replace('\'', r"'\''"))
@@ -371,6 +372,7 @@ mod tests {
         }
         assert_eq!(line(Runner::Cmd, true, r"C:\100%\m.exe"), None);
         assert!(line(Runner::PowerShell, true, r"C:\100%\m.exe").is_some());
+        assert!(line(Runner::Program, true, r"C:\100%\m.exe").is_some());
         let share = r"\\server\my share\m.exe";
         assert_eq!(line(Runner::CmdWithoutQuotes, true, share), None);
         assert!(line(Runner::Cmd, true, share).is_some());
