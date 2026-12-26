@@ -74,26 +74,6 @@ fn a_removed_computer_cannot_read_chats_that_are_sent_later() {
     }
 }
 
-/// The program ends after the old file of a chat was deleted, and before the list was written.
-#[test]
-fn a_crash_does_not_hide_a_chat() {
-    let (a, _) = Computer::first("A");
-    a.chats().save(&[chat("s", &["Hi", "Hello"])]).unwrap();
-    let id = a.list()[0].id.clone();
-    let index = a.dir.path().join("vault/chats/index.age");
-    let before = std::fs::read(&index).unwrap();
-    a.chats()
-        .move_to(&Who::Person, std::slice::from_ref(&id), "work")
-        .unwrap();
-    std::fs::write(&index, before).unwrap();
-
-    let again = setup::open(a.dir.path(), &*a.keychain).unwrap();
-    let chats = Chats::new(&again.store, &again.ring);
-    assert_eq!(chats.list(&Who::Person).unwrap().len(), 1);
-    let read = chats.read(&Who::Person, &id).map(|(_, m)| m.len());
-    assert_eq!(read.map_err(|e| e.to_string()), Ok(2));
-}
-
 /// Part of the storage is lost, or a backup of it was restored. Everything else is sent again.
 #[test]
 fn chats_that_are_lost_in_the_storage_are_sent_again() {

@@ -158,6 +158,10 @@ struct Index {
     /// The storage that `sent` and `bad` are about.
     #[serde(default)]
     storage: String,
+    /// Older files, to be deleted as soon as this list is written. Until then the list on the disk
+    /// still points to them.
+    #[serde(skip)]
+    replaced: Vec<(ChatId, u32)>,
 }
 
 /// A chat file after opening and checking it.
@@ -397,6 +401,11 @@ impl<'a> Chats<'a> {
         let text = serde_json::to_vec(&index).expect("the list is valid JSON");
         let data = self.store.key().public().seal(&text)?;
         files::replace(&self.dir().join("index.age"), &data)?;
+        for (id, n) in &index.replaced {
+            // If this fails, for example because another program has the file open, the next sync
+            // does it.
+            let _ = files::remove(&self.path(id, *n));
+        }
         result
     }
 
@@ -674,7 +683,7 @@ impl<'a> Chats<'a> {
         self.keep(index, known, &data)
     }
 
-    /// Put a file in place and remove the older one.
+    /// Put a file in place. The older one goes when the list is written.
     fn keep(&self, index: &mut Index, known: Known, data: &[u8]) -> Result<(), ChatError> {
         let id = known.info.id.clone();
         let n = known.n;
@@ -682,7 +691,7 @@ impl<'a> Chats<'a> {
         if let Some(old) = index.chats.insert(id.clone(), known)
             && old.n != n
         {
-            files::remove(&self.path(&id, old.n))?;
+            index.replaced.push((id, old.n));
         }
         Ok(())
     }
@@ -724,13 +733,12 @@ impl<'a> Chats<'a> {
         })
     }
 
-    /// Delete the files of chats that were erased, on this computer.
-    fn remove_erased(&self, index: &mut Index) -> Result<(), ChatError> {
-        if !index.chats.keys().any(|id| self.is_erased(id)) {
-            return Ok(());
-        }
+    /// Delete the files of chats that were erased, and older files that a crash has left. The list
+    /// must be as it is on the disk.
+    fn tidy_up(&self, index: &mut Index) -> Result<(), ChatError> {
         for (id, n) in self.local_files()? {
-            if self.is_erased(&id) {
+            let is_old = index.chats.get(&id).is_some_and(|known| n < known.n);
+            if is_old || self.is_erased(&id) {
                 files::remove(&self.path(&id, n))?;
             }
         }
@@ -754,7 +762,7 @@ impl<'a> Chats<'a> {
             Err(e) => return Err(e.into()),
         };
         self.change(|index| {
-            self.remove_erased(index)?;
+            self.tidy_up(index)?;
             if index.storage != storage {
                 index.storage = storage;
                 index.bad.clear();
@@ -1000,7 +1008,7 @@ pub fn erase(store: &mut Store, ring: &Ring, who: &Who, id: &ChatId) -> Result<(
     let action = Action::ForgetChat { chat: id.clone() };
     store.write(|w| w.add(action).map(|_| ()))?;
     let chats = Chats::new(store, ring);
-    chats.change(|index| chats.remove_erased(index))
+    chats.change(|index| chats.tidy_up(index))
 }
 
 /// A text that lets any agent go on where a chat stopped.
@@ -1056,6 +1064,54 @@ mod tests {
         ] {
             assert_eq!(parse_file_name(&bad), None, "{bad}");
         }
+    }
+
+    /// A crash can come at any point. So the file that the list on the disk points to must be
+    /// there until another list is written.
+    #[test]
+    fn an_old_file_stays_until_the_list_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = crate::keychain::in_file(dir.path());
+        let (opened, _) = crate::setup::create(dir.path(), &*keychain, "A").unwrap();
+        let chats = Chats::new(&opened.store, &opened.ring);
+        let new = |text: &str| NewChat {
+            chat: Chat {
+                agent: "codex".into(),
+                session: "s".into(),
+                title: None,
+                folder: None,
+                started: None,
+                ended: None,
+                messages: vec![Message {
+                    role: Role::User,
+                    text: text.into(),
+                    at: None,
+                    tool: None,
+                }],
+            },
+            area: PERSONAL.into(),
+            mode: ChatMode::Full,
+            stamp: text.into(),
+        };
+        chats.save(&[new("one")]).unwrap();
+        let id = chats.id_of("codex", "s").unwrap();
+        let there = || [1, 2].map(|n| chats.path(&id, n).is_file());
+        let list = || std::fs::read(chats.dir().join("index.age")).unwrap();
+        let before = list();
+        let saved = chats.change(|index| {
+            let later = new("two");
+            let messages = prepare(&later.chat, later.mode);
+            let saved = chats.save_one(index, id.clone(), &messages, &later)?;
+            assert_eq!((there(), list() == before), ([true, true], true));
+            Ok(saved)
+        });
+        assert!(saved.unwrap());
+        assert_eq!((there(), list() == before), ([false, true], false));
+
+        // What a crash has left goes with the next time.
+        std::fs::copy(chats.path(&id, 2), chats.path(&id, 1)).unwrap();
+        chats.change(|index| chats.tidy_up(index)).unwrap();
+        assert_eq!(there(), [false, true]);
     }
 
     #[test]
