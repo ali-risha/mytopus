@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::brain::{Closed, shut_out};
 use crate::computers::Doer;
 use crate::config::{Alarm, Config, KnownKeys, Status, Theme};
-use crate::error::{Answer, ApiError};
+use crate::error::{Answer, ApiError, FULL};
 use crate::kit::day;
 use crate::place::label;
 use crate::{Inner, hold};
@@ -530,13 +530,22 @@ impl Inner {
                     ));
                 }
                 let used = store.used();
-                if used >= NEARLY_FULL {
+                if store.is_full() {
+                    state.notices.push(notice(
+                        "full",
+                        "warn",
+                        "Your brain is full. Your computers can't exchange anything any more."
+                            .into(),
+                        Some(FULL),
+                    ));
+                } else if used >= NEARLY_FULL {
                     state.notices.push(notice(
                         "full",
                         "warn",
                         format!(
                             "Your brain has used {used} percent of the changes that Mytopus can \
-                             work with. At 100 percent, nothing more can be saved."
+                             work with. When it is full, your computers can't exchange anything \
+                             any more."
                         ),
                         Some(
                             "Normal use takes many years to get there. If this comes as a surprise, \

@@ -11,6 +11,7 @@ use mytopus_core::remote::Remote;
 use mytopus_core::setup::{Recovery, SetupError, remove_computer};
 use mytopus_core::store::{Store, StoreError};
 use mytopus_core::sync::SyncError;
+use mytopus_core::take_over::take_over;
 
 use super::common::{Computer, Memory};
 
@@ -40,6 +41,18 @@ fn row(thief: &Store, actions: impl IntoIterator<Item = Action>) -> Vec<Signed> 
         row.push(signed);
     }
     row
+}
+
+/// So many of them that there is room for only a few more. They shut out nobody, so they are no
+/// reason for a new vault key either.
+fn flood(thief: &Store, room: usize) -> Vec<Signed> {
+    let used = thief.entries().map(|entry| &entry.op.action);
+    let used = used.filter(|action| action.is_membership()).count();
+    let nonsense = Action::DeviceRemove {
+        device: SecretKey::generate().public().id(),
+        last: Heads::new(),
+    };
+    row(thief, vec![nonsense; 2000 - used - room])
 }
 
 /// Put them into the storage as any other pack.
@@ -163,36 +176,27 @@ fn announcements_of_a_thief_cost_one_new_key_each_time() {
     }
 }
 
-/// "From 80 percent of one of the limits on, the program warns the person. Then there is still room
-/// to remove a device that floods the brain." That is only true for a slow thief. One that uses all
-/// of it at once goes from almost nothing to 100 percent with a single file. Then nobody can remove
-/// X any more, not even with the kit, and nobody can restore the brain on a new computer. But
-/// everything else goes on, and X can read all that is saved from then on.
+/// "A thief can also use up everything at once." It goes from almost nothing to 100 percent with a
+/// single file. Then nobody can remove X any more, not even with the kit, and nobody can restore the
+/// brain on a new computer. But "because nobody sends anything any more, the thief gets nothing".
 #[test]
-fn a_full_brain_keeps_the_thief_in() {
-    let (remote, kit, [mut a, _, mut x]) = after_a_theft();
-    let store = &x.opened.store;
-    let is_about_members = |action: &Action| {
-        matches!(
-            action,
-            Action::DeviceAdd { .. } | Action::DeviceRemove { .. }
-        ) || matches!(action, Action::Epoch { .. } | Action::RecoverySet { .. })
-    };
-    let used = store.entries();
-    let used = used
-        .filter(|entry| is_about_members(&entry.op.action))
-        .count();
-    // This shuts out nobody, so it is no reason for a new vault key either.
-    let nonsense = Action::DeviceRemove {
-        device: SecretKey::generate().public().id(),
-        last: Heads::new(),
-    };
-    let flood = row(store, vec![nonsense; 2000 - used]);
-    send(&remote, &x, flood);
+fn a_thief_who_fills_the_brain_gets_nothing_more() {
+    let (remote, kit, [mut a, mut h, mut x]) = after_a_theft();
+    send(&remote, &x, flood(&x.opened.store, 0));
     // Every computer was added once, and ten times is the limit.
     assert_eq!(a.opened.store.used(), 10);
+    a.save("a secret from after the theft");
 
-    a.sync(&remote);
+    let before = remote.files.lock().unwrap().clone();
+    for computer in [&mut a, &mut h, &mut x] {
+        for _ in 0..2 {
+            assert!(is_too_much(computer.try_sync(&remote)));
+            assert!(computer.opened.store.is_full());
+        }
+    }
+    assert_eq!(*remote.files.lock().unwrap(), before);
+    assert!(!x.texts().contains("a secret from after the theft"));
+
     let store = &mut a.opened.store;
     assert_eq!(store.used(), 100);
     let thief = x.opened.store.me().clone();
@@ -206,8 +210,51 @@ fn a_full_brain_keeps_the_thief_in() {
     assert!(matches!(result, Err(StoreError::TooMuch)), "{result:?}");
     assert!(Computer::restored(&remote, &kit, "R").is_err());
 
-    a.save("a secret from after the theft");
-    a.sync(&remote);
-    x.sync(&remote);
-    assert!(x.texts().contains("a secret from after the theft"));
+    // "Then only a new brain helps."
+    let (mut new, _) = Computer::first("A");
+    take_over(&a.opened, &mut new.opened).unwrap();
+    assert!(!new.opened.store.is_full());
+    assert_eq!(new.texts(), a.texts());
+}
+
+/// A device in a full brain "still tells the others about removals". The thief has left room for one
+/// more, and the person uses it to shut out X. There is no room for a new vault key, so nothing else
+/// is sent. The second time, X is out already and only gets an earlier end, so nobody needs a new key.
+#[test]
+fn the_last_change_can_be_a_removal() {
+    for is_out_already in [false, true] {
+        let (remote, _, [mut a, mut h, mut x]) = after_a_theft();
+        let thief = x.opened.store.me().clone();
+        // The first removal and the new key need two places.
+        let room = if is_out_already { 3 } else { 1 };
+        send(&remote, &x, flood(&x.opened.store, room));
+        a.sync(&remote);
+        if is_out_already {
+            remove_computer(&mut a.opened.store, &thief).unwrap();
+            a.sync(&remote);
+        }
+        assert!(!a.opened.store.is_full());
+        let removal = Action::DeviceRemove {
+            device: thief.clone(),
+            last: Heads::new(),
+        };
+        let store = &mut a.opened.store;
+        store.write(|w| w.add(removal).map(drop)).unwrap();
+        assert!(store.is_full());
+        a.save("a secret from after the theft");
+
+        assert!(is_too_much(a.try_sync(&remote)));
+        assert!(is_too_much(h.try_sync(&remote)));
+        assert!(x.sync(&remote).removed);
+        let removals = |computer: &Computer| {
+            let membership = &computer.opened.store.state().membership;
+            membership.members[&thief].out.len()
+        };
+        let all = 1 + usize::from(is_out_already);
+        // X has heard of the first one, and can read nothing that comes later.
+        assert_eq!([&a, &h, &x].map(removals), [all, all, 1]);
+        for computer in [&h, &x] {
+            assert!(!computer.texts().contains("a secret from after the theft"));
+        }
+    }
 }

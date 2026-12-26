@@ -210,13 +210,16 @@ fn keys_for_kit(remote: &dyn Remote, kit: &SecretKey) -> Result<Option<Vec<Vault
 
 /// Keep all vault keys that this kit opens. A computer that was shut out for a while did not get
 /// those that were made in the meantime. Whoever has them would write again what needs them, but
-/// perhaps they never come back.
+/// perhaps they never come back. Not if this computer is still out.
 pub fn keep_keys_of(
     kit: &SecretKey,
     store: &Store,
     ring: &mut Ring,
     remote: &dyn Remote,
 ) -> Result<(), SetupError> {
+    if !store.state().membership.belongs(store.me()) {
+        return Err(StoreError::Removed.into());
+    }
     let keys = keys_for_kit(remote, kit)?;
     Ok(keep(ring, keys.unwrap_or_default(), &store.key().public())?)
 }

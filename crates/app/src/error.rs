@@ -16,6 +16,11 @@ use mytopus_core::sync::SyncError;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// What to do if a brain has all the changes that it can have.
+pub(crate) const FULL: &str = "Nothing on this computer is lost. Normal use takes many years to \
+    get there, so somebody else could be behind it. Change the password of your storage. A new \
+    brain can take over everything that this computer knows.";
+
 /// The codes are explained in `docs/app-api.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,11 +141,7 @@ impl From<StoreError> for ApiError {
             StoreError::Newer => Self::new(Code::Newer, message),
             StoreError::WrongKey => Self::new(Code::Internal, message),
             StoreError::TooLarge => Self::new(Code::TooLarge, message),
-            StoreError::TooMuch => Self::new(Code::TooLarge, message).hint(
-                "Nothing more can be saved or copied. Normal use takes many years to get there, so \
-                 somebody else could be behind it. Change the password of your storage. A new \
-                 brain can take over everything that this computer knows.",
-            ),
+            StoreError::TooMuch => Self::new(Code::TooLarge, message).hint(FULL),
             StoreError::ReadOnly => Self::new(Code::NotAllowed, message),
         }
     }

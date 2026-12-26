@@ -328,6 +328,34 @@ fn with_the_kit_a_computer_also_gets_what_was_saved_while_it_was_out() {
     assert_eq!(desk.notices(), Vec::<String>::new());
 }
 
+/// With the kit, a computer can also shut out others while it stays out itself. Then it does not get
+/// the new keys, not even if it asks twice.
+#[test]
+fn the_kit_gives_no_keys_to_a_computer_that_stays_out() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        mini,
+        key,
+        ..
+    } = &three;
+    remove(laptop, "Desk");
+    talk(&[mini, laptop, desk]);
+    let keys = || inside(desk).ring.keys().count();
+    let before = keys();
+
+    let removal = json!({"id": desk.id_of("Mini"), "key": key});
+    for _ in 0..2 {
+        desk.ask("computers.remove", removal.clone());
+        assert_eq!((phase(desk), keys()), (json!("removed"), before));
+    }
+    talk(&[laptop, mini, desk]);
+    assert_eq!(laptop.names(), ["Laptop"]);
+    assert_eq!(phase(mini), "removed");
+    assert_eq!((phase(desk), keys()), (json!("removed"), before));
+}
+
 /// The kit opens the copy on a new computer. Returns the names of the computers about which the
 /// person is asked, and of the others that could be in again.
 fn open(on: &Computer, three: &Three) -> [Vec<String>; 2] {
@@ -676,19 +704,31 @@ fn the_person_hears_when_the_brain_is_nearly_full() {
     let mut stolen = inside(desk);
     let store = &mut stolen.store;
     let nobody = SecretKey::generate().public().id();
-    store
-        .write(|w| {
-            // 2,000 are too many.
-            for _ in 0..1_700 {
+    let mut add = |count: usize| {
+        let result = store.write(|w| {
+            for _ in 0..count {
                 w.add(Action::DeviceRemove {
                     device: nobody.clone(),
                     last: Default::default(),
                 })?;
             }
             Ok::<_, StoreError>(())
-        })
-        .unwrap();
-    assert!(desk.notices().contains(&"full".into()));
+        });
+        result.unwrap();
+        let actions = store.entries().map(|entry| &entry.op.action);
+        actions.filter(|action| action.is_membership()).count()
+    };
+    let what_it_says = || {
+        let state = desk.state();
+        let mut notices = state["notices"].as_array().unwrap().iter();
+        let full = notices.find(|notice| notice["id"] == "full").unwrap();
+        full["message"].as_str().unwrap().to_owned()
+    };
+    // 2,000 are the most.
+    let used = add(1_700);
+    assert!(what_it_says().contains("percent"));
+    add(2_000 - used);
+    assert!(what_it_says().contains("is full"));
 }
 
 /// There is no other computer and no kit, so only a new brain helps. Nothing that the thief did

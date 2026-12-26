@@ -118,7 +118,8 @@ of computers for these:
 | `twice:<name>` | a computer seems to exist twice |
 | `withdrawn:<name>` | a computer was let in here and is shut out again, because of a no on the other side |
 
-`full` says that the brain has nearly as many changes as it can have. Normal use takes many years to get there.
+`full` says that the brain has nearly as many changes as it can have, or that there is no room left and the computers
+can't exchange anything any more. Normal use takes many years to get there.
 
 `lost` says that texts or files are damaged or missing on this computer and in the copy. It comes only when they were
 nowhere for half an hour, because a cloud drive can bring them later than the change that they belong to.

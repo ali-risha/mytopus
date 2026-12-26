@@ -1,23 +1,25 @@
-//! A removal can undo others. These stories show what comes back by that although the person has not
-//! said a word about it.
+//! A removal can undo others. These stories are about what could come back or go away by that
+//! although the person has not said a word about it.
 
 use std::collections::BTreeSet;
 use std::thread::sleep;
 use std::time::Duration;
 
+use mytopus_core::op::Action;
 use mytopus_core::setup::remove_computer;
 use mytopus_core::store::{Incoming, Store};
 
-use super::common::Computer;
 use super::compare::Check;
 use super::library::Reader;
 use super::office::Office;
 use super::real::{Real, start};
+use super::reference::Signer;
+use super::set::Set;
 use super::story::Story;
 
-/// Somebody has heard of everything, and removes another one from before the quarrel. Returns how
-/// many changes the program signs for that.
-fn removes_as_the_program(story: &mut Story, who: &str, other: &str) -> usize {
+/// Somebody has heard of everything, and removes another one from before the quarrel. Returns whom
+/// the program removes in the same step, with the last changes of each one that still count.
+fn removes_as_the_program(story: &mut Story, who: &str, other: &str) -> Vec<(Signer, Set)> {
     story.hears_everything(who);
     let known = story.history.all();
     let removal = story.removes(who, other);
@@ -33,16 +35,25 @@ fn removes_as_the_program(story: &mut Story, who: &str, other: &str) -> usize {
     store.ingest(incoming).unwrap();
     let first = real.op(removal).action.clone();
     let nobody_is_back = BTreeSet::new();
-    store.removals(real.id(me), first, &nobody_is_back).len()
+    let actions = store.removals(real.id(me), first.clone(), &nobody_is_back);
+    assert_eq!(actions[0], first);
+    let others = actions[1..].iter().map(|action| match action {
+        Action::DeviceRemove { device, last } => {
+            let who = real.signer(device).expect("somebody in this story");
+            (who, real.places(last))
+        }
+        other => panic!("this is no removal: {other:?}"),
+    });
+    others.collect()
 }
 
 /// "Whoever would come in again by that without a word of the person is shut out once more in the
-/// same step. Then `last` only has what counted before." But nobody looks at those who stay out.
-/// Here, B and H have both removed the stolen X, and only H has said that nothing counts that X did
-/// since the theft. Then the person removes H. X stays out because of B, but what the thief wrote
-/// counts again, and nobody is asked.
+/// same step. The same goes for somebody who stays out, if more would count of what they did." Here,
+/// B and H have both removed the stolen X, and only H has said that nothing counts that X did since
+/// the theft. Then the person removes H. X stays out because of B. But without the second part, what
+/// the thief wrote would count again, and nobody would be asked.
 #[test]
-fn more_counts_again_of_somebody_who_stays_out() {
+fn nothing_more_counts_of_somebody_who_stays_out() {
     let mut story = Story::with(&["B", "H", "X"]);
     let bad_text = story.saves("X");
     story.hears_everything("B");
@@ -52,20 +63,25 @@ fn more_counts_again_of_somebody_who_stays_out() {
     story.check("A B H K0", "");
     assert!(!story.brain().counting().contains(bad_text));
 
-    assert_eq!(removes_as_the_program(&mut story, "A", "H"), 1);
+    let once_more = removes_as_the_program(&mut story, "A", "H");
     story.check("A B K0", "");
     assert!(story.brain().counting().contains(bad_text));
+    assert_eq!(once_more, [(story.signer("X"), Set::EMPTY)]);
+    story.removes_until("A", "A", "X", Set::EMPTY);
+    story.check("A B K0", "");
+    assert!(!story.brain().counting().contains(bad_text));
 }
 
 /// The paper with the kit K0 was stolen, so A has made K1. Then A is stolen, too, and the person
-/// removes it from before that. Now K1 is worth nothing, and K0 gets all new vault keys. It only
-/// says "shut out once more" for computers, because a removal can't name a kit.
+/// removes it from before that. Now K1 is worth nothing, and K0 gets all new vault keys. A removal
+/// can't name a kit. And if the thief had made K1, this would be just right. So the app tells the
+/// person that the old kit is valid again, and advises them to make a new one.
 #[test]
 fn an_old_kit_comes_back_with_the_removal_of_its_successor() {
     let mut story = Story::new();
     story.makes_kit("A", "K1");
     story.check("A H K1 X", "");
-    assert_eq!(removes_as_the_program(&mut story, "H", "A"), 1);
+    assert_eq!(removes_as_the_program(&mut story, "H", "A"), []);
     story.check("H K0 X", "");
 }
 
@@ -74,11 +90,11 @@ fn an_old_kit_comes_back_with_the_removal_of_its_successor() {
 /// get this key.
 ///
 /// Here the person says on X that A was in wrong hands, and that B is gone. That was wrong, and they
-/// say so on B, with the kit. B could read all files before, but now it does not get a text that H
-/// had saved, because only X, H and the kit have the key for it. If H does not come back, nobody can
-/// send it again. It is there again once somebody restores the brain with the kit.
+/// say so on B, with the kit. B could read all files before. Now only X, H and the kit have the key
+/// for a text that H had saved, and H never comes back to send it again. But B "also keeps all vault
+/// keys that the kit opens".
 #[test]
-fn a_text_can_move_to_where_the_winner_of_a_quarrel_can_not_read_it() -> Check {
+fn the_winner_of_a_quarrel_can_read_what_the_kit_can_read() -> Check {
     let mut office = Office::new();
     let [a, h, x, v, b] = [0, 1, 2, 3, 4];
     for _ in [h, x, v, b] {
@@ -109,23 +125,19 @@ fn a_text_can_move_to_where_the_winner_of_a_quarrel_can_not_read_it() -> Check {
 
     office.sync(b)?;
     assert!(!office.is_in(b));
+    let within_reach = |office: &Office| {
+        let keys = office.keys_for(&Reader::Computer(b));
+        office.within_reach(&Reader::Computer(b), &keys)
+    };
+    assert_eq!(could_read.difference(&within_reach(&office)).count(), 1);
     let kit = office.kits[0].clone();
     let id_of_x = id(&office, x);
     let is_back = BTreeSet::from([id_of_a]);
     assert!(office.shut_out(b, Some(&kit), id_of_x, Some(before), &is_back)?);
-    for computer in [b, x] {
-        office.sync(computer)?;
-    }
     let report = office.sync(b)?;
-    assert!(office.is_in(b) && !has_text(&office));
-    assert_eq!(report.missing_contents, 1);
-    let now = office.within_reach(&Reader::Computer(b), &office.keys_for(&Reader::Computer(b)));
-    assert_eq!(could_read.difference(&now).count(), 1);
-
-    let restored = Computer::restored(&office.storage.memory, &kit, "R");
-    office.computers.push(restored.map_err(|e| e.to_string())?);
-    office.exchange(b).map_err(|e| e.to_string())?;
-    assert!(has_text(&office));
+    assert!(office.is_in(b) && has_text(&office));
+    assert_eq!(report.missing_contents, 0);
+    assert_eq!(could_read.difference(&within_reach(&office)).count(), 0);
     Ok(())
 }
 

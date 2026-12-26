@@ -271,6 +271,7 @@ impl Office {
         Ok(())
     }
 }
+
 #[test]
 fn real_computers_keep_what_the_rules_promise() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();

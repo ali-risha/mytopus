@@ -12,7 +12,8 @@ use mytopus_core::pack::Pack;
 use mytopus_core::remote::{Remote, RemoteFile};
 use mytopus_core::ring::parse_wrapped_name;
 use mytopus_core::setup::{
-    self, Answers, Recovery, SetupError, kit_fits, remove_computer, replace_kit,
+    self, Answers, Opened, Recovery, SetupError, keep_keys_of, kit_fits, remove_computer,
+    replace_kit,
 };
 use mytopus_core::store::Store;
 use mytopus_core::sync::{Report, SyncError, sync};
@@ -40,6 +41,8 @@ pub struct Office {
     /// Those that nobody can ever use again.
     pub broken: BTreeSet<usize>,
     pub kits: Vec<SecretKey>,
+    /// Computers that a kit has let in again, and the changes for that.
+    let_in: Vec<(usize, Set)>,
     pub truth: Truth,
     pub library: Library,
     /// Lists of files from earlier.
@@ -63,6 +66,7 @@ impl Office {
             offline: BTreeSet::new(),
             broken: BTreeSet::new(),
             kits: vec![kit],
+            let_in: Vec::new(),
             truth,
             library: Library::default(),
             // A cloud drive that is not ready yet can look empty.
@@ -280,8 +284,13 @@ impl Office {
             let others = self.truth.set(&ids).without(news);
             same("changes that are no news", others, Set::EMPTY)?;
         } else {
+            let heard = self.truth.changes_on(store);
             for other in 0..self.computers.len() {
-                if is_out(&brain, self.signer(other)) {
+                // Whoever has a kit that belongs can read everything anyway. On their computer, the
+                // app keeps the keys at once, also if this writer has not heard of it yet.
+                let mut let_in = self.let_in.iter();
+                let has_kit = let_in.any(|(who, by)| *who == other && !by.is_part_of(heard));
+                if is_out(&brain, self.signer(other)) && !has_kit {
                     let opened = Pack::open(store.vault(), self.keys_of(other).iter(), data);
                     let what = format!("{other} is out and opens it");
                     same(what, opened.is_ok(), false)?;
@@ -525,8 +534,29 @@ impl Office {
             })
         });
         signed.map_err(|e| e.to_string())?;
+        if let Some(kit) = kit {
+            self.keep_keys_of(kit, computer)?;
+        }
         self.check(computer)?;
         Ok(true)
+    }
+
+    /// The person has typed their kit on this computer, and has just removed somebody with it. "If
+    /// it is in again after that, it also keeps all vault keys that the kit opens."
+    fn keep_keys_of(&mut self, kit: &SecretKey, computer: usize) -> Check {
+        let before = self.keys_of(computer).len();
+        let Opened { store, ring } = &mut self.computers[computer].opened;
+        let result = keep_keys_of(kit, store, ring, &self.storage.memory);
+        same("may keep the keys", result.is_ok(), self.is_in(computer))?;
+        if result.is_err() {
+            return same("keys", self.keys_of(computer).len(), before);
+        }
+        self.truth.learn(&self.computers[computer]);
+        let kit = self.truth.signers[&kit.public().kit_id()];
+        let known = self.truth.changes_on(self.store(computer));
+        self.let_in
+            .push((computer, self.truth.history.log(kit).and(known)));
+        Ok(())
     }
 
     /// Add a computer with a code.

@@ -932,13 +932,16 @@ impl<'a> Run<'a> {
     /// is out could have those that there are.
     fn share_keys(&mut self) -> Result<(), SyncError> {
         let membership = self.store.state().membership.clone();
-        if self.ring.current(&membership).is_none() {
+        let needs_key = self.ring.current(&membership).is_none();
+        if needs_key || self.store.is_full() {
             // A new recovery kit has to work before anybody hears that the old one is void.
             self.upload_keys()?;
             // Let a removed computer, or whoever has a replaced recovery kit, find out what has
             // happened. They can't read anything that comes later.
             self.send_with_last_key(|action| action.shuts_out().next().is_some())?;
-            self.check_room()?;
+        }
+        self.check_room()?;
+        if needs_key {
             let key = VaultKey::generate();
             let announcement = Action::Epoch {
                 key: key.id().clone(),
@@ -953,7 +956,7 @@ impl<'a> Run<'a> {
     }
 
     /// Without room for one more removal, the person could not shut out a stolen computer any more.
-    /// It would read everything that is sent from then on. So nothing is sent.
+    /// It would read everything that is sent from then on. So nothing else is sent.
     fn check_room(&self) -> Result<(), SyncError> {
         if self.store.is_full() {
             return Err(StoreError::TooMuch.into());

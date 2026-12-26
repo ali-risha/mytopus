@@ -352,14 +352,14 @@ New files are only encrypted with a key that is *clean*, which means that nobody
 the others. To find that out, take the cuts that hold and that the announcement has not seen. The genesis record has
 seen none. Work out rules 6 to 8 once more, but now these cuts hit and name nobody in rules 7 and 8. In rule 6 they work
 as always. If somebody belongs now who is out in truth, the key is not clean. If several announcements of a key count,
-all of them have to pass, also those with a wrong proof. So whoever belongs can make a key unclean with an announcement
-that has not seen a removal. That costs one more key and nothing else, whether the proof is right or wrong. A device
-that belongs and has no clean key makes a new one at the next sync.
+all of them have to pass, also those with a wrong proof. So everybody whose changes count can make a key unclean, with
+an announcement that has not seen a removal. That costs one more key and nothing else, whether the proof is right or
+wrong. A device that belongs and has no clean key makes a new one at the next sync.
 
 Only the five newest announcements that count can pass, because it takes a while to work this out, and a thief could
 sign thousands. The genesis record is the oldest one. Of two others, the one that has seen more announcements that count
-is newer, or else the one with the later time, or else the one with the higher hash. A new key is always the newest for
-the device that makes it, so nobody needs an older one.
+is newer, or else the one with the later time, or else the one with the higher hash. A new key is the newest one for the
+device that makes it. If it is too old after the next exchange, and no other key is clean, the device makes one more.
 
 The announcement of a key can stop counting, because the one who made it is shut out from an earlier time on. A device
 that is added later never gets that key. So everybody who still has what is in such packs and chats writes it again with
@@ -372,8 +372,8 @@ of changes altogether. A MB is 1,048,576 bytes here, and only the payloads and s
 nothing of what would go beyond that. It stops, says so, sends nothing and gives nobody a key.
 
 If there could be no room for one more removal, then nobody could shut out a stolen device any more, and it would read
-everything that comes. So from then on a device still takes in everything, and still tells the others about removals,
-but it says that the brain is full and sends nothing else.
+everything that comes. So from then on a device still takes in everything, and still tells the others about removals and
+new kits. But it says that the brain is full, makes no new vault key and sends nothing else.
 
 ### Examples
 
@@ -424,9 +424,9 @@ one is not.
 - A device that is out signs nothing with its own key. It gets no keys and sends no contents. But it still sends the
   changes about members that are not in the storage yet, for example a removal from before it knew that it is out, and
   what they have seen. For that it uses the newest key of the brain that it has.
-- With a kit that belongs, every computer can sign a removal, also one that is out. Then it also keeps all vault keys
-  that the kit opens. It did not get those that were made while it was out, and perhaps nobody who has them ever comes
-  back.
+- With a kit that belongs, every computer can sign a removal, also one that is out. If it is in again after that, it
+  also keeps all vault keys that the kit opens. It did not get those that were made while it was out, and perhaps nobody
+  who has them ever comes back.
 - A removal is sent with the newest key from before it. So whoever is removed normally hears of it, and can read nothing
   that comes later. There are two exceptions. Whoever loses a quarrel may not hear of the decision. And a computer that
   was away for very long may not have the key for that file. It only says that it can't read the newest changes.
@@ -463,6 +463,11 @@ cut does not mention is hit. For a kit it means that two recoveries at the same 
 unless somebody replaces the kit before having heard of one of them. Then that computer has to be added again.
 
 **Two new kits at the same time** both belong, because neither has seen the other. The next new kit replaces both.
+
+**An old kit can come back.** If a removal hits the change that made a new kit in place of an old one, then the old kit
+belongs again and gets all new vault keys. That is right if a thief has made the new one. But if the person had replaced
+the old kit because somebody else could have it, they have to do that once more. The program can't know which of the two
+it is, so it tells the person that the old kit is valid again, and advises them to make a new one.
 
 **Not every unseen cut makes a new vault key necessary**, only one that shuts out somebody who could have the key. If
 two devices remove the same computer at the same time, both of their new keys stay clean. But a thief whom nobody has
