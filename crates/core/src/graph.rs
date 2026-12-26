@@ -13,7 +13,9 @@ use crate::state::Entry;
 
 /// More than this is too much, see rule 10. Nobody comes near it honestly. But whoever has a stolen
 /// computer could send so much that the others would do nothing but work it out.
-pub(crate) const MAX_MEMBER_CHANGES: usize = 5000;
+pub(crate) const MAX_MEMBER_CHANGES: usize = 2000;
+/// They are small, unless somebody names thousands of others in them.
+pub(crate) const MAX_MEMBER_SIZE: usize = 16 << 20;
 pub(crate) const MAX_ADDED: usize = 10;
 pub(crate) const MAX_TIPS: usize = 1000;
 pub(crate) const MAX_SIZE: usize = 512 << 20;
@@ -56,6 +58,25 @@ impl Set {
         }
         for (word, more) in self.0.iter_mut().zip(&other.0) {
             *word |= more;
+        }
+    }
+
+    /// Put everything into this set that is in both others, and hear of each number that is new.
+    pub fn add_both(&mut self, one: &Self, other: &Self, mut is_new: impl FnMut(usize)) {
+        for (place, (one, other)) in one.0.iter().zip(&other.0).enumerate() {
+            let both = one & other;
+            if both == 0 {
+                continue;
+            }
+            if self.0.len() <= place {
+                self.0.resize(place + 1, 0);
+            }
+            let mut new = both & !self.0[place];
+            self.0[place] |= both;
+            while new != 0 {
+                is_new(place * 64 + new.trailing_zeros() as usize);
+                new &= new - 1;
+            }
         }
     }
 
@@ -103,6 +124,16 @@ impl Set {
             .iter()
             .zip(own)
             .all(|(other, own)| other & !own == 0)
+    }
+
+    /// The lowest number in here that is not lower than this one.
+    pub fn first_from(&self, number: usize) -> Option<usize> {
+        let place = number / 64;
+        let first = self.0.get(place)? & (u64::MAX << (number % 64));
+        let words = std::iter::once(&first).chain(&self.0[place + 1..]);
+        let mut words = words.enumerate().filter(|(_, word)| **word != 0);
+        let (further, word) = words.next()?;
+        Some((place + further) * 64 + word.trailing_zeros() as usize)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = usize> {
@@ -249,8 +280,9 @@ pub(crate) struct Graph {
     places: HashMap<OpId, Place>,
     /// For each log, how many changes it has, and which of them are about members.
     logs: BTreeMap<DeviceId, (usize, Set)>,
-    /// How much text all changes have.
+    /// How much text all changes have, and those about members.
     size: usize,
+    member_size: usize,
     /// How many changes bring in the same signer, at most.
     most_added: usize,
 }
@@ -283,6 +315,7 @@ impl Graph {
             places: HashMap::new(),
             logs: BTreeMap::new(),
             size: 0,
+            member_size: 0,
             most_added: 0,
         }
     }
@@ -361,6 +394,9 @@ impl Graph {
     /// Take in a change. Everything that it names is here already.
     pub fn add(&mut self, signed: &Signed, entry: &Entry) {
         self.size += size_of(signed);
+        if entry.op.action.is_membership() {
+            self.member_size += size_of(signed);
+        }
         self.add_entry(entry);
     }
 
@@ -497,6 +533,7 @@ impl Graph {
     /// How much of what rule 10 allows is used, in percent, if these changes come in addition.
     pub fn used_with(&self, new: &[(Signed, Entry)]) -> usize {
         let members = new.iter().filter(|(_, e)| e.op.action.is_membership());
+        let member_size: usize = members.clone().map(|(signed, _)| size_of(signed)).sum();
         let size: usize = new.iter().map(|(signed, _)| size_of(signed)).sum();
         let mut added: HashMap<DeviceId, usize> = HashMap::new();
         for (id, ..) in new.iter().filter_map(|(_, e)| brought_in(&e.op.action)) {
@@ -511,6 +548,7 @@ impl Graph {
         };
         let used = [
             (self.changes.len() + members.count(), MAX_MEMBER_CHANGES),
+            (self.member_size + member_size, MAX_MEMBER_SIZE),
             (self.size + size, MAX_SIZE),
             (
                 added.into_values().fold(self.most_added, usize::max),
@@ -531,6 +569,7 @@ impl Graph {
     /// come.
     pub fn is_too_large(&self) -> bool {
         self.changes.len() > MAX_MEMBER_CHANGES
+            || self.member_size > MAX_MEMBER_SIZE
             || self.size > MAX_SIZE
             || self.most_added > MAX_ADDED
     }
