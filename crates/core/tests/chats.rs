@@ -10,7 +10,7 @@ use mytopus_core::chat::{Chat, Message, Role};
 use mytopus_core::chats::{ChatError, ChatInfo, ChatReport, Chats, NewChat, continue_text, erase};
 use mytopus_core::ids::ChatId;
 use mytopus_core::items::Who;
-use mytopus_core::op::Action;
+use mytopus_core::setup::remove_computer;
 use mytopus_core::spaces::{ChatMode, PERSONAL, SpaceDraft};
 
 fn message(role: Role, text: &str) -> Message {
@@ -334,13 +334,7 @@ fn a_removed_computer_leaves_its_chats_but_sends_no_new_ones() {
     b.chats().save(&[chat("s1", "From B", &["Ok"])]).unwrap();
     b.sync_all(&remote);
     a.sync_all(&remote);
-    let id = b.opened.store.me().clone();
-    let last = b.opened.store.heights().get(&id).copied().unwrap_or(0);
-    let removal = Action::DeviceRemove { device: id, last };
-    a.opened
-        .store
-        .write(|w| w.add(removal).map(|_| ()))
-        .unwrap();
+    remove_computer(&mut a.opened.store, b.opened.store.me()).unwrap();
     a.sync_all(&remote);
 
     // It writes files itself, past its own program that would refuse to.

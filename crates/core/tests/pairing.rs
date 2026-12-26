@@ -304,7 +304,7 @@ fn nobody_else_can_answer() {
     assert!(laptop.joining.say_yes(&number));
 
     let answer =
-        |genesis: Option<&SignedGenesis>| json!({"genesis": genesis, "limits": {}}).to_string();
+        |genesis: Option<&SignedGenesis>| json!({"genesis": genesis, "known": {}}).to_string();
     let other_brain = answer(Some(stranger.opened.store.signed_genesis()));
     let no = answer(None);
     for text in [&other_brain, &no] {
@@ -516,20 +516,28 @@ fn a_removed_computer_is_not_let_in_by_the_same_yes() {
     assert_eq!(desk.names(), ["Desk", "Tablet"]);
 }
 
-/// The others don't hear of anything that these do, so nobody could be shut out again either.
+/// The files of a computer were copied. Everything counts that the copy does.
 #[test]
-fn a_computer_that_counts_no_more_lets_nobody_in() {
+fn a_copied_computer_can_let_somebody_in() {
     let (mut desk, remote) = first();
     let mut copy = desk.copied();
     desk.save("two");
     desk.sync(&remote);
     copy.save("three");
-    let (invitation, _laptop) = asking(&copy, &remote);
-    let result = try_accept(&mut copy, &invitation, &remote);
-    assert!(matches!(result, Err(SetupError::Twin)), "{result:?}");
-    assert_eq!(copy.names(), ["Desk"]);
-    invitation.clean_up(&remote);
+    let (invitation, mut laptop) = asking(&copy, &remote);
+    accept(&mut copy, &invitation, &remote);
+    let Step::Done(opened) = laptop.step(&remote) else {
+        panic!("the new computer did not get in");
+    };
+    assert_eq!(opened.store.state().items.len(), 3);
+    desk.sync(&remote);
+    assert_eq!(desk.names(), ["Desk", "Laptop"]);
+}
 
+/// The others don't listen to it, so nobody could be shut out again either.
+#[test]
+fn a_computer_that_is_out_lets_nobody_in() {
+    let (mut desk, remote) = first();
     let mut tablet = desk.invite(&remote, "Tablet");
     let (invitation, _laptop) = asking(&tablet, &remote);
     let id = tablet.opened.store.me().clone();

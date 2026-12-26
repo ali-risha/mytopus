@@ -21,7 +21,9 @@ use crate::op::{Action, FORMAT, Heads, SignedGenesis, recovery_proof};
 use crate::remote::Remote;
 use crate::ring::{Ring, RingError, parse_wrapped_name};
 use crate::store::{Store, StoreError, now_ms};
-use crate::sync::{Place, Report, SyncError, has_keys, look, pull, read_brain, sync, wrapped_for};
+use crate::sync::{
+    Place, Report, SyncError, has_keys, look, pull, read_brain, sync_quietly, wrapped_for,
+};
 
 /// Longest name of a computer, in characters.
 const MAX_NAME: usize = 60;
@@ -437,7 +439,7 @@ pub(crate) fn exchange(
     remote: &dyn Remote,
 ) -> Result<(), SetupError> {
     for _ in 0..3 {
-        let report = sync(store, ring, remote)?;
+        let report = sync_quietly(store, ring, remote)?;
         if report.busy {
             break;
         }

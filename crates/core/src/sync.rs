@@ -89,7 +89,9 @@ pub struct Report {
     /// Records in the storage that are not from the person's computers. They were ignored.
     pub refused: usize,
     /// Computers that exist twice, because their files were copied or restored. Each of the two has
-    /// signed something that the other one had not seen.
+    /// signed something that the other one had not seen. This one is also in it if something has
+    /// arrived that was signed with its key and that it did not know. It can only notice that once,
+    /// so the first [`sync`] that does not fail says it, and the next one does not.
     pub forked: BTreeSet<DeviceId>,
     /// Somebody was removed while this run was going on, so there is no key yet that is safe to
     /// send changes with. The next run makes one.
@@ -133,6 +135,10 @@ struct Notes {
     /// Only a newer Mytopus understands some of the changes that wait.
     #[serde(default)]
     is_newer: bool,
+    /// Changes have arrived that were signed with the key of this computer and that it did not know.
+    /// Nobody was told yet.
+    #[serde(default)]
+    copied: bool,
 }
 
 /// A pack that was read or sent.
@@ -323,6 +329,24 @@ pub(crate) fn wrapped_for(
 
 /// Bring this computer and the storage to the same state.
 pub fn sync(store: &mut Store, ring: &mut Ring, remote: &dyn Remote) -> Result<Report, SyncError> {
+    run(store, ring, remote, true)
+}
+
+/// The same, if nobody shows the person who is in [`Report::forked`]. The next [`sync`] says it.
+pub(crate) fn sync_quietly(
+    store: &mut Store,
+    ring: &mut Ring,
+    remote: &dyn Remote,
+) -> Result<Report, SyncError> {
+    run(store, ring, remote, false)
+}
+
+fn run(
+    store: &mut Store,
+    ring: &mut Ring,
+    remote: &dyn Remote,
+    is_heard: bool,
+) -> Result<Report, SyncError> {
     let _lock = match lock(&store.dir().join("sync.lock"), Duration::ZERO) {
         Ok(lock) => lock,
         Err(StoreError::Busy) => {
@@ -348,7 +372,7 @@ pub fn sync(store: &mut Store, ring: &mut Ring, remote: &dyn Remote) -> Result<R
         run.report.removed = true;
         run.send_last_news()?;
     }
-    run.finish()
+    run.finish(is_heard)
 }
 
 /// Only take in what is in the storage. For a computer that is not part of the brain yet.
@@ -359,7 +383,7 @@ pub(crate) fn pull(
 ) -> Result<Report, SyncError> {
     let mut run = Run::start(store, ring, remote, false)?;
     run.pull()?;
-    run.finish()
+    run.finish(false)
 }
 
 /// Whether there is any wrapped vault key in the storage, no matter for whom.
@@ -406,6 +430,7 @@ impl<'a> Run<'a> {
         if run.notes.storage != storage {
             run.notes = Notes {
                 storage,
+                copied: run.notes.copied,
                 ..Notes::default()
             };
         }
@@ -515,8 +540,8 @@ impl<'a> Run<'a> {
         self.store.state().membership.belongs(self.store.me())
     }
 
-    /// What there is to say at the end.
-    fn finish(mut self) -> Result<Report, SyncError> {
+    /// What there is to say at the end, and whether the person hears it.
+    fn finish(mut self, is_heard: bool) -> Result<Report, SyncError> {
         if let Some(file) = self.store.incomplete_file()? {
             // Nobody has sent what is missing here either.
             return Err(StoreError::Damaged(file).into());
@@ -528,6 +553,13 @@ impl<'a> Run<'a> {
         });
         self.report.forked = twins.map(|(id, _)| id).collect();
         self.report.unreadable = self.notes.bad.len();
+        if self.notes.copied && self.is_member() {
+            self.report.forked.insert(self.store.me().clone());
+            if is_heard {
+                self.notes.copied = false;
+                self.save_notes()?;
+            }
+        }
         Ok(self.report)
     }
 
@@ -846,6 +878,7 @@ impl<'a> Run<'a> {
         self.report.received += result.added;
         self.report.refused += result.refused;
         self.notes.is_newer = result.newer;
+        self.notes.copied |= result.copied;
         self.report.missing = result.missing.clone();
         self.notes.missing = result.missing;
         let left = result.left.ops.iter();
