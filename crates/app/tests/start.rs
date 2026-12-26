@@ -312,3 +312,147 @@ fn a_drive_that_is_gone_is_reported_and_comes_back() {
     desk.app.work_once();
     assert_eq!(desk.state()["copy"]["problem"], Value::Null);
 }
+
+#[test]
+fn a_damaged_brain_does_not_stand_in_the_way_of_the_kit() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let mut desk = Computer::new();
+    let kit = desk.ask("setup.create", json!({"computer_name": "Desk"}))["kit"].clone();
+    desk.save("fact", "Coffee", "No sugar in the coffee.");
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let recover = |key: &Value, put_aside: bool| json!({"key": key, "place": place, "computer_name": "Desk", "put_aside": put_aside});
+    // A brain that works is never put aside.
+    for request in ["setup.recover", "setup.create"] {
+        let mut params = recover(&kit["key"], true);
+        if request == "setup.create" {
+            params = json!({"computer_name": "Desk", "put_aside": true});
+        }
+        assert_eq!(desk.fail(request, params).code, Code::Exists);
+    }
+
+    let file = desk.dir.path().join("home/vault/genesis.json");
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+    desk.restart();
+    let state = desk.state();
+    assert_eq!(state["phase"], "damaged", "{state}");
+    assert_eq!(state["notices"].as_array().unwrap().len(), 1);
+    // Only if the person knows about it. And whatever goes wrong, nothing is lost.
+    assert_ne!(
+        desk.fail("setup.recover", recover(&kit["key"], false)).code,
+        Code::Exists
+    );
+    let other_kit = Computer::new().ask("setup.create", json!({"computer_name": "X"}));
+    let wrong = desk.fail("setup.recover", recover(&other_kit["kit"]["key"], true));
+    assert_eq!(wrong.code, Code::Wrong);
+    assert_eq!(desk.state()["phase"], "damaged");
+    fs::write(&file, &whole).unwrap();
+    assert_eq!(desk.titles(), ["Coffee"]);
+
+    fs::write(&file, "").unwrap();
+    desk.restart();
+    desk.ask("setup.recover", recover(&kit["key"], true));
+    assert_eq!(desk.state()["phase"], "ready");
+    assert_eq!(desk.titles(), ["Coffee"]);
+    let home = desk.dir.path().join("home");
+    let names = fs::read_dir(&home).unwrap().map(|entry| entry.unwrap());
+    let old: Vec<_> = names
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("old-"))
+        .collect();
+    assert_eq!(old.len(), 1);
+    assert!(old[0].path().join("vault/ops").is_dir());
+    assert!(!home.join("setting-up").exists());
+
+    // The key of this computer is lost.
+    fs::remove_file(home.join("device.json")).unwrap();
+    assert_eq!(desk.state()["phase"], "locked");
+    desk.ask("setup.recover", recover(&kit["key"], true));
+    assert_eq!(desk.titles(), ["Coffee"]);
+}
+
+#[test]
+fn some_notices_stay_until_they_are_closed() {
+    let pc = Computer::ready("Desk");
+    fs::write(pc.dir.path().join("home/config.json"), "{\"theme\": \"dar").unwrap();
+    let notices = pc.state()["notices"].clone();
+    assert_eq!(
+        (&notices[0]["id"], &notices[0]["can_close"]),
+        (&json!("settings"), &json!(true))
+    );
+    pc.ask("notices.close", json!({"id": "something else"}));
+    assert_eq!(pc.state()["notices"], notices);
+    pc.ask("notices.close", json!({"id": "settings"}));
+    assert_eq!(pc.state()["notices"], json!([]));
+}
+
+/// The ids of all notices that this computer shows.
+fn notices(pc: &Computer) -> Vec<String> {
+    let state = pc.state();
+    let list = state["notices"].as_array().unwrap().iter();
+    let ids = list.map(|notice| notice["id"].as_str().unwrap().to_owned());
+    ids.collect()
+}
+
+#[test]
+fn others_hear_of_new_computers_and_kits() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::ready("Desk");
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let mut laptop = desk.invite("Laptop", &place);
+    let phone = desk.invite("Phone", &place);
+    for pc in [&desk, &laptop, &phone] {
+        pc.app.work_once();
+    }
+    // The person has just done that on the desk, and the new computer comes after everybody else.
+    assert_eq!((notices(&desk), notices(&phone)), (vec![], vec![]));
+    let id = phone.state()["computer"]["id"].clone();
+    let new = format!("computer:{}", id.as_str().unwrap());
+    assert_eq!(notices(&laptop), std::slice::from_ref(&new));
+    let notice = laptop.state()["notices"][0].clone();
+    assert!(notice["message"].as_str().unwrap().contains("“Phone”"));
+    assert_eq!(
+        (&notice["level"], &notice["can_close"]),
+        (&json!("warn"), &json!(true))
+    );
+
+    laptop.restart();
+    assert_eq!(notices(&laptop).len(), 1, "it stays until it is closed");
+    let before = laptop.state()["revision"].clone();
+    laptop.ask("notices.close", json!({"id": new}));
+    assert_ne!(laptop.state()["revision"], before);
+    laptop.app.work_once();
+    laptop.restart();
+    assert_eq!(notices(&laptop), Vec::<String>::new());
+
+    let kit = desk.ask("recovery.new", json!({}))["kit"].clone();
+    desk.ask("recovery.confirm", json!({"typed": last_letters(&kit)}));
+    for pc in [&desk, &laptop, &phone] {
+        pc.app.work_once();
+    }
+    assert_eq!(notices(&desk), Vec::<String>::new());
+    for pc in [&laptop, &phone] {
+        let [kit] = &notices(pc)[..] else {
+            panic!("there should be one notice");
+        };
+        assert!(kit.starts_with("kit:"), "{kit}");
+        pc.ask("notices.close", json!({"id": kit}));
+        assert_eq!(notices(pc), Vec::<String>::new());
+    }
+
+    // Whoever is gone again is no danger any more.
+    let tablet = desk.invite("Tablet", &place);
+    let id = tablet.state()["computer"]["id"].clone();
+    desk.ask("computers.remove", json!({"id": id}));
+    desk.app.work_once();
+    laptop.app.work_once();
+    assert_eq!(notices(&laptop), Vec::<String>::new());
+
+    // Nobody is accused after the settings were damaged.
+    std::fs::write(laptop.dir.path().join("home/config.json"), "{").unwrap();
+    assert_eq!(notices(&laptop), ["settings"]);
+    assert_eq!(notices(&laptop), ["settings"]);
+}

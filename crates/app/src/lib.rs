@@ -27,6 +27,7 @@ mod tasks;
 mod waiting;
 mod worker;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -40,7 +41,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use config::{Config, Options, Status, Theme};
+pub use config::{Config, KnownKeys, Options, Status, Theme};
 pub use error::{Answer, ApiError, Code};
 pub use session::{Session, ToolInfo};
 
@@ -126,6 +127,8 @@ pub(crate) struct Inner {
     kit: Mutex<Option<kit::NewKit>>,
     joining: Mutex<Option<setup::Join>>,
     adding: Mutex<Option<computers::Adding>>,
+    /// Chats that could not be read the last time: the agent and its name for the chat.
+    unreadable: Mutex<BTreeSet<(String, String)>>,
     seen: Mutex<state::Seen>,
     signal: worker::Signal,
 }
@@ -167,6 +170,7 @@ impl App {
             kit: Mutex::default(),
             joining: Mutex::default(),
             adding: Mutex::default(),
+            unreadable: Mutex::default(),
             seen: Mutex::default(),
             signal: worker::Signal::default(),
         };
@@ -273,6 +277,7 @@ impl Inner {
     fn call(&self, method: &str, params: Value) -> Answer<Value> {
         match method {
             "state" => ask(params, |Empty {}| self.state()),
+            "notices.close" => done(params, |p| self.notices_close(p)),
 
             "setup.look" => ask(params, |Empty {}| self.setup_look()),
             "setup.create" => ask(params, |p| self.setup_create(p)),

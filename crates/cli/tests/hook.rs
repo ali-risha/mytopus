@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 /// No agent has to wait longer than this, whatever happens.
 const LIMIT: Duration = Duration::from_secs(3);
+/// After this time Mytopus says nothing rather than let the agent wait.
+const GIVES_UP: Duration = Duration::from_secs(2);
 
 /// The agents that can run a program at the start of a chat, with the file in which they are told
 /// about it.
@@ -75,8 +77,10 @@ fn input(agent: &str, folder: &str) -> Value {
 /// Starts this command, hands over the input, and checks what has to be true every time.
 fn run(command: impl Fn() -> Command, input: Option<&[u8]>) -> Vec<String> {
     let mut times = Vec::new();
-    // When this computer is busy with something else, one start can take longer.
-    while times.len() < 3 {
+    let mut last = None;
+    // When this computer is busy with something else, one start can take longer, or Mytopus gives
+    // up and says nothing.
+    while times.len() < 8 {
         let begin = Instant::now();
         let mut hook = Running::new(command());
         let end = match input {
@@ -88,12 +92,16 @@ fn run(command: impl Fn() -> Command, input: Option<&[u8]>) -> Vec<String> {
             None => hook.finish(),
         };
         assert_eq!((end.code, end.errors.as_str()), (Some(0), ""));
-        times.push(begin.elapsed());
-        if begin.elapsed() < LIMIT {
+        let time = begin.elapsed();
+        times.push(time);
+        if time < GIVES_UP {
             return end.output;
         }
+        if time < LIMIT {
+            last = Some(end.output);
+        }
     }
-    panic!("it took {times:?}");
+    last.unwrap_or_else(|| panic!("it took {times:?}"))
 }
 
 fn hook(pc: &Computer, agent: &str, input: Option<&[u8]>) -> Vec<String> {

@@ -264,10 +264,8 @@ impl Worker {
         if settled || self.broken.contains_key(&Part::Agents) {
             self.careful(Part::Agents, Self::agents);
         }
-        if settled {
-            if self.failed == 0 {
-                self.copy_at = now;
-            }
+        if settled && self.failed == 0 {
+            self.copy_at = now;
         }
         if copy || now >= self.copy_at {
             self.careful(Part::Copy, Self::copy);
@@ -406,7 +404,9 @@ impl Worker {
     }
 
     fn chats(&mut self) {
+        let start = Instant::now();
         let _ = self.with(|app, brain| app.save_chats(brain, false));
-        self.chats_at = Instant::now() + CHATS_EVERY;
+        // Huge chats must not keep this computer busy all the time.
+        self.chats_at = Instant::now() + CHATS_EVERY.max(start.elapsed() * 10);
     }
 }

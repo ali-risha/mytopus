@@ -72,11 +72,46 @@ pub(crate) struct ChooseRequest {
     text: Option<String>,
 }
 
-/// Endings of files that a computer runs.
-const PROGRAMS: [&str; 17] = [
-    "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "exe", "com", "vbs", "js", "mjs", "ts", "py",
-    "rb", "pl", "php",
+/// Endings of files that a computer runs, or that make it run something.
+#[rustfmt::skip]
+const PROGRAMS: [&str; 71] = [
+    // Scripts
+    "sh", "bash", "zsh", "fish", "ksh", "csh", "nu", "command", "awk", "tcl", "lua", "pl", "pm", "php", "py", "pyw",
+    "pyz", "rb", "r", "js", "cjs", "mjs", "jsx", "ts", "cts", "mts", "tsx", "go", "swift", "java", "groovy", "kts",
+    "ipynb", "applescript", "scpt", "ps1", "psm1", "bat", "cmd", "vbs", "vbe", "vb", "jse", "wsf", "wsh", "hta",
+    // Programs and installers
+    "exe", "com", "scr", "pif", "cpl", "msi", "msix", "appx", "dll", "so", "dylib", "jar", "appimage", "deb", "rpm",
+    "pkg", "dmg", "app", "apk",
+    // Shortcuts and settings that start something
+    "lnk", "url", "desktop", "reg", "inf", "service",
 ];
+/// Files without an ending that are only there to be read. Any other could be a program.
+const TEXTS: [&str; 9] = [
+    "authors",
+    "changelog",
+    "copying",
+    "license",
+    "licence",
+    "notice",
+    "readme",
+    "todo",
+    "version",
+];
+
+fn may_run(path: &str) -> bool {
+    let path = Path::new(path);
+    let lower = |part: Option<&std::ffi::OsStr>| {
+        part.map(|p| p.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    // Windows ignores dots and spaces at the end.
+    let name = lower(path.file_name());
+    let name = Path::new(name.trim_end_matches(['.', ' ']));
+    match name.extension() {
+        Some(ending) => PROGRAMS.contains(&&*ending.to_string_lossy()),
+        None => !TEXTS.contains(&&*name.to_string_lossy()),
+    }
+}
 
 /// So many lines are in the whole list at most, however much somebody proposes.
 const MAX_LIST: usize = 60_000;
@@ -104,17 +139,8 @@ fn consequences(waiting: &Waiting) -> Vec<String> {
             Err(_) => vec!["Mytopus does not understand this connection.".into()],
         },
         Kind::Skill => {
-            let runs = |path: &&String| {
-                let ending = Path::new(path).extension().and_then(|e| e.to_str());
-                ending.is_some_and(|e| PROGRAMS.contains(&e.to_lowercase().as_str()))
-            };
-            let programs: Vec<&str> = waiting
-                .body
-                .files
-                .keys()
-                .filter(runs)
-                .map(String::as_str)
-                .collect();
+            let files = waiting.body.files.keys().map(String::as_str);
+            let programs: Vec<&str> = files.filter(|path| may_run(path)).collect();
             if programs.is_empty() {
                 return Vec::new();
             }
@@ -231,5 +257,37 @@ impl Inner {
             };
             Ok(store.choose(&Who::Person, &id, version.as_ref(), text)?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_that_a_computer_may_run() {
+        for path in [
+            "scripts/run.py",
+            "run.PS1",
+            "tool.cjs",
+            "a/b/helper",
+            "Makefile",
+            "x.hta",
+            "setup.lnk",
+            "notes.txt.exe",
+            "run.bat. ",
+            ".command",
+        ] {
+            assert!(may_run(path), "{path}");
+        }
+        for path in [
+            "LICENSE",
+            "docs/readme",
+            "table.csv",
+            "notes.md",
+            "a.sh/notes.txt",
+        ] {
+            assert!(!may_run(path), "{path}");
+        }
     }
 }

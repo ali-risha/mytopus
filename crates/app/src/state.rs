@@ -6,14 +6,21 @@ use std::path::Path;
 
 use mytopus_agents::Os;
 use mytopus_core::ids::DeviceId;
+use mytopus_core::state::Membership;
 use serde::{Deserialize, Serialize};
 
 use crate::brain::{Closed, check_member};
-use crate::config::{Config, Status, Theme};
+use crate::config::{Alarm, Config, KnownKeys, Status, Theme};
 use crate::error::{Answer, ApiError};
+use crate::kit::day;
 use crate::place::label;
 use crate::{Inner, hold};
 
+/// The id of the notice about damaged settings.
+const SETTINGS: &str = "settings";
+/// How the ids of notices about a new computer and a new recovery kit begin.
+const COMPUTER: &str = "computer:";
+const KIT: &str = "kit:";
 /// More problems with files than this are only counted.
 const MAX_FILES: usize = 5;
 
@@ -51,6 +58,14 @@ struct Notice {
     level: &'static str,
     message: String,
     hint: Option<String>,
+    /// It stays until the person says that they have seen it.
+    can_close: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseRequest {
+    id: String,
 }
 
 /// What the screens saw last. When something is different, the number rises.
@@ -83,6 +98,7 @@ fn notice(id: &str, level: &'static str, message: String, hint: Option<&str>) ->
         level,
         message,
         hint: hint.map(Into::into),
+        can_close: false,
     }
 }
 
@@ -98,19 +114,68 @@ fn stamp(path: &Path) -> String {
     )
 }
 
+/// Computers and a recovery kit that the person has not heard of on this computer.
+fn newcomers(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
+    let mut list = Vec::new();
+    for (id, member) in &now.members {
+        if member.cut.is_some() || known.computers.contains(id) {
+            continue;
+        }
+        let message = format!(
+            "“{}” was added to your brain on {}, and can read all of it.",
+            member.name,
+            day(member.added)
+        );
+        let hint = "If that was not you, remove it in the list of computers right away, make a \
+                    new recovery kit, and change the password of your storage.";
+        list.push(notice(
+            &format!("{COMPUTER}{id}"),
+            "warn",
+            message,
+            Some(hint),
+        ));
+    }
+    if now.recovery_id != known.kit {
+        let message = "A new recovery kit was made on another computer. Older kits don't work any \
+                       more.";
+        let hint = "If that was not you, remove the computers that you don't know, and make a new \
+                    recovery kit here right away.";
+        list.push(notice(
+            &format!("{KIT}{}", now.recovery_id),
+            "warn",
+            message.into(),
+            Some(hint),
+        ));
+    }
+    for one in &mut list {
+        one.can_close = true;
+    }
+    list
+}
+
 /// Everything the person should know, the worst first.
 fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String) -> Vec<Notice> {
     let mut list = Vec::new();
-    for name in &status.twice {
-        list.push(notice(
-            &format!("twice:{name}"),
-            "problem",
-            format!("The computer “{name}” seems to exist twice."),
-            Some(
+    for alarm in &status.alarms {
+        let (level, message, hint) = match alarm {
+            Alarm::Twice(name) => (
+                "problem",
+                format!("The computer “{name}” seems to exist twice."),
                 "This happens when the data folder of Mytopus was copied or restored from a \
                  backup. Remove this computer in the list of computers, then add it again.",
             ),
-        ));
+            Alarm::Refused => (
+                "warn",
+                "Somebody put changes into the storage that are not from your computers. Mytopus \
+                 ignored them."
+                    .into(),
+                "If you share this storage with somebody, change its password.",
+            ),
+        };
+        list.push(Notice {
+            can_close: true,
+            ..notice(&alarm.id(), level, message, Some(hint))
+        });
     }
     if status.no_key {
         list.push(notice(
@@ -126,14 +191,20 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
         ));
     }
     if config.was_reset {
-        list.push(notice(
-            "settings",
-            "problem",
-            "The settings of Mytopus on this computer were damaged, so they start from the \
-             beginning again. Your brain is not affected."
-                .into(),
-            Some("Choose the place for the encrypted copy again, and connect your agents again."),
-        ));
+        list.push(Notice {
+            can_close: true,
+            ..notice(
+                SETTINGS,
+                "problem",
+                "The settings of Mytopus on this computer were damaged, so they start from the \
+                 beginning again. Your brain is not affected."
+                    .into(),
+                Some(
+                    "Choose the place for the encrypted copy again, and connect your agents \
+                     again. If you want to approve things on each computer, switch that on again.",
+                ),
+            )
+        });
     }
     for part in &status.broken {
         let doing = part.doing();
@@ -169,16 +240,7 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
         let message = format!("{more} more files in the brain folder need your attention.");
         list.push(notice("files", "warn", message, None));
     }
-    if status.refused > 0 {
-        list.push(notice(
-            "refused",
-            "warn",
-            "Somebody put changes into the storage that are not from your computers. Mytopus \
-             ignored them."
-                .into(),
-            Some("If you share this storage with somebody, change its password."),
-        ));
-    }
+
     for (id, problem) in &status.agents {
         let mut one = from_problem(&format!("agent:{id}"), "warn", problem);
         one.message = format!("{}: {}", agent_name(id), one.message);
@@ -256,7 +318,17 @@ impl Inner {
                     problem: status.copy_problem.clone(),
                 };
                 let name = |id: &str| self.known.name(&config, id);
-                state.notices = notices(&config, &status, name);
+                let membership = &store.state().membership;
+                state.notices = match &config.known_keys {
+                    Some(known) => newcomers(known, membership),
+                    // The settings were damaged, and nobody knows any more what was in them.
+                    None => {
+                        let all = Some(KnownKeys::all_of(membership));
+                        Config::change(home, |config| config.known_keys = all)?;
+                        Vec::new()
+                    }
+                };
+                state.notices.extend(notices(&config, &status, name));
                 if store.state().newer {
                     state.notices.push(notice(
                         "newer",
@@ -284,6 +356,7 @@ impl Inner {
             }
             Err(Closed::Locked(e)) => Some(("locked", e)),
             Err(Closed::Newer(e)) => Some(("newer", e)),
+            Err(Closed::Damaged(e)) => Some(("damaged", e)),
             Err(Closed::Broken(e)) => return Err(e),
         };
         drop(access);
@@ -300,6 +373,24 @@ impl Inner {
         }
         state.revision = seen.revision;
         Ok(state)
+    }
+
+    /// The person has seen a notice. It comes back if it happens again.
+    pub(crate) fn notices_close(&self, request: CloseRequest) -> Answer<()> {
+        let home = &self.places.home;
+        let id_after = |start| request.id.strip_prefix(start).and_then(DeviceId::parse);
+        Config::change(home, |config| {
+            if request.id == SETTINGS {
+                config.was_reset = false;
+            }
+            if let Some(known) = &mut config.known_keys {
+                known.computers.extend(id_after(COMPUTER));
+                known.kit = id_after(KIT).unwrap_or_else(|| known.kit.clone());
+            }
+        })?;
+        Status::change(home, |status| {
+            status.alarms.retain(|alarm| alarm.id() != request.id);
+        })
     }
 
     pub(crate) fn settings_get(&self) -> Answer<Settings> {

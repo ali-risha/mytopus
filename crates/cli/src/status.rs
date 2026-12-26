@@ -16,8 +16,20 @@ pub fn run(app: &App) -> Answer<ExitCode> {
     })
 }
 
+/// Names of files and computers can hold signs that change colours, move the cursor or turn the
+/// direction of the text around. Then the terminal would show something else than what is there.
+pub fn for_terminal(text: &str) -> String {
+    let is_odd = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    text.chars()
+        .map(|c| if is_odd(c) { '\u{fffd}' } else { c })
+        .collect()
+}
+
 fn sentences(state: &Value) -> String {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let text = |value: &Value| for_terminal(value.as_str().unwrap_or_default());
     let mut lines = vec![format!("Mytopus {}", text(&state["version"]))];
     match state["phase"].as_str() {
         Some("ready") => lines.push(format!(
@@ -43,7 +55,7 @@ fn sentences(state: &Value) -> String {
     for problem in problems.into_iter().filter(|p| p["message"].is_string()) {
         lines.push(text(&problem["message"]));
         if let Some(hint) = problem["hint"].as_str() {
-            lines.push(format!("  {hint}"));
+            lines.push(format!("  {}", for_terminal(hint)));
         }
     }
     match state["waiting"].as_u64() {
@@ -68,6 +80,10 @@ mod tests {
         let expected = "Mytopus 0.1.0\nThis computer is “Laptop”.\nThe encrypted copy is kept here: OneDrive.\n\
                         No internet.\n  Wait.\nSomething else.\n2 things wait for your OK in the app.\n";
         assert_eq!(sentences(&state), expected);
+        // A computer with a strange name can't take over the terminal.
+        let odd = json!({"version": "0.1.0", "phase": "ready", "computer": {"name": "A\u{1b}[2J\u{202e}\nB"}});
+        let line = sentences(&odd).lines().nth(1).unwrap().to_owned();
+        assert_eq!(line, "This computer is “A\u{fffd}[2J\u{fffd}\u{fffd}B”.");
         let new = json!({"version": "0.1.0", "phase": "new", "copy": {"on": false}, "notices": [], "waiting": 0});
         assert_eq!(sentences(&new).lines().count(), 2);
     }

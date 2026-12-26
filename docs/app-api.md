@@ -52,28 +52,36 @@ The brain is encrypted anyway, but others in that network can read the password 
 | Method | Request | Answer |
 |---|---|---|
 | `state` | `{}` | see below |
+| `notices.close` | `{"id"}` | `{}`, the person has seen this notice |
 | `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
-| `setup.create` | `{"computer_name"}` | `{"kit": Kit}` |
-| `setup.recover` | `{"key", "place": Place, "secret"?, "computer_name"}` | `{}` |
-| `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name"}` | `{}` |
+| `setup.create` | `{"computer_name", "put_aside"?: bool}` | `{"kit": Kit}` |
+| `setup.recover` | `{"key", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
+| `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
 | `setup.join_status` | `{}` | `{"state": "waiting" or "ready" or "refused" or "expired"}` |
 
 `state` answers:
 
 ```
 {"version": "0.1.0", "os": "windows" | "mac" | "linux",
- "phase": "new" | "ready" | "removed" | "locked" | "newer",
+ "phase": "new" | "ready" | "removed" | "locked" | "damaged" | "newer",
  "revision": 12,
  "computer": {"id", "name"} | null,
  "waiting": 3,
  "kit_saved": bool,
  "copy": {"on": bool, "label": "OneDrive" | null, "last": time | null, "busy": bool,
           "problem": {"code", "message", "hint"} | null},
- "notices": [{"id", "level": "info" | "warn" | "problem", "message", "hint": "..." | null}]}
+ "notices": [{"id", "level": "info" | "warn" | "problem", "message", "hint": "..." | null, "can_close": bool}]}
 ```
 
-`phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `locked` the keychain can't be
-opened right now, `newer` a newer Mytopus is needed. `kit_saved` is false until `recovery.confirm` was successful once.
+`phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `locked` its key can't be read
+from the keychain right now, `damaged` the files of the brain on this computer can't be read any more, `newer` a newer
+Mytopus is needed. `kit_saved` is false until `recovery.confirm` was successful once. A notice with `can_close` stays
+until `notices.close`. All others go away by themselves.
+
+In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
+computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
+stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if
+it fails, everything stays as it was. `put_aside` never replaces a brain that works.
 
 ## Memory
 

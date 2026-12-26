@@ -18,6 +18,8 @@ pub(crate) enum Closed {
     Locked(ApiError),
     /// A newer Mytopus wrote it.
     Newer(ApiError),
+    /// Its files on this computer are damaged. Trying again does not help.
+    Damaged(ApiError),
     Broken(ApiError),
 }
 
@@ -25,7 +27,7 @@ impl From<Closed> for ApiError {
     fn from(closed: Closed) -> Self {
         match closed {
             Closed::New => StoreError::Missing.into(),
-            Closed::Locked(e) | Closed::Newer(e) | Closed::Broken(e) => e,
+            Closed::Locked(e) | Closed::Newer(e) | Closed::Damaged(e) | Closed::Broken(e) => e,
         }
     }
 }
@@ -40,14 +42,21 @@ impl From<ApiError> for Closed {
     }
 }
 
+impl From<StoreError> for Closed {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Damaged(_) | StoreError::WrongKey => Self::Damaged(error.into()),
+            other => ApiError::from(other).into(),
+        }
+    }
+}
+
 impl From<SetupError> for Closed {
     fn from(error: SetupError) -> Self {
-        let is_locked = matches!(error, SetupError::Keychain(_) | SetupError::KeyMissing);
-        let error = ApiError::from(error);
-        if is_locked {
-            Self::Locked(error)
-        } else {
-            error.into()
+        match error {
+            SetupError::Store(e) => e.into(),
+            SetupError::Keychain(_) | SetupError::KeyMissing => Self::Locked(error.into()),
+            other => ApiError::from(other).into(),
         }
     }
 }
@@ -91,7 +100,7 @@ impl Access {
         self.slot = match self.slot.take().filter(|slot| slot.device == device) {
             Some(mut slot) => {
                 let Opened { store, ring } = &mut slot.opened;
-                store.refresh().map_err(ApiError::from)?;
+                store.refresh()?;
                 ring.refresh(store.key())
                     .map_err(|e| ApiError::file(&self.home, &e))?;
                 Some(slot)

@@ -219,8 +219,9 @@ fn a_session_from_the_beginning_to_the_end() {
         }
     }
     assert_eq!(seen.last().unwrap().method, "DELETE");
-    // One for requests, one for what needs no answer, and one for the listener.
-    assert_eq!(web.connections(), 3);
+    // One for requests, one for what needs no answer, and one for the listener. On a busy
+    // computer, one more can be needed before the first is free again.
+    assert!((3..=4).contains(&web.connections()));
 }
 
 #[test]

@@ -2,7 +2,9 @@
 
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use mytopus_agents::Os;
 use mytopus_core::files;
@@ -11,17 +13,22 @@ use mytopus_core::keys::PairCode;
 use mytopus_core::pairing::{Joining, Step};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{self, SetupError};
-use mytopus_core::store::{Store, StoreError, now_ms};
+use mytopus_core::store::{Lock, StoreError, lock, now_ms};
 use mytopus_storage::Place;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::brain::is_member;
-use crate::config::{Config, Status};
+use crate::brain::{Closed, is_member};
+use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{Kit, NewKit, NewKitAnswer, read_key};
 use crate::place::{self, Shown, Suggestion, suggestions};
 use crate::{Inner, hold};
+
+/// How long to wait for another program that sets up a brain.
+const SETUP_WAIT: Duration = Duration::from_secs(5);
+/// The files that make a brain on this computer.
+const PARTS: [&str; 3] = ["vault", "device.json", "checkout.json"];
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Look {
@@ -43,6 +50,9 @@ struct ShownAgent {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRequest {
     computer_name: String,
+    /// The brain that is here can't be opened, and the person wants to go on without it.
+    #[serde(default)]
+    put_aside: bool,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +63,8 @@ pub(crate) struct RecoverRequest {
     #[serde(default)]
     secret: Option<Zeroizing<String>>,
     computer_name: String,
+    #[serde(default)]
+    put_aside: bool,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +75,8 @@ pub(crate) struct JoinRequest {
     #[serde(default)]
     secret: Option<Zeroizing<String>>,
     computer_name: String,
+    #[serde(default)]
+    put_aside: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +90,7 @@ pub(crate) struct Join {
     place: Place,
     secret: Option<Zeroizing<String>>,
     remote: Box<dyn Remote>,
+    put_aside: bool,
     /// How it ended, if it did.
     end: Option<&'static str>,
 }
@@ -123,34 +138,72 @@ impl Inner {
         })
     }
 
-    /// Make room for a brain. If this computer was removed from its old one, what is left of it
-    /// is put aside. In any other case an existing brain is never touched.
-    fn prepare(&self) -> Answer<()> {
+    /// Whether a brain may be set up here. If this computer was removed from its old one, or if
+    /// the old one can't be opened and the person wants to go on without it, then it may. In any
+    /// other case an existing brain is never touched.
+    fn may_set_up(&self, put_aside: bool) -> Answer<()> {
+        match hold(&self.brain).open() {
+            Ok((opened, _)) if is_member(&opened.store) => Err(StoreError::Exists.into()),
+            Ok(_) | Err(Closed::New) => Ok(()),
+            Err(Closed::Locked(_) | Closed::Damaged(_)) if put_aside => Ok(()),
+            Err(closed) => Err(closed.into()),
+        }
+    }
+
+    /// Only one program at a time may set up a brain.
+    fn hold_setup(&self, wait: Duration) -> Answer<Lock> {
+        Ok(lock(&self.places.home.join("setup.lock"), wait)?)
+    }
+
+    /// A new brain is made in a folder of its own. What is there now stays as it is until the new
+    /// one is complete.
+    fn room(&self) -> Answer<PathBuf> {
+        let room = self.places.home.join("setting-up");
+        let failed = |e: io::Error| ApiError::file(&room, &e);
+        match fs::remove_dir_all(&room) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(e)),
+            _ => {}
+        }
+        files::private_dir(&room).map_err(failed)?;
+        Ok(room)
+    }
+
+    /// The new brain takes the place of the old one, which is put aside.
+    fn move_in(&self, room: &Path) -> Answer<()> {
         let home = &self.places.home;
-        if !Store::exists(home) {
-            return Ok(());
-        }
         let mut access = hold(&self.brain);
-        let (opened, _) = access.open()?;
-        if is_member(&opened.store) {
-            return Err(StoreError::Exists.into());
-        }
         access.close();
-        let aside = home.join(format!("removed-{}", now_ms()));
-        let failed = |e: io::Error| {
+        let aside = home.join(format!("old-{}", now_ms()));
+        let mut moved = Vec::new();
+        let result = (|| {
+            if PARTS.iter().any(|name| home.join(name).exists()) {
+                files::private_dir(&aside)?;
+            }
+            // The key and the changes of different brains are never there together, and only the
+            // changes make the brain exist.
+            let old = PARTS.map(|name| (home.join(name), aside.join(name)));
+            let new = ["device.json", "vault"].map(|name| (room.join(name), home.join(name)));
+            for (from, to) in old.into_iter().chain(new) {
+                if from.exists() {
+                    rename_soon(&from, &to)?;
+                    moved.push((from, to));
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for (from, to) in moved.iter().rev() {
+                let _ = fs::rename(to, from);
+            }
+            let _ = fs::remove_dir(&aside);
+        }
+        let _ = fs::remove_dir_all(room);
+        result.map_err(|e: io::Error| {
             ApiError::file(home, &e).hint(
                 "Close the AI agents that are running, because they may still use the old brain. \
                  Then try again.",
             )
-        };
-        files::private_dir(&aside).map_err(failed)?;
-        for name in ["vault", "device.json", "checkout.json"] {
-            match fs::rename(home.join(name), aside.join(name)) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(e)),
-                _ => {}
-            }
-        }
-        Ok(())
+        })
     }
 
     /// Start with the settings of a new brain. How the app looks stays as it is.
@@ -160,7 +213,12 @@ impl Inner {
         kit_saved: bool,
     ) -> Answer<()> {
         let home = &self.places.home;
-        hold(&self.brain).close();
+        // Whoever is there now is no news for the person.
+        let mut access = hold(&self.brain);
+        access.close();
+        let now = access.open().ok();
+        let known_keys = now.map(|(brain, _)| KnownKeys::all_of(&brain.store.state().membership));
+        drop(access);
         let (place, name) = match copy {
             Some((place, secret)) => (Some(place), self.keep_secret(secret)?),
             None => (None, None),
@@ -170,6 +228,7 @@ impl Inner {
                 place,
                 place_secret: name,
                 kit_saved,
+                known_keys,
                 theme: config.theme,
                 language: config.language.clone(),
                 ..Config::default()
@@ -182,11 +241,13 @@ impl Inner {
 
     pub(crate) fn setup_create(&self, request: CreateRequest) -> Answer<NewKitAnswer> {
         needs_name(&request.computer_name)?;
-        self.prepare()?;
-        let home = &self.places.home;
-        let keychain = keychain::open(home)?;
-        let (opened, key) = setup::create(home, &*keychain, &request.computer_name)?;
+        let _lock = self.hold_setup(SETUP_WAIT)?;
+        self.may_set_up(request.put_aside)?;
+        let room = self.room()?;
+        let keychain = keychain::open(&self.places.home)?;
+        let (opened, key) = setup::create(&room, &*keychain, &request.computer_name)?;
         drop(opened);
+        self.move_in(&room)?;
         self.begin(None, false)?;
         let kit = Kit::of(&key, &setup::clean_computer_name(&request.computer_name));
         *hold(&self.kit) = Some(NewKit::first(key));
@@ -198,11 +259,14 @@ impl Inner {
         let key = read_key(&request.key)?;
         let home = &self.places.home;
         let place = place::settle(request.place, &self.places)?;
+        let _lock = self.hold_setup(SETUP_WAIT)?;
+        self.may_set_up(request.put_aside)?;
         let remote = open_existing(&place, request.secret.clone(), home)?;
-        self.prepare()?;
+        let room = self.room()?;
         let keychain = keychain::open(home)?;
-        let opened = setup::recover(home, &*keychain, &*remote, &key, &request.computer_name)?;
+        let opened = setup::recover(&room, &*keychain, &*remote, &key, &request.computer_name)?;
         drop(opened);
+        self.move_in(&room)?;
         self.begin(Some((place, request.secret)), true)
     }
 
@@ -217,13 +281,14 @@ impl Inner {
         })?;
         let home = &self.places.home;
         let place = place::settle(request.place, &self.places)?;
+        self.may_set_up(request.put_aside)?;
         let remote = open_existing(&place, request.secret.clone(), home)?;
-        self.prepare()?;
         *hold(&self.joining) = Some(Join {
             joining: Joining::new(code, &request.computer_name),
             place,
             secret: request.secret,
             remote,
+            put_aside: request.put_aside,
             end: None,
         });
         Ok(())
@@ -244,12 +309,19 @@ impl Inner {
         if let Some(state) = join.end {
             return Ok(JoinState { state });
         }
-        let home = &self.places.home;
-        let keychain = keychain::open(home)?;
-        let state = match join.joining.step(home, &*keychain, &*join.remote)? {
+        let _lock = match self.hold_setup(Duration::ZERO) {
+            Err(e) if e.code == Code::Busy => return Ok(JoinState { state: "waiting" }),
+            other => other?,
+        };
+        // Maybe it was set up in another way in the meantime.
+        self.may_set_up(join.put_aside)?;
+        let room = self.room()?;
+        let keychain = keychain::open(&self.places.home)?;
+        let state = match join.joining.step(&room, &*keychain, &*join.remote)? {
             Step::Waiting => return Ok(JoinState { state: "waiting" }),
             Step::Done(opened) => {
                 drop(opened);
+                self.move_in(&room)?;
                 self.begin(Some((join.place.clone(), join.secret.take())), true)?;
                 "ready"
             }
@@ -258,6 +330,20 @@ impl Inner {
         };
         join.end = Some(state);
         Ok(JoinState { state })
+    }
+}
+
+/// Rename something that another program may be reading just now.
+fn rename_soon(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => return other,
+        }
     }
 }
 

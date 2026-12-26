@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mytopus_core::files;
+use mytopus_core::ids::DeviceId;
+use mytopus_core::state::Membership;
 use mytopus_core::store::lock;
 use mytopus_storage::Place;
 use serde::de::DeserializeOwned;
@@ -57,6 +59,24 @@ impl Default for Options {
     }
 }
 
+/// Who can open the brain, as far as the person knows. Everybody else gives a notice, because it
+/// could be somebody who has stolen a computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownKeys {
+    pub computers: BTreeSet<DeviceId>,
+    /// The recovery kit.
+    pub kit: DeviceId,
+}
+
+impl KnownKeys {
+    pub(crate) fn all_of(now: &Membership) -> Self {
+        Self {
+            computers: now.members.keys().cloned().collect(),
+            kit: now.recovery_id.clone(),
+        }
+    }
+}
+
 /// `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +95,8 @@ pub struct Config {
     pub approve_on_each_computer: bool,
     /// The person has shown that they saved the recovery kit.
     pub kit_saved: bool,
+    /// Missing only until somebody looks at the brain for the first time.
+    pub known_keys: Option<KnownKeys>,
     /// The file was damaged, and the settings started again from the beginning.
     pub was_reset: bool,
 }
@@ -91,6 +113,7 @@ impl Default for Config {
             language: "en".into(),
             approve_on_each_computer: false,
             kit_saved: false,
+            known_keys: None,
             was_reset: false,
         }
     }
@@ -101,6 +124,26 @@ impl Default for Config {
 pub struct FileProblem {
     pub path: String,
     pub message: String,
+}
+
+/// Something in the storage that the person has to know, even if it is gone a minute later.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alarm {
+    /// The computer with this name exists twice.
+    Twice(String),
+    /// There were records that are not from the person's computers.
+    Refused,
+}
+
+impl Alarm {
+    /// The id of its notice.
+    pub fn id(&self) -> String {
+        match self {
+            Self::Twice(name) => format!("twice:{name}"),
+            Self::Refused => "refused".into(),
+        }
+    }
 }
 
 /// `status.json`.
@@ -114,10 +157,12 @@ pub struct Status {
     pub copy_problem: Option<ApiError>,
     /// Names of computers whose changes have not arrived completely.
     pub missing: Vec<String>,
-    /// Names of computers that exist twice.
+    /// Names of computers that existed twice when the storage was last looked at.
     pub twice: Vec<String>,
-    /// Foreign records in the storage, which were ignored.
+    /// Foreign records that were ignored then.
     pub refused: usize,
+    /// Warnings about both. They stay until the person has seen them.
+    pub alarms: BTreeSet<Alarm>,
     /// This computer can't read the newest changes.
     pub no_key: bool,
     pub folder_problem: Option<ApiError>,
@@ -233,6 +278,18 @@ fn starts_with_any_case(folder: &Path, known: &Path) -> bool {
 }
 
 impl Status {
+    /// What was found in the storage. Only what is worse than the last time gives a warning, so
+    /// that one the person has closed does not come back at once.
+    pub fn found(&mut self, twice: Vec<String>, refused: usize) {
+        let new = twice.iter().filter(|name| !self.twice.contains(name));
+        self.alarms.extend(new.cloned().map(Alarm::Twice));
+        if refused > self.refused {
+            self.alarms.insert(Alarm::Refused);
+        }
+        self.twice = twice;
+        self.refused = refused;
+    }
+
     pub fn load(home: &Path) -> Answer<Self> {
         load(home)
     }
@@ -272,6 +329,23 @@ mod tests {
         assert!(config.was_reset && config.language == "ar");
         let aside = std::fs::read_to_string(dir.path().join("config.damaged.json")).unwrap();
         assert_eq!(aside, "{\"theme\": \"dar");
+    }
+
+    #[test]
+    fn warnings_stay_until_they_are_closed() {
+        let mut status = Status::default();
+        status.found(vec!["Desk".into()], 2);
+        status.found(vec![], 0);
+        let ids: Vec<String> = status.alarms.iter().map(Alarm::id).collect();
+        assert_eq!(ids, ["twice:Desk", "refused"]);
+        status.found(vec![], 2);
+        status.alarms.clear();
+        status.found(vec![], 2);
+        assert!(status.alarms.is_empty(), "the person knows that already");
+        status.found(vec![], 3);
+        assert_eq!(status.alarms.len(), 1);
+        let text = serde_json::to_string(&status).unwrap();
+        assert_eq!(serde_json::from_str::<Status>(&text).unwrap(), status);
     }
 
     #[test]

@@ -28,6 +28,10 @@ CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 CLOSED = {
     "locked": ("The keychain of this computer can't be used right now: it is locked.", "Unlock it or restart the computer, then try again."),
     "removed": ("This computer was removed from the brain.", "To use it here again, add this computer from another one."),
+    "damaged": (
+        "The brain on this computer is damaged. This file can't be read: C:\\Users\\sam\\.mytopus\\vault\\genesis.json.",
+        "Your other computers and the encrypted copy are not affected. You can set up this computer again from there.",
+    ),
     "newer": ("The brain was changed by a newer Mytopus. Please update Mytopus on this computer.", None),
 }
 
@@ -140,7 +144,7 @@ class Program:
         self.revision = 1
         self.computer = {"id": "computer-1", "name": "Laptop"}
         self.kit_saved = True
-        self.before_setup = {name for name in METHODS if name in ("state", "copy.check", "agents.disconnect_all") or name.startswith(("setup.", "settings."))}
+        self.before_setup = {name for name in METHODS if name in ("state", "notices.close", "copy.check", "agents.disconnect_all") or name.startswith(("setup.", "settings."))}
         self.notices = []
         self.brain_folder = "C:\\Users\\sam\\Mytopus"
         self.data_folder = "C:\\Users\\sam\\.mytopus"
@@ -322,7 +326,7 @@ class Program:
         notices = self.notices
         if not is_open:
             message, hint = CLOSED.get(self.phase, (None, None))
-            notices = [{"id": self.phase, "level": "problem", "message": message, "hint": hint}] if message else []
+            notices = [{"id": self.phase, "level": "problem", "message": message, "hint": hint, "can_close": False}] if message else []
         has_place = is_open and self.place is not None
         return {
             "version": self.version,
@@ -342,6 +346,10 @@ class Program:
             "notices": notices,
         }
 
+    def do_notices_close(self, id):
+        self.notices = [notice for notice in self.notices if notice["id"] != id or not notice["can_close"]]
+        self.revision += 1
+
     def do_setup_look(self):
         known = [a for a in self.agents if not (a["connected"] and a["options"] is None)]
         return {
@@ -360,9 +368,14 @@ class Program:
         self.computer = {"id": "computer-1", "name": computer_name}
         self.computers[0]["name"] = computer_name
 
-    def do_setup_create(self, computer_name):
+    def may_set_up(self, put_aside):
         if self.phase == "ready":
             raise Problem("exists", "There is already a brain on this computer.")
+        if self.phase == "newer" or (self.phase in ("locked", "damaged") and not put_aside):
+            raise Problem("internal", *CLOSED[self.phase])
+
+    def do_setup_create(self, computer_name, put_aside=False):
+        self.may_set_up(put_aside)
         self.start(computer_name)
         self.kit_saved = False
         self.next_key = self.key
@@ -380,8 +393,9 @@ class Program:
             raise Problem("wrong", "This recovery key has a typing mistake in it.", "Compare every group with your recovery kit, or paste the whole key.")
         return KEY_START + rest
 
-    def do_setup_recover(self, key, place, computer_name, secret=None):
+    def do_setup_recover(self, key, place, computer_name, secret=None, put_aside=False):
         read = self.read_key(key)
+        self.may_set_up(put_aside)
         self.need_brain(place, secret)
         if read != self.key:
             raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
@@ -389,10 +403,11 @@ class Program:
         self.kit_saved = True
         self.use_place(place)
 
-    def do_setup_join_start(self, code, place, computer_name, secret=None):
+    def do_setup_join_start(self, code, place, computer_name, secret=None, put_aside=False):
         letters = "".join(c for c in code.upper() if c.isalnum())
         if len(letters) != 25 or any(c not in CODE_LETTERS for c in letters):
             raise Problem("wrong", "This code is not complete or has a typing mistake.", "A code has 25 letters and digits. Compare it with the other computer.")
+        self.may_set_up(put_aside)
         self.need_brain(place, secret)
         self.joining = (computer_name, place)
         self.join_left = list(self.join_answers)

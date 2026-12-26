@@ -273,6 +273,12 @@ pub(crate) fn settle(shown: Shown, places: &Places) -> Answer<Place> {
     })
 }
 
+/// Whether everybody on the way can read along. An address without a beginning means `https`.
+fn is_open(url: &str) -> bool {
+    let url = url.trim_start().to_ascii_lowercase();
+    url.starts_with("http://")
+}
+
 /// Whether two places are the same one, so that a password for the first fits the second.
 pub(crate) fn same_login(a: &Place, b: &Place) -> bool {
     match (a, b) {
@@ -283,7 +289,7 @@ pub(crate) fn same_login(a: &Place, b: &Place) -> bool {
             Place::WebDav {
                 url: b, user: v, ..
             },
-        ) => host(a) == host(b) && a.starts_with("https") == b.starts_with("https") && u == v,
+        ) => host(a) == host(b) && is_open(a) == is_open(b) && u == v,
         (
             Place::S3 {
                 endpoint: a,
@@ -295,7 +301,7 @@ pub(crate) fn same_login(a: &Place, b: &Place) -> bool {
                 access_key_id: l,
                 ..
             },
-        ) => host(a) == host(b) && k == l,
+        ) => host(a) == host(b) && is_open(a) == is_open(b) && k == l,
         _ => false,
     }
 }
