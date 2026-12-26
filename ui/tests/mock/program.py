@@ -1227,6 +1227,8 @@ class Program:
 
     def do_recovery_test(self, key):
         if self.read_key(key) != self.key:
+            if self.place and self.kit_problem:  # it could be too new for this computer
+                raise Problem(**self.kit_problem)
             return {"works": False, "copy": "off", "problem": None}
         copy = "off" if self.place is None else "failed" if self.kit_problem else "works"
         return {"works": True, "copy": copy, "problem": self.kit_problem if copy == "failed" else None}

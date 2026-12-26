@@ -68,6 +68,21 @@ impl ApiError {
         }
     }
 
+    /// Others have a key that this computer did not get. So it does not know what they have done.
+    pub(crate) fn locked_out() -> Self {
+        Self::new(
+            Code::Changed,
+            "This computer can't read the newest changes. It may have been removed from another \
+             computer.",
+        )
+        .hint(
+            "Open Mytopus on your other computers. If this one still belongs to your brain, they \
+             give it the missing key by themselves. If this message comes on all of them, a \
+             computer that was removed still writes to your storage. If that is not you, change \
+             the password of the storage.",
+        )
+    }
+
     #[must_use]
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());

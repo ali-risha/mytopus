@@ -98,6 +98,10 @@ pub struct Report {
     pub no_key: bool,
     /// Files that can't be opened.
     pub unreadable: usize,
+    /// The same number if others have a key that this computer did not get, otherwise zero. Whoever
+    /// made it had not heard of this computer. Then one that has both gives it the key soon. Or this
+    /// computer was removed, and was away for so long that it can't read that either.
+    pub locked: usize,
     /// Texts and files of known changes that have not arrived, or that are damaged on this computer
     /// and not in the storage either.
     pub missing_contents: usize,
@@ -368,6 +372,7 @@ fn run(
             }
             None => run.report.no_key = true,
         }
+        run.look_for_locked();
     } else if run.store.state().membership.is_out(run.store.me()) {
         run.report.removed = true;
         run.send_last_news()?;
@@ -1073,6 +1078,17 @@ impl<'a> Run<'a> {
             }
         }
         self.save_notes()
+    }
+
+    /// See [`Report::locked`]. What was wrapped for those who are out is deleted by now. So a computer
+    /// that this one has removed, and that goes on because it has not heard of it, is no reason.
+    fn look_for_locked(&mut self) {
+        let is_unknown = |name: &String| {
+            parse_wrapped_name(name).is_some_and(|(key, _)| self.ring.get(&key).is_none())
+        };
+        if self.keys.keys().any(is_unknown) {
+            self.report.locked = self.notes.bad.len();
+        }
     }
 
     /// The keys of the brain, as far as this computer knows them. What is in a pack with another key

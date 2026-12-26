@@ -260,7 +260,7 @@ impl Inner {
         let key = read_key(&request.key)?;
         let (works, config, vault, newest, reached) = self.own_brain(|brain| {
             // Perhaps this kit was made on another computer, or it was replaced there.
-            let reached = self.catch_up(brain);
+            let reached = self.catch_up(brain).and_then(|()| self.check_locked());
             brain.store.refresh()?;
             let store = &*brain.store;
             let newest = brain.ring.current(&store.state().membership);
@@ -272,12 +272,18 @@ impl Inner {
                 reached,
             ))
         })?;
-        if !works || config.place.is_none() {
-            return Ok(TestAnswer {
-                works,
-                copy: "off",
-                problem: None,
-            });
+        let without_copy = TestAnswer {
+            works,
+            copy: "off",
+            problem: None,
+        };
+        if !works {
+            // Without the newest changes, it could also be a kit that is too new for this computer.
+            // The person must not throw it away.
+            return reached.map(|()| without_copy);
+        }
+        if config.place.is_none() {
+            return Ok(without_copy);
         }
         let opened = match (reached, newest) {
             (Err(problem), _) => Err(problem),

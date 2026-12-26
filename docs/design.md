@@ -430,10 +430,16 @@ one is not.
   who has them ever comes back.
 - A removal is sent with the newest key from before it. So whoever is removed normally hears of it, and can read nothing
   that comes later. There are two exceptions. Whoever loses a quarrel may not hear of the decision. And a computer that
-  was away for very long may not have the key for that file. It only says that it can't read the newest changes.
+  was away for very long may not have the key for that file.
 - Only a device that has a vault key can give it to others. So a device that the maker of the newest key had not heard
-  of gets that key when another one that has it syncs the next time. Until then it says that it can't read the newest
-  changes. If it has no clean key at all, it makes a new one for its own changes.
+  of gets that key when another one that has it syncs the next time. If it has no clean key at all, it makes a new one
+  for its own changes.
+- In all these cases, there are files that a device can't open, and wrapped keys for others that it does not have. After
+  half an hour, it tells the person that it can't read the newest changes and may have been removed. It goes on, and it
+  can be set up again as if it knew that it is out. It says of no recovery kit that it works or that it is an old one.
+  If the person makes a new kit there, it advises to keep the one from before. Keys for somebody who is out as far as it
+  knows are no reason. Otherwise the others would say the same as soon as a removed computer goes on that has not heard
+  of it.
 - The wrapped keys of somebody who is out are deleted from the storage, but not if it is contested.
 - Names of devices are cleaned when the members are worked out, because whoever signs them can write anything.
 

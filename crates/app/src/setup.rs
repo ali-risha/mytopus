@@ -342,15 +342,17 @@ impl Inner {
         })
     }
 
-    /// Whether a brain may be set up here. If this computer was removed from its old one, or if
-    /// there is a copy of it somewhere, or if the old one can't be opened and the person wants to go
-    /// on without it, then it may. In any other case an existing brain is never touched.
+    /// Whether a brain may be set up here. If this computer was removed from its old one, or most
+    /// likely was and can't read that, or if there is a copy of it somewhere, or if the old one can't
+    /// be opened and the person wants to go on without it, then it may. In any other case an existing
+    /// brain is never touched.
     fn may_set_up(&self, put_aside: bool) -> Answer<()> {
         match hold(&self.brain).open() {
-            Ok((opened, _))
-                if check_member(&opened.store).is_ok()
-                    && !Status::load(&self.places.home)?.is_copied =>
-            {
+            Ok((opened, _)) if check_member(&opened.store).is_ok() => {
+                let status = Status::load(&self.places.home)?;
+                if status.is_copied || status.locked.is_overdue(status.copy_tried) {
+                    return Ok(());
+                }
                 Err(StoreError::Exists.into())
             }
             Ok(_) | Err(Closed::New) => Ok(()),

@@ -124,6 +124,10 @@ can't exchange anything any more. Normal use takes many years to get there.
 `lost` says that texts or files are damaged or missing on this computer and in the copy. It comes only when they were
 nowhere for half an hour, because a cloud drive can bring them later than the change that they belong to.
 
+`no-key` says that this computer can't read the newest changes, because the others have a key that it did not get. Either
+it gets that key as soon as one of them is on, or it was removed while it was away for very long, and can't read that
+either. This also comes only after half an hour. The computer can then be set up again, like one that exists twice.
+
 In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
 stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if
@@ -272,7 +276,9 @@ example in two areas, because nobody can say which of them the password is for.
 
 The test of a kit has four results. `works` is false if it is not the kit of this brain. Otherwise `copy` says whether it
 could bring the memory back: `works` it has just opened the copy, `off` there is no copy, so the kit alone brings nothing
-back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why.
+back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why. If the kit
+is not the one that this computer knows, and the copy can't be reached or its newest changes can't be read, the answer is
+that error and not `works: false`. The kit could be a newer one.
 
 `Computer` is `{"id", "name", "this": bool, "added": time, "added_by": Doer or null, "last_seen": time or null, "removed":
 bool, "removed_by": Doer or null, "contested": bool}`. `added_by` is null for the computer that began the brain. `removed`
@@ -287,8 +293,9 @@ from here: `this` computer, or only the recovery `kit` because this computer is 
 needs its `key`. With null, only a new brain helps.
 
 `computers.remove` and `recovery.confirm` first ask the encrypted copy for what has happened elsewhere, and then tell it at
-once. If it can't be reached, they fail with `offline`, `busy` or another error, and nothing has changed. `told` is only
-false if the copy was gone right after the change. Then the change is only known here for now, and Mytopus goes on trying.
+once. If it can't be reached, they fail with `offline`, `busy` or another error, and nothing has changed. `told` is false
+if the copy was gone right after the change. Then the change is only known here for now, and Mytopus goes on trying. It is
+also false if this computer can't read the newest changes. Then nobody knows whether the change counts for the others.
 The person must not shut out themself: a `since` before this computer was let in, or before the kit was made with which they
 do it, is the error `not_allowed`.
 

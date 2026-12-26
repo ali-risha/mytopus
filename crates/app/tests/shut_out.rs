@@ -590,7 +590,10 @@ fn nothing_changes_while_the_storage_is_away() {
         assert!(refused.hint.unwrap().starts_with("Nothing was changed, "));
     }
     assert_eq!(desk.names(), ["Desk", "Laptop", "Mini"]);
-    assert!(fits(desk, key) && !fits(desk, &new));
+    assert!(fits(desk, key));
+    // Another computer could have made this one.
+    let refused = desk.fail("recovery.test", json!({"key": new}));
+    assert_eq!(refused.code, Code::Offline);
 
     // Both work when it is there again, and the others don't have to wait for the next round.
     fs::rename(&away, here).unwrap();
@@ -758,4 +761,103 @@ fn a_new_brain_ends_a_quarrel_as_well() {
     assert_eq!(desk.titles(), ["Milk", "Tea"]);
     let old_place = desk.fail("copy.set", json!({"place": place}));
     assert_eq!(old_place.code, Code::OtherBrain);
+}
+
+/// Makes it look as if this had been noticed an hour earlier.
+fn an_hour_later(on: &Computer, what: &str) {
+    let file = on.dir.path().join("home/status.json");
+    let mut status: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let since = status[what]["since"].as_i64().unwrap();
+    status[what]["since"] = json!(since - 60 * 60 * 1000);
+    fs::write(&file, status.to_string()).unwrap();
+}
+
+/// Whether this computer says that it can't read the newest changes.
+fn says_so(of: &Computer) -> bool {
+    of.notices().contains(&"no-key".to_owned())
+}
+
+/// The laptop was in a drawer while the others got new keys and removed it. So it can't read that it
+/// was removed. But it must not look as if everything was fine, above all not when the person makes
+/// or tests a recovery kit there.
+#[test]
+fn a_computer_that_can_not_hear_of_its_removal_says_so() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        mini,
+        place,
+        ..
+    } = &three;
+    new_kit(desk);
+    let kit = new_kit(desk);
+    remove(desk, "Laptop");
+    desk.save("fact", "Later", "The laptop can't read this.");
+    laptop.save("fact", "Journey", "The hotel has a garden.");
+    talk(&[desk, mini, laptop]);
+    assert_eq!(
+        (phase(laptop), phase(desk)),
+        (json!("ready"), json!("ready"))
+    );
+    assert_eq!(laptop.titles(), ["Journey", "Tea"]);
+    assert!(!says_so(laptop), "a cloud drive could still be copying");
+
+    // The laptop does not know this kit. That does not mean that it is an old one.
+    let refused = laptop.fail("recovery.test", json!({"key": kit}));
+    assert_eq!(refused.code, Code::Changed);
+    assert!(
+        refused
+            .message
+            .starts_with("This computer can't read the newest changes.")
+    );
+    // Its own one opens nothing of what the others write now.
+    let key = laptop.ask("recovery.new", json!({}))["kit"]["key"].clone();
+    let text = key.as_str().unwrap();
+    let confirm = json!({"typed": &text[text.len() - 6..]});
+    assert_eq!(
+        laptop.ask("recovery.confirm", confirm),
+        json!({"told": false})
+    );
+    let tested = laptop.ask("recovery.test", json!({"key": key}));
+    assert_eq!(
+        (&tested["works"], &tested["copy"]),
+        (&json!(true), &json!("failed"))
+    );
+    assert_eq!(tested["problem"]["message"], refused.message);
+
+    an_hour_later(laptop, "locked");
+    laptop.app.work_once();
+    assert!(says_so(laptop));
+    laptop.ask("notices.close", json!({"id": "no-key"}));
+    laptop.app.work_once();
+    assert!(!says_so(laptop), "the person knows it");
+    // Something else arrives that it can't read either.
+    desk.save("fact", "Even later", "Neither this.");
+    desk.app.work_once();
+    laptop.app.work_once();
+    an_hour_later(laptop, "locked");
+    laptop.app.work_once();
+    assert!(says_so(laptop));
+
+    // The others can work with everything that is there.
+    talk(&[desk, mini]);
+    for pc in [desk, mini] {
+        assert_eq!(pc.names().len(), 2);
+        assert_eq!(pc.titles(), ["Even later", "Later", "Tea"]);
+        assert_eq!(
+            pc.ask("recovery.test", json!({"key": kit}))["copy"],
+            "works"
+        );
+        assert!(!says_so(pc));
+    }
+
+    // Now it is known that this computer has to be set up again.
+    desk.let_in(laptop, "Laptop", place);
+    talk(&[laptop, desk, mini]);
+    for pc in [desk, laptop, mini] {
+        assert_eq!(pc.names().len(), 3);
+        assert_eq!(pc.titles(), ["Even later", "Journey", "Later", "Tea"]);
+        assert!(!says_so(pc));
+    }
 }

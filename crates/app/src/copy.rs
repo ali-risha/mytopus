@@ -16,7 +16,7 @@ use mytopus_storage::{HostKey, Place};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::config::{Config, Lost, Status};
+use crate::config::{Config, Late, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::place::{self, Shown, Suggestion, same_login, suggestions};
 use crate::{Brain, Inner, hold};
@@ -66,7 +66,8 @@ pub(crate) struct SetRequest {
 #[derive(Debug, Serialize)]
 pub(crate) struct Told {
     /// It is in the copy, so the other computers hear of it. With `false`, the copy could not be
-    /// reached any more. Mytopus goes on trying.
+    /// reached any more, or this computer can't read everything in it. Then nobody knows whether it
+    /// counts for the others. Mytopus goes on trying.
     pub told: bool,
 }
 
@@ -253,12 +254,12 @@ impl Inner {
             status.copied = None;
             status.copy_problem = None;
             status.missing.clear();
-            status.lost = Lost::default();
+            status.lost = Late::default();
+            status.locked = Late::default();
             status.twice.clear();
             status.is_copied = false;
             status.refused = 0;
             status.alarms.clear();
-            status.no_key = false;
         })?;
         if let Some(old) = config.place_secret {
             keychain::open(home)?.delete(&old)?;
@@ -313,9 +314,19 @@ impl Inner {
             ApiError::new(problem.code, problem.message).hint(hint)
         })?;
         work(brain)?;
+        let is_told = self.catch_up(brain).and_then(|()| self.check_locked());
         Ok(Told {
-            told: self.catch_up(brain).is_ok(),
+            told: is_told.is_ok(),
         })
+    }
+
+    /// Fails if this computer could not read everything when it last looked. Perhaps it was removed,
+    /// or the others have another recovery kit by now.
+    pub(crate) fn check_locked(&self) -> Answer<()> {
+        match Status::load(&self.places.home)?.locked.count {
+            0 => Ok(()),
+            _ => Err(ApiError::locked_out()),
+        }
     }
 
     /// Bring this computer and the copy to the same state, with `chats` also the chats, which can
@@ -359,14 +370,14 @@ impl Inner {
         Status::change(home, |status| {
             status.copy_tried = now_ms();
             status.copy_problem = None;
-            if !report.no_key {
+            status.locked.found(report.locked, status.copy_tried);
+            if !(report.no_key || status.locked.is_open()) {
                 status.copied = Some(status.copy_tried);
             }
             status.missing = names(&report.missing);
             status
                 .lost
                 .found(report.missing_contents, status.copy_tried);
-            status.no_key = report.no_key;
         })?;
         Ok(true)
     }

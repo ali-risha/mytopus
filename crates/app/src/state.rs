@@ -18,9 +18,11 @@ use crate::kit::day;
 use crate::place::label;
 use crate::{Inner, hold};
 
-/// The ids of the notices about damaged settings, and about contents that are nowhere to be found.
+/// The ids of the notices about damaged settings, about contents that are nowhere to be found, and
+/// about files that need a key which this computer does not have.
 const SETTINGS: &str = "settings";
 const LOST: &str = "lost";
+const LOCKED: &str = "no-key";
 /// How the ids of notices about a new or a removed computer and a new recovery kit begin.
 const COMPUTER: &str = "computer:";
 const REMOVED: &str = "removed:";
@@ -336,18 +338,12 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
             ..notice(&alarm.id(), level, message, Some(hint))
         });
     }
-    if status.no_key {
-        list.push(notice(
-            "no-key",
-            "problem",
-            "This computer can't read the newest changes. It may have been removed from another \
-             computer."
-                .into(),
-            Some(
-                "If nobody removed it, open Mytopus on your other computer. It gives this one the \
-                 missing key by itself.",
-            ),
-        ));
+    // Without the storage, nobody has looked.
+    if status.copy_problem.is_none() && status.locked.is_news(status.copy_tried) {
+        list.push(Notice {
+            can_close: true,
+            ..from_problem(LOCKED, "problem", &ApiError::locked_out())
+        });
     }
     if config.was_reset {
         list.push(Notice {
@@ -622,8 +618,10 @@ impl Inner {
         })?;
         Status::change(home, |status| {
             status.alarms.retain(|alarm| alarm.id() != request.id);
-            if request.id == LOST {
-                status.lost.known = status.lost.count;
+            for (id, late) in [(LOST, &mut status.lost), (LOCKED, &mut status.locked)] {
+                if request.id == id {
+                    late.known = late.count;
+                }
             }
         })
     }

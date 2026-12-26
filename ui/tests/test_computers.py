@@ -771,6 +771,21 @@ def test_a_kit_that_does_not_work(computers):
     computers.is_nowhere(old)
 
 
+def test_a_kit_that_may_be_too_new_for_this_computer(computers):
+    """The others may have made it. So nobody hears that it is an old one, and throws it away."""
+    problem = {"code": "changed", "message": "This computer can't read the newest changes.", "hint": "Open Mytopus on your other computers."}
+    computers.program.kit_problem = problem
+    computers.expects("recovery.test")
+    newer = computers.program.new_key()
+    computers.link("Test a recovery kit").click()
+    computers.field("Recovery key").fill(newer)
+    computers.click("Test it")
+    computers.sees(problem["message"], problem["hint"])
+    computers.misses("This kit does not open your brain.")
+    computers.misses("Make a new recovery kit")
+    expect(computers.field("Recovery key")).to_have_value(newer)
+
+
 def test_the_saved_file(computers):
     computers.link("Test a recovery kit").click()
     kit = computers.program.kit(computers.program.key)["file_text"].encode()

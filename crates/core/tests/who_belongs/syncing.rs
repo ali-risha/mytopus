@@ -10,7 +10,7 @@ use mytopus_core::op::Action;
 use mytopus_core::ring::parse_wrapped_name;
 use mytopus_core::setup::{Recovery, SetupError};
 use mytopus_core::store::Store;
-use mytopus_core::sync::SyncError;
+use mytopus_core::sync::{Report, SyncError};
 
 use super::compare::{Check, same};
 use super::histories::Dice;
@@ -119,6 +119,7 @@ impl Office {
 
         let unreadable = self.unreadable(&Reader::Computer(computer), together)?;
         same("too many bad files", report.unreadable > unreadable, false)?;
+        self.says_what_it_lacks(computer, &report)?;
         // Something waits for a change that nobody can have.
         let waits = self.truth.places.iter().any(|(id, place)| {
             together.items.contains(id.as_str()) && !together.changes.contains(*place)
@@ -131,6 +132,35 @@ impl Office {
             self.count("member with a file that it can never open");
         }
         Ok(())
+    }
+
+    /// "In all these cases there are files that a device can't open, and wrapped keys for others that
+    /// it does not have. Then it says that it can't read the newest changes." Returns whether it does.
+    fn says_what_it_lacks(&self, computer: usize, report: &Report) -> Result<bool, String> {
+        let brain = self.truth.brain_of(self.store(computer));
+        let mine = self.keys_for(&Reader::Computer(computer));
+        let names = self.storage.memory.names("keys/");
+        let is_reason = names.iter().any(|name| {
+            let wrapped = name.strip_prefix("keys/").and_then(parse_wrapped_name);
+            let (key, holder) = wrapped.expect("the name of a wrapped key");
+            let is_mine = self
+                .truth
+                .number(&key)
+                .is_some_and(|key| mine.contains(&key));
+            // "Keys for somebody who is out as far as it knows are no reason."
+            let is_gone = self.truth.holders.get(&holder).is_some_and(|holder| {
+                let stays = brain.belongs(*holder) || brain.is_contested(*holder);
+                brain.knows(*holder) && !stays
+            });
+            !is_mine && !is_gone
+        });
+        let expected = if is_reason { report.unreadable } else { 0 };
+        same(
+            format!("locked files of {computer}"),
+            report.locked,
+            expected,
+        )?;
+        Ok(expected > 0)
     }
 
     /// How many packs somebody can't open. "It may only be there if it holds a content that is in no
@@ -192,15 +222,23 @@ impl Office {
             let dir = tempfile::tempdir().unwrap();
             let recovery = Recovery::open(dir.path(), &*in_file(dir.path()), &self.storage, kit);
             // A computer that had not heard of its removal has made another kit, and has deleted the
-            // keys of this one. So this one is contested and may not be able to read that. But it
-            // must not look as if everything was there.
-            if is_valid && signer.is_some_and(|signer| all.is_contested(*signer)) {
+            // keys of this one. So this one is contested and may not be able to read that. Or it is
+            // the other one, which nobody else has heard of. Both must not look as if everything
+            // was there.
+            if is_valid && !for_members {
                 let is_told = match recovery {
                     Ok(recovery) => recovery.is_incomplete(),
                     Err(e) => matches!(e, SetupError::Sync(SyncError::Incomplete)),
                 };
                 same(format!("kit {number} is incomplete"), is_told, true)?;
-                self.count("contested kit that can't read that it is");
+                let signer = signer.ok_or("a valid kit that nobody has made")?;
+                let is_contested = all.is_contested(*signer);
+                let has_reason = is_contested || !all.knows(*signer);
+                same(format!("kit {number} can't know it"), has_reason, true)?;
+                self.count(match is_contested {
+                    true => "contested kit that can't read that it is",
+                    false => "kit of somebody who is out, and nobody knows it",
+                });
                 continue;
             }
             same(format!("kit {number} is valid"), is_valid, for_members)?;
@@ -247,19 +285,27 @@ impl Office {
         Ok(())
     }
 
-    /// Whoever is out has heard of it, or can't read what the others write now.
+    /// Whoever is out has heard of it, or can't read what the others write now, and says so.
     fn check_others(&mut self, member: usize, others: &[usize]) -> Check {
         let opened = &self.computers[member].opened;
         let current = opened.ring.current(&opened.store.state().membership);
         let current = current.ok_or("no key for new files")?.id().clone();
         for computer in others {
-            let has_heard = self.sync(*computer)?.removed;
+            let report = self.sync(*computer)?;
+            if report.removed {
+                self.count("somebody out who has heard of it");
+                continue;
+            }
             let ring = &self.computers[*computer].opened.ring;
-            let is_fine = has_heard || ring.get(&current).is_none();
-            same(format!("{computer} has heard or can't read"), is_fine, true)?;
-            self.count(match has_heard {
-                true => "somebody out who has heard of it",
-                false => "somebody out who has not heard of it",
+            let is_locked = ring.get(&current).is_none();
+            same(
+                format!("{computer} has heard or can't read"),
+                is_locked,
+                true,
+            )?;
+            self.count(match self.says_what_it_lacks(*computer, &report)? {
+                true => "somebody out who can't read that, and says so",
+                false => "somebody out who can't notice it",
             });
         }
         Ok(())
