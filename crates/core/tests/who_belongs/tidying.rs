@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use mytopus_core::setup::remove_computer;
 
+use super::common::Computer;
 use super::compare::Check;
 use super::histories::Dice;
 use super::library::{Item, Reader};
@@ -146,7 +147,8 @@ fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
     let gone = office.store(v).me().clone();
     let store = &mut office.computers[x].opened.store;
     remove_computer(store, &gone).map_err(|e| e.to_string())?;
-    for computer in [x, a, h, a] {
+    office.sync(x)?;
+    for computer in [a, h, a] {
         office.sync(computer)?;
         office.save(computer);
         office.sync(computer)?;
@@ -155,6 +157,15 @@ fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
     for computer in [a, h] {
         office.sync(computer)?;
     }
+    let mut packs = office.storage.memory.names("packs/");
+    // The first key is from the genesis record.
+    packs.retain(|name| {
+        office
+            .library
+            .content(name)
+            .is_some_and(|pack| pack.key > 0)
+    });
+    assert!(packs.len() > 2);
     for computer in [a, h] {
         assert!(office.shut_out(
             computer,
@@ -165,10 +176,17 @@ fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
         )?);
     }
     office.try_every_moment(a, h)?;
-    println!("{:?} {:?}", office.counts, office.examples);
+    // Nothing is away for a while either, not even if one of them breaks at that moment.
+    assert_eq!(office.examples, BTreeMap::new());
+
+    let texts = office.computers[a].texts();
     for computer in [a, h, a] {
         office.sync(computer)?;
     }
+    let left = office.storage.memory.names("packs/");
+    assert!(packs.iter().all(|name| !left.contains(name)));
+    let restored = Computer::restored(&office.storage.memory, &office.kits[0], "R");
+    assert_eq!(restored.map_err(|e| e.to_string())?.texts(), texts);
     Ok(())
 }
 
