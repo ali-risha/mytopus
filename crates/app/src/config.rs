@@ -129,6 +129,10 @@ pub struct Status {
     pub chats: BTreeMap<String, ApiError>,
     /// The history could not be written.
     pub history_problem: Option<ApiError>,
+    /// The time of the newest change in the history.
+    pub history_until: i64,
+    /// So many erased things are certainly not in the history.
+    pub history_erased: usize,
 }
 
 trait Kept: Default + PartialEq + Serialize + DeserializeOwned {

@@ -14,6 +14,7 @@ mod config;
 mod copy;
 mod error;
 mod export;
+mod history;
 mod items;
 mod kit;
 mod place;

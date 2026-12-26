@@ -1004,6 +1004,7 @@ impl Inner {
         // If something fails here, the work in the background tries again and reports it.
         let _ = self.own_brain(|brain| {
             let _ = folder::sync(brain.store, &self.places.brain);
+            let _ = self.record_history(brain);
             self.refresh_agents(brain)
         });
     }

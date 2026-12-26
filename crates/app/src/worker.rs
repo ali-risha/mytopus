@@ -24,6 +24,8 @@ const TICK: Duration = Duration::from_secs(2);
 const FOLDER_EVERY: Duration = Duration::from_secs(10);
 const COPY_EVERY: Duration = Duration::from_secs(60);
 const COPY_AT_MOST: Duration = Duration::from_secs(15 * 60);
+/// After a problem with the Git history.
+const HISTORY_PAUSE: Duration = Duration::from_secs(60);
 const CHATS_EVERY: Duration = Duration::from_secs(120);
 /// Changes often come together, so wait a moment before passing them on.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -101,6 +103,9 @@ struct Worker {
     /// Content of the file `wake`, with which other programs ask for an update.
     wake: Vec<u8>,
     heights: BTreeMap<DeviceId, u64>,
+    /// The state that is in the Git history.
+    recorded: BTreeMap<DeviceId, u64>,
+    history_at: Instant,
     changed: Option<Instant>,
     folder_at: Instant,
     copy_at: Instant,
@@ -142,6 +147,8 @@ impl Worker {
             signed: None,
             wake: Vec::new(),
             heights: BTreeMap::new(),
+            recorded: BTreeMap::new(),
+            history_at: now,
             changed: None,
             folder_at: now,
             copy_at: now,
@@ -265,6 +272,24 @@ impl Worker {
             }
             Ok(())
         });
+        self.history();
+    }
+
+    fn history(&mut self) {
+        if Instant::now() < self.history_at {
+            return;
+        }
+        let recorded = std::mem::take(&mut self.recorded);
+        let result = self.with(|app, brain| {
+            let heights = brain.store.heights();
+            let is_done = heights == recorded || app.record_history(brain)?;
+            Ok(is_done.then_some(heights))
+        });
+        match result {
+            Ok(Some(heights)) => self.recorded = heights,
+            // It does not hurry, because all versions are in the brain anyway.
+            _ => self.history_at = Instant::now() + HISTORY_PAUSE,
+        }
     }
 
     fn agents(&mut self) {
