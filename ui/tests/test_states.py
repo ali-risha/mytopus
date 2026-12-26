@@ -109,6 +109,23 @@ def test_this_computer_was_removed(open_app):
     assert app.asked("setup.join_start")["place"] == {"type": "folder", "path": ONE_DRIVE}
 
 
+def test_agents_of_a_removed_computer(open_app):
+    def prepare(app):
+        app.program.phase = "removed"
+
+    app = open_app(prepare=prepare)
+    app.click("Take Mytopus out of my agents")
+    expect(app.dialog).to_contain_text("Nothing changes on your other computers.")
+    app.click("Cancel")
+    app.click("Take Mytopus out of my agents")
+    app.click("Take it out")
+    app.sees("Your agents on this computer no longer use Mytopus.")
+    assert not any(agent["connected"] for agent in app.program.agents)
+    app.misses("Take Mytopus out of my agents")
+    app.click("Add this computer again")
+    app.title("What is this computer called?")
+
+
 # ---- slow and wrong answers ----
 
 

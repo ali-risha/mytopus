@@ -167,6 +167,13 @@ export default {
   'stopped.removed.text': 'It was removed on another one of your computers. What is stored here stays here, but nothing new comes in.',
   'stopped.removed.hint': 'If that was a mistake, add this computer again.',
   'stopped.removed.add': 'Add this computer again',
+  'stopped.agents': 'Take Mytopus out of my agents',
+  'stopped.agents.title': 'Take Mytopus out of your agents?',
+  'stopped.agents.text':
+    'Your agents on this computer get their files back as they were before Mytopus. Nothing changes on your other computers.',
+  'stopped.agents.yes': 'Take it out',
+  'stopped.agents.done': 'Your agents on this computer no longer use Mytopus.',
+  'stopped.agents.failed': '{name} still has something from Mytopus.',
   'stopped.newer': 'This computer needs a newer Mytopus',
   'stopped.newer.text': 'Another one of your computers already has it, and this one can’t read everything from there. Nothing is lost.',
   'stopped.newer.hint': 'Install the newest version here, then try again.',
