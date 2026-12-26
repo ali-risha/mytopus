@@ -218,11 +218,28 @@ fn seal(recipient: &impl age::Recipient, data: &[u8]) -> Result<Vec<u8>, KeyErro
     age::encrypt(recipient, data).map_err(|_| KeyError::BadKey)
 }
 
+/// Room for the head of an encrypted file. A file of Mytopus has one receiver, and that takes about
+/// 1,900 bytes.
+const MAX_HEAD: usize = 4096;
+
+/// Whether the head of an encrypted file ends soon enough. Its last line begins with three hyphens,
+/// and no other line does.
+///
+/// The library reads the head again from its start with every further line. So a file that names
+/// very many receivers would keep a computer busy for hours, and it takes no key to write one.
+fn has_short_head(data: &[u8]) -> bool {
+    let start = &data[..data.len().min(MAX_HEAD)];
+    start.windows(4).any(|part| part == b"\n---")
+}
+
 fn open(
     identity: &impl age::Identity,
     data: &[u8],
     max: u64,
 ) -> Result<Zeroizing<Vec<u8>>, KeyError> {
+    if !has_short_head(data) {
+        return Err(KeyError::CantOpen);
+    }
     let decryptor = age::Decryptor::new_buffered(data).map_err(|_| KeyError::CantOpen)?;
     let reader = decryptor
         .decrypt(std::iter::once(identity as &dyn age::Identity))
@@ -393,6 +410,37 @@ mod tests {
         }
         assert!(a.open(&sealed[..sealed.len() - 1], 100).is_err());
         assert!(a.open(b"", 100).is_err());
+    }
+
+    /// The library adds a receiver of random length to every file, so one try is not enough.
+    #[test]
+    fn the_head_of_a_real_file_is_far_below_the_limit() {
+        let head = |file: &[u8]| {
+            let mut parts = file.windows(4);
+            parts.position(|part| part == b"\n---").unwrap()
+        };
+        let (key, vault) = (SecretKey::generate(), VaultKey::generate());
+        for _ in 0..200 {
+            let files = [
+                key.public().seal(b"content").unwrap(),
+                vault.seal(b"content").unwrap(),
+            ];
+            assert!(files.iter().all(|file| head(file) < MAX_HEAD * 2 / 3));
+        }
+        assert!(head(&PairCode::generate().seal(b"content").unwrap()) < MAX_HEAD / 2);
+    }
+
+    #[test]
+    fn a_file_with_very_many_receivers_is_refused_at_once() {
+        let key = SecretKey::generate();
+        let sealed = key.public().seal(b"content").unwrap();
+        let first = b"age-encryption.org/v1\n";
+        let mut many = first.to_vec();
+        many.extend(b"-> x\n\n".repeat(5_000_000));
+        many.extend(&sealed[first.len()..]);
+        let start = std::time::Instant::now();
+        assert_eq!(key.open(&many, 100).unwrap_err(), KeyError::CantOpen);
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]

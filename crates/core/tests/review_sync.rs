@@ -6,7 +6,7 @@ mod common;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::{Computer, Memory};
 use mytopus_core::blobs::Blob;
@@ -93,24 +93,20 @@ fn a_record_without_a_signature_does_not_stop_everything() {
 }
 
 /// Somebody who knows no key at all puts a file into the storage that looks encrypted and names
-/// very many receivers. Four times the size should take about four times as long, but takes
-/// sixteen times as long. A file with changes may have 72 megabytes.
+/// very many receivers. Reading all of them would take hours.
 #[test]
 fn a_file_with_very_many_receivers_does_not_keep_a_computer_busy() {
-    let time = |size: usize| {
-        let remote = Memory::default();
-        let (mut a, _) = Computer::first("A");
-        a.sync(&remote);
-        let mut file = b"age-encryption.org/v1\n".to_vec();
-        file.extend(b"-> x\n\n".repeat(size / 6));
-        let name = format!("packs/{}.age", "0".repeat(32));
-        remote.files.lock().unwrap().insert(name, file);
-        let start = Instant::now();
-        a.sync(&remote);
-        start.elapsed()
-    };
-    let (small, large) = (time(5_000), time(20_000));
-    assert!(large < small * 8, "5 kB: {small:?}, 20 kB: {large:?}");
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    a.sync(&remote);
+    let mut file = b"age-encryption.org/v1\n".to_vec();
+    file.extend(b"-> x\n\n".repeat(1_000_000));
+    let name = format!("packs/{}.age", "0".repeat(32));
+    remote.files.lock().unwrap().insert(name, file);
+    let start = Instant::now();
+    a.sync(&remote);
+    let time = start.elapsed();
+    assert!(time < Duration::from_secs(20), "{time:?}");
 }
 
 /// A server that says that all its files are empty.
