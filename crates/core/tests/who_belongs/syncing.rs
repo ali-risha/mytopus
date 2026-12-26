@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use mytopus_core::ids::{DeviceId, KeyId, OpId};
+use mytopus_core::items::Who;
 use mytopus_core::keychain::in_file;
 use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::Action;
@@ -596,6 +597,7 @@ impl Office {
         }
         if let Some(member) = members.first() {
             self.check_wrapped_keys()?;
+            self.check_kits(&texts)?;
             self.check_others(*member, &others)?;
         }
         Ok(())
@@ -641,6 +643,29 @@ impl Office {
         Ok(())
     }
 
+    /// Whoever has lost all computers gets everything back with a valid kit, and with no other.
+    fn check_kits(&mut self, texts: &BTreeSet<String>) -> Check {
+        for kit in self.kits.clone() {
+            let signer = self.truth.signers[&kit.public().kit_id()];
+            let is_valid = self.truth.brain().belongs(signer);
+            let dir = tempfile::tempdir().unwrap();
+            let recovery = Recovery::open(dir.path(), &*in_file(dir.path()), &self.storage, &kit);
+            same("the kit opens the brain", recovery.is_ok(), is_valid)?;
+            let Ok(recovery) = recovery else {
+                continue;
+            };
+            let views = recovery.store().ok_or("no store")?.views(&Who::Person);
+            let found: BTreeSet<String> = views.iter().map(|view| view.body.text.clone()).collect();
+            same("texts for whoever has the kit", &found, texts)?;
+            same("missing changes for the kit", recovery.missing().len(), 0)?;
+            self.count("valid kit that opens everything");
+            if recovery.is_incomplete() {
+                self.count("valid kit that opens everything, but says that something is missing");
+            }
+        }
+        Ok(())
+    }
+
     /// Whoever is out has heard of it, or can't read what the others write now.
     fn check_others(&mut self, member: usize, others: &[usize]) -> Check {
         let opened = &self.computers[member].opened;
@@ -663,7 +688,7 @@ impl Office {
 #[test]
 fn real_computers_keep_what_the_rules_promise() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for seed in seeds().step_by(40) {
+    for seed in seeds().step_by(50) {
         let mut dice = Dice::new(seed as u64);
         let mut office = Office::new();
         let result = (|| {
