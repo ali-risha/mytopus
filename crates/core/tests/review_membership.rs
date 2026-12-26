@@ -10,10 +10,11 @@ use common::{Computer, Memory};
 use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{ItemId, KeyId, OpId, random_bytes};
+use mytopus_core::keychain::in_file;
 use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::{Action, FORMAT, Heads, Kind, Op, Signed, recovery_proof};
 use mytopus_core::pack::Pack;
-use mytopus_core::setup::{self, Opened, SetupError};
+use mytopus_core::setup::{self, Opened, Recovery, SetupError};
 use mytopus_core::store::{What, Writer};
 
 /// A rule for all agents that the person seems to have approved.
@@ -130,6 +131,20 @@ fn readable(remote: &Memory, by: &Computer, key: &SecretKey) -> String {
         .collect()
 }
 
+/// All changes and contents in the storage that this computer can read.
+fn held(remote: &Memory, by: &Computer) -> BTreeSet<String> {
+    let Opened { store, ring } = &by.opened;
+    let files = remote.files.lock().unwrap();
+    let files = files.iter().filter(|(name, _)| name.starts_with("packs/"));
+    let packs = files.filter_map(|(_, data)| Pack::open(store.vault(), ring.keys(), data).ok());
+    let mut held = BTreeSet::new();
+    for pack in packs {
+        held.extend(pack.ops.iter().map(|signed| signed.id().to_string()));
+        held.extend(pack.blobs.keys().map(ToString::to_string));
+    }
+    held
+}
+
 /// All of them use the program, one after the other, until everybody has heard of everything.
 fn sync_all(remote: &Memory, computers: &mut [&mut Computer]) {
     for _ in 0..3 {
@@ -236,6 +251,59 @@ fn a_removal_that_is_undone_does_not_let_anything_in() {
     assert_eq!(desk.texts(), texts);
 }
 
+/// X was removed and has not heard of that. It removes somebody itself, so it makes a new vault key.
+/// Nobody who is added later ever gets this key. So the files with it have to go, or these computers
+/// would always say that something is missing. But a text that is nowhere else stays there: perhaps
+/// the person decides for X, and by then its disk is broken.
+#[test]
+fn files_with_a_key_that_does_not_count_do_not_stay_without_need() {
+    for has_text in [false, true] {
+        let remote = Memory::default();
+        let (mut a, _) = Computer::first("A");
+        a.sync(&remote);
+        let mut b = a.invite(&remote, "B");
+        let mut h = a.invite(&remote, "H");
+        let mut x = a.invite(&remote, "X");
+        sync_all(&remote, &mut [&mut a, &mut b, &mut h, &mut x]);
+        let since = b.last(&a);
+        a.remove(&x);
+        let kit = SecretKey::generate();
+        setup::replace_kit(&mut a.opened.store, &a.opened.ring, &kit).unwrap();
+        x.remove(&h);
+        if has_text {
+            x.save("from a journey");
+        }
+        x.sync(&remote);
+        sync_all(&remote, &mut [&mut a, &mut b]);
+        assert_eq!((a.names(), a.contested()), (b.names(), b.contested()));
+        assert_eq!((a.names().len(), a.contested()), (2, vec!["H".to_owned()]));
+
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = Recovery::open(dir.path(), &*in_file(dir.path()), &remote, &kit).unwrap();
+        assert_eq!(recovery.is_incomplete(), has_text);
+        let mut late = a.invite(&remote, "Late");
+        assert_eq!(late.sync(&remote).unreadable, usize::from(has_text));
+
+        // It was A that somebody else has, and X is lost.
+        let first = Action::DeviceRemove {
+            device: a.opened.store.me().clone(),
+            last: since,
+        };
+        let store = &mut b.opened.store;
+        let back = BTreeSet::from([x.opened.store.me().clone()]);
+        let actions = store.removals(&store.me().clone(), first, &back);
+        let sign = |w: &mut Writer| actions.iter().try_for_each(|a| w.add(a.clone()).map(drop));
+        store.write(sign).unwrap();
+        sync_all(&remote, &mut [&mut b]);
+        assert_eq!(b.names(), ["B", "X"]);
+        let texts: &[&str] = if has_text { &["from a journey"] } else { &[] };
+        assert_eq!(b.texts(), set(texts));
+        let mut new = b.invite(&remote, "New");
+        assert_eq!(new.sync(&remote).unreadable, 0);
+        assert_eq!(new.texts(), set(texts));
+    }
+}
+
 /// The person removes a stolen computer. Then whoever has it removes the other one in turn, with
 /// nothing but the normal program. After that, a computer comes back that was switched off the
 /// whole time. To the rules, both removals look the same. So neither of the two gets anything new
@@ -313,7 +381,9 @@ fn a_removed_computer_cannot_empty_a_restored_brain() {
     a.sync(&remote);
     a.remove(&thief);
     a.sync(&remote);
-    let before = remote.names("");
+    let mut before = remote.names("");
+    before.retain(|name| !name.starts_with("packs/"));
+    let held_before = held(&remote, &a);
 
     thief.write(Action::DeviceRemove {
         device: a.opened.store.me().clone(),
@@ -331,6 +401,7 @@ fn a_removed_computer_cannot_empty_a_restored_brain() {
     assert_eq!((a.names(), new.names()), (vec![], vec!["New".into()]));
     let names = remote.names("");
     assert!(before.iter().all(|name| names.contains(name)));
+    assert!(held_before.is_subset(&held(&remote, &new)));
 
     let (honest, stolen) = (a.opened.store.me(), thief.opened.store.me().clone());
     let last = new.opened.store.heads_for_removal(&stolen, honest);

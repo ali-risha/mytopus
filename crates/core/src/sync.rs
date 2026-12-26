@@ -1166,7 +1166,7 @@ impl<'a> Run<'a> {
         let erased = self.to_erase();
         let has_erased = |note: &PackNote| note.holds.iter().any(|m| erased.contains(m.as_str()));
         let keys = self.known_keys();
-        let (mut old, mut small, mut spare) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut old, mut small, mut spare) = (Vec::new(), Vec::new(), self.void_packs());
         for (name, note) in self.notes.packs.iter().filter(|(_, note)| !note.waiting) {
             if !keys.contains(&note.key) {
                 // Perhaps this computer has not heard yet that somebody was removed. If it wrote
@@ -1193,6 +1193,42 @@ impl<'a> Run<'a> {
         }
         self.replace(key, old)?;
         self.delete_spare(spare)
+    }
+
+    /// Packs with a vault key that does not count, because whoever made it was out and had not heard
+    /// of that. Nobody who is added later gets this key, so for them it would look for ever as if
+    /// something was missing.
+    ///
+    /// Only packs of which this computer has everything itself. The others hold something that could
+    /// count again if the person decides otherwise. And whoever made the key could be replacing other
+    /// packs right now, and count on these.
+    fn void_packs(&self) -> Vec<String> {
+        let keys = self.known_keys();
+        let announced = self
+            .store
+            .entries()
+            .filter_map(|entry| match &entry.op.action {
+                Action::Epoch { key, .. } => Some(key),
+                _ => None,
+            });
+        // If a key was not announced here yet, it could be one that counts.
+        let void: HashSet<&KeyId> = announced.filter(|key| !keys.contains(key)).collect();
+        let packs = self.notes.packs.iter();
+        let is_void = |note: &PackNote| !note.waiting && void.contains(&note.key);
+        let mut packs: Vec<_> = packs.filter(|(_, note)| is_void(note)).collect();
+        if packs.is_empty() {
+            return Vec::new();
+        }
+        let changes = self.store.entries().filter_map(|entry| {
+            let (signed, _) = self.store.find(&entry.id)?;
+            Some(mark_of_change(&entry.id, signed))
+        });
+        let mut contents = self.store.contents();
+        contents.retain(|digest| self.store.blobs().has(digest));
+        let contents = contents.iter().map(|digest| mark(digest).to_owned());
+        let own: BTreeSet<String> = changes.chain(contents).collect();
+        packs.retain(|(_, note)| note.holds.is_subset(&own));
+        packs.into_iter().map(|(name, _)| name.clone()).collect()
     }
 
     /// Marks of the erased contents that this computer has to take out of the storage. When another
@@ -1312,8 +1348,8 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Delete packs that don't count, because they are damaged or their key is not known. But only
-    /// if everything that was in them is in good ones.
+    /// Delete packs that don't count, because they are damaged or their key is none of the brain.
+    /// But only if everything that was in them is in good ones.
     fn delete_spare(&mut self, packs: Vec<String>) -> Result<(), SyncError> {
         if packs.is_empty() {
             return Ok(());
