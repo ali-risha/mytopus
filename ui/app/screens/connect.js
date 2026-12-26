@@ -186,7 +186,7 @@ export class Known extends Part {
       fresh.length === 0 && h('p', { class: 'quiet' }, t('known.none')),
       fresh.length > 1 &&
         h('p', null, button(this.keys.length > 0 ? t('known.untick') : t('known.tick'), () => this.tickAll(this.keys.length === 0), { kind: 'quiet' })),
-      h('div', { class: 'choices' }, fresh.slice(0, this.shown).map((one) => this.tick(one))),
+      fresh.length > 0 && h('div', { class: 'choices' }, fresh.slice(0, this.shown).map((one) => this.tick(one))),
       rest > 0 &&
         button(t('list.more', { n: rest }), () => {
           this.shown = fresh.length;
