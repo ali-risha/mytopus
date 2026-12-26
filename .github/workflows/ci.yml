@@ -10,13 +10,16 @@ name: Tests
 on:
   push:
     branches: [main]
-    # Texts don't need tests. Only docs/app-api.md does: the tests of the screens compare it with
-    # the program.
+    # Texts and the other files for GitHub need no tests. But the tests of the screens compare
+    # docs/app-api.md with the program.
     paths:
       - '**'
       - '!*.md'
+      - '!**/README.md'
       - '!docs/**'
       - docs/app-api.md
+      - '!.github/**'
+      - .github/workflows/ci.yml
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -57,7 +60,9 @@ jobs:
     name: Linux
     if: inputs.systems != 'Mac'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # With the libraries of an earlier run, all jobs only need a few minutes. Without them, they are
+    # much slower, and only a job that gets to its end can save them for the next time.
+    timeout-minutes: 60
     steps:
       - &code
         name: Get the code
@@ -82,15 +87,15 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-
+          key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Format
         run: cargo fmt --all --check
 
       - name: Format of the desktop app
         if: hashFiles('desktop/Cargo.toml') != ''
-        run: cargo fmt --manifest-path desktop/Cargo.toml --check
+        run: cargo fmt --manifest-path desktop/Cargo.toml --all --check
 
       - &clippy
         name: Clippy
@@ -111,6 +116,7 @@ jobs:
           unzip -q -j "$RUNNER_TEMP/rclone/rclone.zip" '*/rclone' -d "$RUNNER_TEMP/rclone"
 
       - name: Tests, also with real servers
+        timeout-minutes: 15
         env:
           MYTOPUS_TEST_RCLONE: ${{ runner.temp }}/rclone/rclone
           MYTOPUS_TEST_SFTP_SERVER: /usr/lib/openssh/sftp-server
@@ -142,7 +148,7 @@ jobs:
     name: Windows
     needs: linux
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - *code
       - *rust
@@ -151,6 +157,7 @@ jobs:
       - *build-tests
       - &tests
         name: Tests
+        timeout-minutes: 15
         run: cargo test --workspace --locked
       - *drop-own-crates
       - *save-libraries
@@ -163,7 +170,7 @@ jobs:
       ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
       (github.event_name == 'pull_request' && !github.event.repository.private)) }}
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       MYTOPUS_TEST_SFTP_SERVER: /usr/libexec/sftp-server
     steps:
@@ -181,7 +188,7 @@ jobs:
     name: Screens
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     cache-mode: read
     steps:
       - *code
@@ -213,16 +220,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/axe/axe.tgz" -C "$RUNNER_TEMP/axe" package/axe.min.js
 
       - name: Tests of the screens
+        timeout-minutes: 15
         env:
           MYTOPUS_UI_BROWSER: chromium
           MYTOPUS_SCREENS: ${{ github.workspace }}/target/debug/examples/try_the_screens
           MYTOPUS_AXE: ${{ runner.temp }}/axe/package/axe.min.js
-        run: |
-          python -m pytest ui/tests -rs | tee "$RUNNER_TEMP/screens.log"
-          if grep '^SKIPPED' "$RUNNER_TEMP/screens.log"; then
-            echo '::error::A test was skipped, but here all of them have to run.'
-            exit 1
-          fi
+        run: scripts/python-tests.sh ui/tests
 
   # Known security problems, licences and sources of all libraries. The rules are in deny.toml.
   libraries:
