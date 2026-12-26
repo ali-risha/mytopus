@@ -135,9 +135,12 @@ function keyIn(text) {
   return KEY.exec(letters)?.[0] ?? letters;
 }
 
-/** A field for the key of a kit, by hand or from the saved file. Ask take() for it. `about` see Field. */
+/**
+ * A field for the key of a kit, by hand or from the saved file. Ask take() for it. `start` is in it at first. `about` see
+ * Field.
+ */
 export class KeyField extends Part {
-  text = '';
+  text = this.props.start ?? '';
   wrong = null;
 
   view({ about }) {

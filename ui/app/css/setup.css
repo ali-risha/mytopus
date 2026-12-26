@@ -172,6 +172,17 @@
   color: var(--action);
 }
 
+/* What the person says about one old computer */
+.which {
+  display: grid;
+  gap: var(--s3);
+}
+
+.which > legend {
+  margin-block-end: var(--s1);
+  font-size: var(--title-s);
+}
+
 .known,
 .odd,
 .few {

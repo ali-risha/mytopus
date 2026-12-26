@@ -7,9 +7,10 @@ import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
 import { ABOUT_PAGE, Answer, brand, button, drawing, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan } from './connect.js';
-import { KeyField, KitSteps } from './kit.js';
+import { KitSteps } from './kit.js';
 import { JoinStep } from './pairing.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
+import { RecoverStep } from './recover.js';
 
 const STEPS = ['computer', 'copy', 'proof', 'agents', 'known', 'done'];
 const STEP_NAMES = new Map([
@@ -41,6 +42,8 @@ export class Setup extends Part {
   name = null;
   choice = null;
   kit = null;
+  /** The names of computers that somebody else could have now. */
+  lost = [];
   connected = [];
   notes = new Map();
   brought = null;
@@ -125,16 +128,16 @@ export class Setup extends Part {
       case 'known':
         return h(KnownStep, { key: 'known', agents: this.connected, next: (brought) => this.goTo('done', { brought }) });
       default:
-        return h(Done, { key: 'done', look, connected: this.connected, notes: this.notes, brought: this.brought, done: this.props.done });
+        return h(Done, { key: 'done', look, lost: this.lost, connected: this.connected, notes: this.notes, brought: this.brought, done: this.props.done });
     }
   }
 
   proof(way) {
     const { name, choice } = this;
     // The password of the server and the key are not needed any more after this step.
-    const next = () => this.goTo('agents', { choice: null, kit: null });
+    const next = (lost = []) => this.goTo('agents', { choice: null, kit: null, lost });
     if (way === 'new') return [stepHead(t('kit.title')), h(KitSteps, { key: 'kit', kit: this.kit, done: next })];
-    return h(way === 'join' ? JoinStep : KeyStep, { key: way, name, choice, back: () => this.goTo('copy'), next });
+    return h(way === 'join' ? JoinStep : RecoverStep, { key: way, name, choice, back: () => this.goTo('copy'), next });
   }
 
   /**
@@ -276,41 +279,6 @@ class CopyStep extends Part {
       this.problem = error;
     }
     this.update();
-  }
-}
-
-class KeyStep extends Part {
-  problem = null;
-
-  view({ back }) {
-    return h(
-      'form',
-      { onsubmit: () => this.go(), ref: startInField },
-      stepHead(t('setup.key'), t('setup.key.text'), false),
-      h(KeyField, {
-        about: ABOUT_PAGE,
-        ref: (field) => {
-          this.field = field;
-        },
-      }),
-      this.problem && trouble(this.problem),
-      foot(button(t('next'), null, { kind: 'main', type: 'submit' }), button(t('back'), back)),
-    );
-  }
-
-  async go() {
-    const key = this.field.take();
-    if (!key) return;
-    const { name, choice, next } = this.props;
-    this.problem = null;
-    try {
-      await call('setup.recover', { key, ...asRequest(choice), computer_name: name });
-      next();
-    } catch (error) {
-      if (error.code === 'wrong') this.field.fail(error);
-      else this.problem = error;
-      this.update();
-    }
   }
 }
 
@@ -500,11 +468,12 @@ class Done extends Part {
     return isDone;
   }
 
-  view({ look, brought }) {
+  view({ look, lost, brought }) {
     return h(
       'div',
       null,
       stepHead(t('setup.done')),
+      lost.length > 0 && note('warn', t('setup.done.password'), t('setup.done.password.hint', { n: lost.length })),
       h(
         'ul',
         { class: 'then', role: 'list' },

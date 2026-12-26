@@ -208,6 +208,30 @@ def test_join_with_hostile_names(open_app):
     app.title("Which agents should share the memory?")
 
 
+def test_recover_with_hostile_names(open_app):
+    app = open_app("hostile-new")
+    app.button("Use my recovery kit", exact=False).click()
+    app.click("Next")
+    app.title("Where is your copy?")
+    app.click("Next")
+    app.title("Type in your recovery key")
+    app.field("Recovery key").fill(app.program.key)
+    app.click("Next")
+    app.title("Not everything is here yet")
+    app.is_tidy()
+    app.click("Look again")
+    app.title("Which of these computers do you still have?")
+    app.click("Next")
+    app.is_tidy()
+    for one in app.page.get_by_label("It is gone, or I don’t know it").all():
+        one.check()
+    app.click("Next")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.recover")["remove"] == TITLES
+    app.settle()
+    app.is_tidy()
+
+
 # ---- a lot of it ----
 
 

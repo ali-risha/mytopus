@@ -33,6 +33,10 @@ def fill(label, text):
     return lambda app: app.field(label).fill(text)
 
 
+def answer(computer, text):
+    return lambda app: app.answer(computer, text)
+
+
 def sees(text):
     return lambda app: app.sees(text)
 
@@ -84,6 +88,26 @@ def nobody_answers(app):
 
 def nobody_agrees(app):
     app.program.join_after_yes = ["waiting"]
+
+
+def still_copying(app):
+    app.program.missing = [["Desktop"]]
+
+
+def started_again(app):
+    app.program.opened = None
+
+
+def only_here(app):
+    app.program.place = None
+
+
+def too_new(app):
+    app.program.kit_problem = {
+        "code": "changed",
+        "message": "The encrypted copy does not know this recovery kit yet.",
+        "hint": "Mytopus is updating the copy now. Test the kit again in a minute.",
+    }
 
 
 def another_key(app):
@@ -151,6 +175,9 @@ TO_KNOWN = (*TO_AGENTS, click("Connect 2 agents"), title("What your agents alrea
 TO_READY = (*TO_KNOWN, tick("Tidy up photos"), click("Bring in 5 entries"), title("Your shared memory is ready"))
 ADD_THIS = (click("Add this computer", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in the code"))
 RECOVER = (click("Use my recovery kit", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in your recovery key"))
+OPEN_COPY = (*RECOVER, type_the_key, click("Next"))
+OLD_COMPUTERS = (*OPEN_COPY, title("Which of these computers do you still have?"))
+ANSWERED = (*OLD_COMPUTERS, answer("Laptop", "I still have it"), answer("Desktop", "It is gone, or I don’t know it"))
 TO_NUMBER = (*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Do both computers show the same number?"))
 OTHER_PLACE = (click("Choose another place"), fold("My own server"))
 SSH = (*OTHER_PLACE, tick("Server with SSH"), fill("Server", "server.example"), fill("User name", "sam"), fill("Folder on the server", "brain"))
@@ -208,6 +235,8 @@ TOUR = [
     Stop("computers, is it saved", "#/computers/kit", (click("Show my new kit"), click("I have saved it"), click("Check"), sees("This is still empty."))),
     Stop("computers, test a kit", "#/computers/test", (type_the_key, click("Test it"), sees("This kit works."))),
     Stop("computers, a kit that does not work", "#/computers/test", (fill("Recovery key", KEY_START + "0" * 58), click("Test it"), sees("This kit does not open your brain."))),
+    Stop("computers, a kit without a copy", "#/computers/test", (type_the_key, click("Test it"), sees("but there is no copy yet")), prepare=only_here),
+    Stop("computers, a kit that is too new", "#/computers/test", (type_the_key, click("Test it"), sees("The encrypted copy does not know this recovery kit yet.")), prepare=too_new),
     Stop("settings", "#/settings", (fold("For experts"), fold("Stop keeping a copy"))),
     Stop("settings, a web folder", "#/settings", (*OTHER_PLACE, tick("Nextcloud or another web folder"), fill("Address", "http://cloud.example"), click("Use this place"), sees("Tick this box, or use an address that starts with https://."))),
     Stop("settings, storage", "#/settings", (*OTHER_PLACE, tick("Online storage with access keys"), sees("Name of the bucket"))),
@@ -228,6 +257,10 @@ TOUR = [
     Stop("set-up, the other yes", steps=(*TO_NUMBER, click("Yes, the same number"), title("Now say yes on your other computer as well")), scene="new", prepare=nobody_agrees),
     Stop("set-up, not added", steps=(*TO_NUMBER, click("No, stop"), title("This computer was not added")), scene="new"),
     Stop("set-up, the key", steps=RECOVER, scene="new"),
+    Stop("set-up, not all here", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=still_copying),
+    Stop("set-up, old computers", steps=(*ANSWERED, sees("Could somebody else have it now?")), scene="new"),
+    Stop("set-up, not answered", steps=(*OLD_COMPUTERS, click("Next"), sees("Choose an answer.")), scene="new"),
+    Stop("set-up, the key once more", steps=(*ANSWERED, started_again, click("Next"), sees("Your copy has to be opened once more.")), scene="new"),
     Stop("locked", prepare=phase("locked")),
     Stop("removed", prepare=phase("removed")),
     Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),

@@ -54,6 +54,28 @@ def test_set_up(open_app):
     assert app.program.place is None
 
 
+def test_recover(open_app):
+    app = open_app("new")
+    use(app, "Use my recovery kit")
+    app.title("What is this computer called?")
+    app.press("Enter")
+    app.title("Where is your copy?")
+    use(app, "Next")
+    app.title("Type in your recovery key")
+    app.page.keyboard.type(app.program.key)
+    app.press("Enter")
+    app.title("Which of these computers do you still have?")
+    app.has_focus("Which of these computers do you still have?")
+    # Nothing is chosen, so the first stop in each group is its first answer.
+    app.press("Tab", "Space", "Tab")
+    app.has_focus("I still have it")
+    app.press("ArrowDown")
+    app.has_focus("It is gone, or I don’t know it")
+    use(app, "Next")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.recover")["remove"] == ["old-2"]
+
+
 def test_skip_the_list_of_screens(app):
     app.settle()
     app.press("Tab")
