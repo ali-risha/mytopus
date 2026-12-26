@@ -247,7 +247,7 @@ impl Machine {
         let given = given.map(|(who, last)| (real.id(*who).clone(), real.heads(*last)));
         self.store.read_as(real.id(signer), given.collect());
         let brain = read_as(real, here, signer, &ends);
-        // The reasons are not the same. ead_as also gives cuts that hit an addition which does
+        // The reasons are not the same. `read_as` also gives cuts that hit an addition which does
         // not exist in this view.
         same_members_without_reasons(real, &brain, &self.store.state().membership)
             .map_err(|e| format!("read_as {signer} with the ends {ends:?}: {e}"))

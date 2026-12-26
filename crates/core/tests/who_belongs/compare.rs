@@ -82,9 +82,16 @@ fn same_signer(real: &Real, brain: &Brain, membership: &Membership, signer: Sign
     same("is out", membership.is_out(id), !belongs)?;
     same("has no reason to be out", out.is_empty(), belongs)?;
 
-    // "If several changes bring somebody in: the oldest that counts, or else the oldest."
-    let first = brain.that_bring_in(signer).iter();
-    let first = first.min_by_key(|c| (!brain.counting().contains(*c), real.time(*c)));
+    // "If several changes bring somebody in: the oldest that counts, or else the oldest." The clock
+    // stands still in some tests, and then the id decides.
+    let age = |c: &usize| {
+        (
+            !brain.counting().contains(*c),
+            real.time(*c),
+            real.op_id(*c),
+        )
+    };
+    let first = brain.that_bring_in(signer).iter().min_by_key(age);
     let first = first.filter(|_| signer != FIRST_DEVICE && signer != FIRST_KIT);
     let place = |event: &Event| event.change.as_ref().and_then(|id| real.place(id));
     same("was brought in by", place(added), first)?;

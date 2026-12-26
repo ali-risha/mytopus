@@ -9,12 +9,14 @@
 //! Up to here, nothing of that needs the real code, and `reference.rs` was written without a look at it.
 //! `real.rs` writes the same histories with real keys and signatures, `compare.rs` compares what the
 //! real code makes of them, and `agreement.rs` does that for all of the histories. `bytes.rs` is about
-//! changes that are damaged or forged, and about the limits.
+//! changes that are damaged or forged, and about the limits. `syncing.rs` lets whole computers work
+//! with a storage that has problems.
 //!
 //! These variables make a run longer:
 //!
 //! - `WHO_BELONGS_HISTORIES`: how many random histories there are. `WHO_BELONGS_SEED` is the first
-//!   one. A failure prints its seed.
+//!   one. A failure prints its seed. The tests with files look at every fifth of them, and those with
+//!   whole computers at every fortieth.
 //! - `WHO_BELONGS_MORE_STEPS`: how much longer the short histories are. They have 2 or 3 steps
 //!   otherwise. One step more takes about 50 times as long.
 
@@ -24,6 +26,7 @@ mod agreement;
 mod attacks;
 #[path = "who_belongs/bytes.rs"]
 mod bytes;
+mod common;
 #[path = "who_belongs/compare.rs"]
 mod compare;
 #[path = "who_belongs/details.rs"]
@@ -46,6 +49,8 @@ mod search;
 mod set;
 #[path = "who_belongs/story.rs"]
 mod story;
+#[path = "who_belongs/syncing.rs"]
+mod syncing;
 
 use histories::{Dice, EVERYTHING, Plan, World};
 use story::Story;
