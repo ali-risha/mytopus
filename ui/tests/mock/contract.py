@@ -296,6 +296,7 @@ METHODS = {
     ),
     "agents.connect": ({"id": TEXT, "options": OPTIONS, "stamp": TEXT}, {"notes": [TEXT]}),
     "agents.disconnect": ({"id": TEXT, "stamp": TEXT}, {"notes": [TEXT]}),
+    "agents.disconnect_all": ({}, {"problems": [{"agent": TEXT, "problem": PROBLEM}]}),
     "agents.look": (
         {"id": TEXT},
         {

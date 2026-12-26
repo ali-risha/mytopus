@@ -9,8 +9,8 @@ import { h, Part, pictureAddress } from '../lib/dom.js';
 import { live } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { date, t } from '../lib/text.js';
-import { say, withBoxes } from '../lib/theirs.js';
-import { button, Field, toFirstWrong, trouble } from '../lib/ui.js';
+import { say, theirs } from '../lib/theirs.js';
+import { asWrong, button, Field, toFirstWrong, trouble } from '../lib/ui.js';
 
 const LONGEST_FILE = 100_000;
 const KEY = /AGE-SECRET-KEY-PQ-1[02-9AC-HJ-NP-Z]{58}/;
@@ -79,7 +79,7 @@ export class KitSteps extends Part {
       h('h2', { tabindex: -1, focus: true }, t('kit.check')),
       h('p', null, t('kit.check.text')),
       h(Field, {
-        label: withBoxes(kit.ask),
+        label: theirs(kit.ask),
         className: 'short',
         value: this.typed,
         wrong: this.wrong,
@@ -118,7 +118,7 @@ export class KitSteps extends Part {
         this.props.done();
         return;
       } catch (error) {
-        if (error.code === 'wrong') this.wrong = [withBoxes(error.message), ' ', error.hint && withBoxes(error.hint)];
+        if (error.code === 'wrong') this.wrong = asWrong(error);
         else this.problem = error;
       }
     }
@@ -187,7 +187,7 @@ export class KeyField extends Part {
   }
 
   fail(error) {
-    this.set(this.text, [withBoxes(error.message), ' ', error.hint && withBoxes(error.hint)]);
+    this.set(this.text, asWrong(error));
     toFirstWrong(this.node);
   }
 }

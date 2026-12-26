@@ -7,7 +7,7 @@ import { act } from '../lib/live.js';
 import { tell, tellProblem } from '../lib/news.js';
 import { t, visible } from '../lib/text.js';
 import { askToLeave, keepSafe, TextBox } from '../lib/textbox.js';
-import { say, theirs, withBoxes } from '../lib/theirs.js';
+import { say, theirs } from '../lib/theirs.js';
 import { button, Field, Fold, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { isCode, whoSaved } from '../lib/words.js';
 
@@ -203,9 +203,9 @@ export class Editor extends Part {
   explain() {
     const { code, message, hint } = this.problem;
     // Read out at once, because it says why the text is not saved.
-    const why = h('span', { role: 'alert' }, withBoxes(message));
+    const why = theirs(message, 'span', { role: 'alert' });
     if (code === 'secret') {
-      return note('warn', why, hint && withBoxes(hint), button(t('editor.secret.save'), () => this.save({ even_if_secret: true })));
+      return note('warn', why, hint && theirs(hint), button(t('editor.secret.save'), () => this.save({ even_if_secret: true })));
     }
     if (code === 'changed' && this.theirs) {
       return note(

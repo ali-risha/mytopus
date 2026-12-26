@@ -5,7 +5,7 @@ import { h, Part } from './dom.js';
 import { watch } from './live.js';
 import { justArrived } from './router.js';
 import { t } from './text.js';
-import { Answer, icon } from './ui.js';
+import { Answer, drawing, icon } from './ui.js';
 
 /** A screen that loads data, and loads it again when something changed on this or another computer. */
 export class Screen extends Part {
@@ -58,6 +58,9 @@ export function head(title, { action, intro, focus = true } = {}) {
     intro && h('p', { class: 'intro' }, intro),
   );
 }
+
+/** Instead of a page, when the thing that it is about does not exist any more. */
+export const gone = (text) => h('div', { class: 'nothing' }, drawing('empty'), h('h1', { tabindex: -1, focus: justArrived() }, text));
 
 /**
  * The properties of a screen that has a list with a reading pane beside it. In a narrow window only one of them can be

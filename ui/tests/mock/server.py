@@ -73,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = program.call(self.path.removeprefix("/api/"), json.loads(body))
         except Problem as problem:
-            return self.answer_json(400, problem.body)
+            return self.answer_json(500 if problem.body["code"] == "internal" else 400, problem.body)
         return self.answer_json(200, answer)
 
     def log_message(self, *args):

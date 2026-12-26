@@ -143,6 +143,7 @@ Group   {"key", "by": By, "from", "to",
 | `agents.preview` | `{"id", "options"?: Options, "remove"?: bool}` | `{"changes": [{"path", "why", "what": "new" or "changed" or "removed", "diff": Diff}], "notes": [], "stamp"}` |
 | `agents.connect` | `{"id", "options": Options, "stamp"}` | `{"notes": []}` |
 | `agents.disconnect` | `{"id", "stamp"}` | `{"notes": []}` |
+| `agents.disconnect_all` | `{}` | `{"problems": [{"agent": "Cursor", "problem": {"code", "message", "hint"}}]}`, also works on a computer that was removed |
 | `agents.look` | `{"id"}` | `{"found": [{"key", "kind", "title", "preview", "path", "known": bool, "problem": "plain sentence" or null}]}`, what the agent already knows |
 | `agents.bring_in` | `{"id", "area", "keys": []}` | `{"saved": 12, "skipped": [{"title", "why"}]}` |
 

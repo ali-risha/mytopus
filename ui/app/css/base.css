@@ -12,6 +12,11 @@ html {
   scroll-padding-block: 5rem 2rem;
 }
 
+/* The news at the bottom does not hide what gets the focus. */
+:root:has(#news li) {
+  scroll-padding-block-end: 9rem;
+}
+
 body {
   margin: 0;
   background: var(--page);
@@ -118,7 +123,7 @@ img {
 mark {
   border-radius: 0.2em;
   background: var(--mark);
-  color: inherit;
+  color: var(--ink);
 }
 
 code,

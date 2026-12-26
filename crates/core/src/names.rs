@@ -10,6 +10,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use thiserror::Error;
 
+use crate::guard;
+
 /// Longest path that [`check_rel_path`] accepts. Leaves room for the person's own folder in
 /// front of it, because many Windows programs stop at 260 characters.
 pub const MAX_PATH_BYTES: usize = 200;
@@ -128,7 +130,10 @@ fn check_part(part: &str) -> Result<(), PathProblem> {
     if part.contains(['\\', ':', '*', '?', '"', '<', '>', '|']) {
         return Err(PathProblem::BadCharacter);
     }
-    if part.contains(|c: char| c.is_control() || is_invisible(c)) {
+    // Some emoji and scripts can't be written without these, for example Persian words.
+    let joins = |c: char| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}');
+    let is_bad = |c: char| c.is_control() || (is_invisible(c) && !joins(c));
+    if part.contains(is_bad) || (part.contains(joins) && guard::clean(part) != part) {
         return Err(PathProblem::Invisible);
     }
     if part.ends_with(|c: char| c == '.' || c.is_whitespace()) {
@@ -699,6 +704,10 @@ mod tests {
             "...a",
             "-rf",
             "50% & more; $5 'x' `y`",
+            // An airplane as a coloured picture, a cook, and "I go" in Persian.
+            "\u{2708}\u{fe0f} Trips.md",
+            "\u{1f469}\u{200d}\u{1f373}/cake.md",
+            "\u{645}\u{6cc}\u{200c}\u{631}\u{648}\u{645}.md",
         ] {
             assert_eq!(check_rel_path(path), Ok(()), "{path}");
         }
@@ -737,6 +746,9 @@ mod tests {
             ("a\u{85}b", Invisible),
             ("a\u{200b}b", Invisible),
             ("a\u{200d}b", Invisible),
+            ("a\u{200c}b", Invisible),
+            ("a\u{fe0f}b", Invisible),
+            (".g\u{200c}it", Invisible),
             ("a\u{202e}txt.exe", Invisible),
             ("a\u{2066}b", Invisible),
             ("\u{feff}a", Invisible),
