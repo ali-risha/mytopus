@@ -11,7 +11,7 @@ use crate::op::Kind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum How {
-    /// The person wrote it in the app, in a terminal or in the brain folder.
+    /// The person wrote it in the app.
     Person,
     /// An agent saved it.
     #[default]

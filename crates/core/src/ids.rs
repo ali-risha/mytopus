@@ -59,7 +59,7 @@ hex_id!(
     64
 );
 hex_id!(
-    /// Hash of a device's (or the recovery kit's) public signing key.
+    /// Hash of both public keys of a device or of the recovery kit.
     DeviceId,
     32
 );

@@ -13,7 +13,7 @@ Do you have Mytopus already? Install the new version over it. Your memory stays 
 
 Mytopus is not signed yet, so your computer does not know who made it.
 
-- **Windows** says that it protected your PC. Click **More info**, then **Run anyway**.
+- **Windows** says that it protected your PC. Click **More info**, then **Run anyway**. If there is no such button, a protection called *Smart App Control* is on, which allows nothing that is not signed. Please leave it on, and wait for a signed version of Mytopus.
 - **A Mac** says that it can't check Mytopus. Click **Done**. Then open **System Settings**, go to **Privacy & Security**, scroll down, and click **Open Anyway** next to Mytopus.
 - **Linux** starts an AppImage only after you allow it: right-click the file, open **Properties**, and allow it to be run as a program.
 
