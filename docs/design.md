@@ -409,6 +409,10 @@ one is not.
   the same step. Then `last` only has what counted before.
 - In each of `prev`, `seen`, `last` and `old`, a new change names at most 1,000 others. There are only more if somebody
   floods the brain.
+- Normal use stays far away from the limits in rule 10. Fifty saves a day need about 100 MB in ten years, and replacing
+  a device takes three changes about members and vault keys. From 80 percent of one of the limits on, the program warns
+  the person. Then there is still room to remove a device that floods the brain. The person also has to change the
+  password of the storage, because a device that is out can go on writing there.
 - A device that is out signs nothing with its own key. It gets no keys and sends no contents. But it still sends the
   changes about members that are not in the storage yet, for example a removal from before it knew that it is out, and
   what they have seen. For that it uses the newest key of the brain that it has.
