@@ -1,5 +1,6 @@
 """The app in a browser window that nobody sees, with short words for what a person does and sees there."""
 
+import os
 import re
 
 from playwright.sync_api import expect
@@ -7,28 +8,91 @@ from playwright.sync_api import expect
 from mock.data import SCENES
 from mock.server import Server
 
+# `msedge` or `chrome` is the one that is installed on this computer, `chromium` the one that Playwright downloads.
+BROWSER = os.environ.get("MYTOPUS_UI_BROWSER", "msedge" if os.name == "nt" else "chromium")
+
 # The browser writes these lines itself. Every error of the program is in `problems` too, where check() looks at it.
-FROM_BROWSER = re.compile(r"Failed to load resource: the server responded with a status of 40[01] ")
+FROM_BROWSER = re.compile(r"Failed to load resource: the server responded with a status of (?:400|401|500) ")
 NO_ANSWER = "Failed to load resource: net::ERR_EMPTY_RESPONSE"
 PLACE_WITHOUT_VALUE = re.compile(r"\{\w+\}")
+
+# A pretend language that is written from right to left: every text of the app is longer and has marks around it.
+MARKS = "«»·"
+LANGUAGES = """
+export const LANGUAGES = {
+  en: { name: 'English', dir: 'ltr', load: () => import('./en.js') },
+  he: { name: 'Marked', dir: 'rtl', load: () => import('./marked.js') },
+};
+"""
+MARKED = """
+import texts from './en.js';
+const mark = (text) => `«${text}${'·'.repeat(Math.min(12, Math.ceil(text.length * 0.4)))}»`;
+const markAll = (all) => Object.fromEntries(Object.entries(all).map(([key, text]) => [key, typeof text === 'string' ? mark(text) : markAll(text)]));
+export default markAll(texts);
+"""
+
+# What is wrong with the page as it is now. A box that scrolls or cuts by itself may have wide things in it.
+IS_TIDY = """() => {
+  const width = document.documentElement.clientWidth;
+  const wrong = [];
+  const name = (node) => `${node.tagName.toLowerCase()}.${node.className} “${node.textContent.slice(0, 40)}”`;
+  const isForeign = (node) =>
+    /^(script|iframe|object|embed|style|svg|link|base|video|audio)$/i.test(node.tagName) ||
+    (node.tagName === 'A' && !node.getAttribute('href').startsWith('#/')) ||
+    (node.tagName === 'IMG' && !/^(icon-small|art\\/[a-z]+)\\.svg$|^data:image\\/svg/.test(node.getAttribute('src'))) ||
+    [...node.attributes].some((attribute) => attribute.name.startsWith('on') || (attribute.name === 'style' && node !== document.documentElement));
+  const look = (node, isCut) => {
+    const box = node.getBoundingClientRect();
+    if (isForeign(node)) wrong.push(`foreign: ${name(node)}`);
+    const { overflowX, display } = getComputedStyle(node);
+    if (!isCut && box.width > 1 && box.height > 1) {
+      if (box.right > width + 1 || box.left < -1) wrong.push(`${Math.round(box.left)} to ${Math.round(box.right)}: ${name(node)}`);
+      // A little into the empty edge of the box around it is all right.
+      const room = Math.max(2, node.parentElement.getBoundingClientRect().width - box.width);
+      if (overflowX === 'visible' && display !== 'inline' && node.scrollWidth > node.clientWidth + room) wrong.push(`${node.scrollWidth - node.clientWidth} too wide: ${name(node)}`);
+    }
+    for (const child of node.children) look(child, isCut || overflowX !== 'visible');
+  };
+  if (document.documentElement.scrollWidth > width) wrong.push(`The page is ${document.documentElement.scrollWidth} wide.`);
+  look(document.body, false);
+  return wrong.slice(0, 6);
+}"""
 
 expect.set_options(timeout=6_000)
 
 
-class App:
-    """`scene` names the invented data. `prepare(app)` can change the program or the page before it opens."""
+def launch(playwright):
+    return playwright.chromium.launch(channel=None if BROWSER == "chromium" else BROWSER, headless=True)
 
-    def __init__(self, browser, scene, *, width=1280, height=800, theme="light", prepare=None, start=True, **options):
+
+class App:
+    """`scene` names the invented data. `prepare(app)` can change the program or the page before it opens.
+
+    With `is_marked`, the app speaks the pretend language with the marks.
+    """
+
+    is_marked = False
+
+    def __init__(self, browser, scene, *, width=1280, height=800, theme="light", is_marked=False, prepare=None, start=True, **options):
         self.scene = scene
         self.program = SCENES[scene]()
         self.server = Server(self.program).__enter__()
+        self.is_marked = is_marked
+        if is_marked:
+            self.server.extra = {"/strings/languages.js": LANGUAGES, "/strings/marked.js": MARKED}
+            self.program.settings["language"] = "he"
+            options = {"locale": "he-IL", **options}
         self.console, self.errors, self.outside, self.questions = [], [], [], []
         self.expected = set()
         self.was_silent = False
+        self.running = set()
         options = {"locale": "en-GB", "timezone_id": "Europe/Lisbon", **options}
         self.context = browser.new_context(viewport={"width": width, "height": height}, color_scheme=theme, **options)
         self.context.set_default_timeout(6_000)
         self.context.on("request", self.on_request)
+        self.context.on("request", self.running.add)
+        self.context.on("requestfinished", self.running.discard)
+        self.context.on("requestfailed", self.running.discard)
         self.page = self.context.new_page()
         self.page.on("console", lambda message: self.console.append(message.text))
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -64,24 +128,32 @@ class App:
     def go(self, path):
         self.page.evaluate("path => { location.hash = path }", path)
 
+    def named(self, name, exact=True):
+        """How to look for a text of the app, or for a foreign one. The marks can be anywhere in it."""
+        if not self.is_marked or isinstance(name, re.Pattern):
+            return name
+        signs = f"[{MARKS}]*"
+        pattern = signs + signs.join(re.escape(sign) for sign in name) + signs
+        return re.compile(f"^{pattern}$" if exact else pattern)
+
     def button(self, name, exact=True):
-        return self.page.get_by_role("button", name=name, exact=exact)
+        return self.page.get_by_role("button", name=self.named(name, exact), exact=exact)
 
     def click(self, name, exact=True):
         self.button(name, exact).click()
 
     def link(self, name, exact=True):
-        return self.page.get_by_role("link", name=name, exact=exact)
+        return self.page.get_by_role("link", name=self.named(name, exact), exact=exact)
 
     def fold(self, name):
         """Something that is folded away."""
-        return self.page.locator("summary", has_text=name)
+        return self.page.locator("summary", has_text=self.named(name, exact=False))
 
     def field(self, label):
-        return self.page.get_by_label(label, exact=True)
+        return self.page.get_by_label(self.named(label), exact=True)
 
     def tick(self, label):
-        self.page.get_by_label(label, exact=True).check()
+        self.field(label).check()
 
     def press(self, *keys):
         for key in keys:
@@ -99,6 +171,13 @@ class App:
             self.page.wait_for_timeout(50)
         raise AssertionError(f"It never became true: {source}")
 
+    def settle(self):
+        """Wait until the page has all its data."""
+        quiet = 0
+        while quiet < 2:
+            self.page.wait_for_timeout(30)
+            quiet = 0 if self.running else quiet + 1
+
     # ---- what a person sees ----
 
     @property
@@ -110,11 +189,11 @@ class App:
         return self.page.get_by_role("dialog")
 
     def title(self, text):
-        expect(self.page.locator("h1").filter(visible=True).first).to_have_text(text)
+        expect(self.page.locator("h1").filter(visible=True).first).to_have_text(self.named(text))
 
     def sees(self, *texts):
         for text in texts:
-            expect(self.page.get_by_text(text).filter(visible=True).first).to_be_visible()
+            expect(self.page.get_by_text(self.named(text, exact=False)).filter(visible=True).first).to_be_visible()
 
     def misses(self, *texts):
         for text in texts:
@@ -124,10 +203,12 @@ class App:
         expect(self.page.locator("#news li").filter(has_text=text).first).to_be_visible()
 
     def focused(self):
-        """What a screen reader would name: the label of what has the focus."""
+        """What a screen reader would name: the label of what has the focus. Nothing if it is not in the page, for example
+        between the last control of a dialog and the first one, where the browser has its own."""
         return self.page.evaluate(
             """() => {
               const node = document.activeElement;
+              if (node === document.body) return '';
               return (node.getAttribute('aria-label') ?? node.labels?.[0]?.innerText ?? node.innerText ?? '').trim();
             }"""
         )
@@ -139,6 +220,11 @@ class App:
                 return
             self.page.wait_for_timeout(50)
         raise AssertionError(f"“{self.focused()}” has the focus, not “{name}”.")
+
+    def is_tidy(self):
+        """Nothing sticks out at the sides, so nobody has to scroll sideways, and nothing foreign is in the page."""
+        wrong = self.page.evaluate(IS_TIDY)
+        assert wrong == [], f"{self.page.url.split('/', 3)[3]}: {wrong}"
 
     # ---- what the program got ----
 
@@ -194,7 +280,7 @@ class App:
         assert self.errors == []
         lines = [line for line in self.console if not FROM_BROWSER.match(line)]
         assert [line for line in lines if not (self.was_silent and line == NO_ANSWER)] == []
-        assert self.outside == [], self.outside
+        assert self.outside == []
         assert set(self.questions) <= {"beforeunload"}
         assert self.page.evaluate("window.hacked ?? null") is None
         if not self.scene.startswith("hostile") and "places" not in self.expected:

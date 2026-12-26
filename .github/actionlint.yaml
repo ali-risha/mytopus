@@ -3,5 +3,6 @@
 paths:
   .github/workflows/*.yml:
     ignore:
-      # GitHub added this key after actionlint 1.7.12 came out. A newer version will know it.
+      # GitHub added both in 2026, after actionlint 1.7.12 came out. A newer version will know them.
       - unexpected key "cache-mode" for "(workflow|job)" section
+      - reusable workflow call "\$/\.github/workflows/[a-z]+\.yml" at "uses" is not following the format

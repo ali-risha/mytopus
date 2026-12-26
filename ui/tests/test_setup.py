@@ -89,7 +89,7 @@ def test_start_new(open_app):
     app.title("Which agents should share the memory?")
     app.is_nowhere(key)
     app.is_nowhere(key.removeprefix(KEY_START)[6:12])
-    app.sees("Not found here: Hermes")
+    expect(app.page.get_by_text("Not found here:")).to_have_text("Not found here: Hermes")
     for agent in ("Claude Code", "Codex"):
         expect(app.field(agent)).to_be_checked()
     app.fold("See what changes in 4 files").first.click()
@@ -499,6 +499,23 @@ def test_an_agent_with_unreadable_files(open_app):
     expect(broken.get_by_role("checkbox")).to_be_disabled()
     app.click("Connect one agent")
     app.title("What your agents already know")
+
+
+def test_the_folder_for_other_agents(open_app):
+    """It is offered when it is there, but only the person knows whether it is of any use."""
+
+    def prepare(app):
+        next(one for one in app.program.agents if one["id"] == "general")["installed"] = True
+
+    app = open_app("new", prepare=prepare)
+    to_agents(app)
+    app.sees("It only helps if they read the folder .agents in your home folder.")
+    expect(app.field("Other agents")).not_to_be_checked()
+    expect(app.button("Connect 2 agents")).to_be_enabled()
+    app.tick("Other agents")
+    app.click("Connect 3 agents")
+    app.title("What your agents already know")
+    assert [request["id"] for request in app.program.called("agents.connect")] == ["claude-code", "codex", "general"]
 
 
 def test_no_agents_on_this_computer(open_app):

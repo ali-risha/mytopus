@@ -23,7 +23,7 @@ def open_area(app, name):
 
 
 def test_list(areas):
-    expect(areas.page.locator(".card h3")).to_have_text(["Personal", "Work", "Bakery website"])
+    expect(areas.page.locator(".card h2")).to_have_text(["Personal", "Work", "Bakery website"])
     expect(card(areas, "Personal")).to_contain_text("All connected agents")
     expect(card(areas, "Personal")).to_contain_text("Don’t keep chats")
     expect(card(areas, "Work")).to_contain_text("Claude Code, Codex")
@@ -175,7 +175,7 @@ def test_the_first_area_stays(areas):
 
 def test_an_area_that_is_gone(areas):
     areas.go("#/areas/no-such-area")
-    areas.sees("This area is not there any more.")
+    areas.title("This area is not there any more.")
     areas.page.locator("main").get_by_role("link", name="Areas").click()
     areas.title("Areas")
 

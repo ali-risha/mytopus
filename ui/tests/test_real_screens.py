@@ -225,6 +225,9 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     phone.computer.until(lambda: phone.computer.ask("state")["phase"] == "removed", "the phone is out")
     phone.look()
     phone.title("This computer was removed")
+    phone.click("Take Mytopus out of my agents")
+    phone.click("Take it out")
+    phone.sees("Your agents on this computer no longer use Mytopus.")
 
 
 def test_undo_delete_and_erase(screens):

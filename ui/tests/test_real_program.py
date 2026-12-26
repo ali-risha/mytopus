@@ -209,6 +209,7 @@ def test_several_computers(start, tmp_path):
     phone.ask("copy.now")
     phone.until(lambda: phone.ask("state")["phase"] == "removed", "the phone is out")
     assert phone.refused("items.list") == "not_allowed"
+    assert phone.ask("agents.disconnect_all") == {"problems": []}
     desk.ask("copy.set", place=None)
     assert not desk.ask("state")["copy"]["on"]
 
