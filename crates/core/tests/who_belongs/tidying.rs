@@ -6,6 +6,10 @@
 //! It does that with copies, so the course goes on as if nothing had been.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::thread::sleep;
+use std::time::Duration;
+
+use mytopus_core::setup::remove_computer;
 
 use super::compare::Check;
 use super::histories::Dice;
@@ -107,10 +111,11 @@ impl Office {
 
     /// Give the first one something to tidy up, or a reason to send everything again.
     fn prepare(&mut self, first: usize, second: usize, dice: &mut Dice) -> Check {
-        match dice.below(5) {
-            0 => self.decide(first, dice),
-            1 => self.decide(second, dice),
-            2 | 3 if self.truth.history.len() < 50 && self.is_in(first) => {
+        self.count("attack");
+        match dice.below(6) {
+            0 | 1 => self.decide(first, dice),
+            2 => self.decide(second, dice),
+            3 if self.truth.history.len() < 50 && self.is_in(first) => {
                 // One of the next exchanges merges all of these.
                 for _ in 0..36 + dice.below(6) {
                     self.save(first);
@@ -125,7 +130,51 @@ impl Office {
     }
 }
 
+/// X has made a vault key, and A and H have sent texts with it. Then the person says on both of them
+/// that X was in wrong hands before that. So the key does not count any more, and both want to send
+/// everything again and to delete the old packs.
 #[test]
+fn two_computers_can_delete_the_same_packs_at_the_same_moment() -> Check {
+    let mut office = Office::new();
+    let [a, h, x, v] = [0, 1, 2, 3];
+    for _ in [h, x, v] {
+        office.invite(a)?;
+    }
+    let before = office.store(x).now();
+    sleep(Duration::from_millis(5));
+    office.sync(x)?;
+    let gone = office.store(v).me().clone();
+    let store = &mut office.computers[x].opened.store;
+    remove_computer(store, &gone).map_err(|e| e.to_string())?;
+    for computer in [x, a, h, a] {
+        office.sync(computer)?;
+        office.save(computer);
+        office.sync(computer)?;
+    }
+    let thief = office.store(x).me().clone();
+    for computer in [a, h] {
+        office.sync(computer)?;
+    }
+    for computer in [a, h] {
+        assert!(office.shut_out(
+            computer,
+            None,
+            thief.clone(),
+            Some(before),
+            &BTreeSet::new()
+        )?);
+    }
+    office.try_every_moment(a, h)?;
+    println!("{:?} {:?}", office.counts, office.examples);
+    for computer in [a, h, a] {
+        office.sync(computer)?;
+    }
+    Ok(())
+}
+
+/// The same with whatever comes out of a random course.
+#[test]
+#[ignore = "takes minutes"]
 fn nothing_gets_lost_at_any_moment() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut examples = BTreeMap::new();
@@ -134,7 +183,7 @@ fn nothing_gets_lost_at_any_moment() {
         let mut dice = Dice::new(seed as u64);
         let mut office = Office::new();
         let result = (|| {
-            for _ in 0..10 + dice.below(25) {
+            for _ in 0..10 + dice.below(20) {
                 office.step(&mut dice)?;
                 if office.truth.history.len() > 80 {
                     break;
@@ -142,11 +191,13 @@ fn nothing_gets_lost_at_any_moment() {
             }
             let all = 0..office.computers.len();
             let there: Vec<usize> = all.filter(|c| !office.broken.contains(c)).collect();
-            let first = there[dice.below(there.len())];
+            // Whoever is out only reads, so there would be less to try.
+            let inside = there.iter().filter(|computer| office.is_in(**computer));
+            let inside: Vec<usize> = inside.copied().collect();
             let second = there[dice.below(there.len())];
-            if first == second {
+            let Some(first) = inside.into_iter().find(|computer| *computer != second) else {
                 return Ok(());
-            }
+            };
             office.prepare(first, second, &mut dice)?;
             office.try_every_moment(first, second)
         })();

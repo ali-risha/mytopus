@@ -195,6 +195,9 @@ impl Office {
             self.computers[computer] = original;
         }
         *self.storage.memory.files.lock().unwrap() = files;
+        for by_guest in [false, true] {
+            self.storage.take_written(by_guest);
+        }
         self.truth.keys.truncate(keys);
         result
     }

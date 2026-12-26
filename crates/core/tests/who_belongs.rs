@@ -9,14 +9,19 @@
 //! Up to here, nothing of that needs the real code, and `reference.rs` was written without a look at it.
 //! `real.rs` writes the same histories with real keys and signatures, `compare.rs` compares what the
 //! real code makes of them, and `agreement.rs` does that for all of the histories. `bytes.rs` is about
-//! changes that are damaged or forged, and about the limits. `syncing.rs` lets whole computers work
-//! with a storage that has problems.
+//! changes that are damaged or forged, and about the limits.
+//!
+//! The rest is about whole computers that share a storage. `office.rs` has several of them, and
+//! `storage.rs` makes trouble. `truth.rs` tells the reference what they sign, and `library.rs` knows who
+//! can read what. `syncing.rs` lets them work at random and says what has to be true in the end,
+//! `tidying.rs` tries every moment of one exchange, `flooding.rs` fills the brain as a thief would,
+//! and `undoing.rs` tells what is not as good as it could be when a removal undoes others.
 //!
 //! These variables make a run longer:
 //!
 //! - `WHO_BELONGS_HISTORIES`: how many random histories there are. `WHO_BELONGS_SEED` is the first
 //!   one. A failure prints its seed. The tests with files look at every fifth of them, and those with
-//!   whole computers at every fiftieth.
+//!   whole computers only at every fiftieth or hundredth.
 //! - `WHO_BELONGS_MORE_STEPS`: how much longer the short histories are. They have 2 or 3 steps
 //!   otherwise. One step more takes about 50 times as long.
 
