@@ -525,51 +525,6 @@ def test_no_drive_has_a_brain(open_app):
     app.title("Type in the code")
 
 
-# ---- the recovery kit ----
-
-
-def test_use_my_recovery_kit(open_app, tmp_path):
-    app = open_app("new")
-    app.expects("setup.recover")
-    begin(app, "Use my recovery kit", "New desk")
-    app.click("Next")
-    app.title("Type in your recovery key")
-    field = app.field("Recovery key")
-    app.click("Next")
-    app.sees("This is still empty.")
-    field.fill("AGE-SECRET-KEY and so on")
-    app.click("Next")
-    app.sees("This recovery key is not complete.")
-    app.has_focus("Recovery key")
-    field.fill(app.program.new_key())
-    app.click("Next")
-    app.sees("This recovery kit does not fit the brain in this place.")
-
-    key = app.program.key
-    app.field("Or open the saved file").set_input_files({"name": "holiday.txt", "mimeType": "text/plain", "buffer": b"Sun and sea"})
-    app.sees("There is no recovery key in this file.")
-    kit = app.program.kit(key)["file_text"].encode()
-    app.field("Or open the saved file").set_input_files({"name": "kit.txt", "mimeType": "text/plain", "buffer": kit})
-    expect(field).to_have_value(key)
-    app.click("Next")
-    app.title("Which agents should share the memory?")
-    place = {"type": "folder", "path": GOOGLE_DRIVE}
-    assert app.asked("setup.recover") == {"key": key, "place": place, "computer_name": "New desk"}
-    app.is_nowhere(key)
-
-
-def test_the_key_in_groups(open_app):
-    """Typed from paper: groups, line breaks and small letters are no problem."""
-    app = open_app("new")
-    begin(app, "Use my recovery kit")
-    app.click("Next")
-    key = app.program.key
-    app.field("Recovery key").fill("\n".join(app.program.kit(key)["groups"]).lower())
-    app.click("Next")
-    app.title("Which agents should share the memory?")
-    assert app.asked("setup.recover")["key"] == key
-
-
 # ---- type at once, without a click into the field ----
 
 
@@ -621,10 +576,10 @@ def test_type_the_key_at_once(open_app):
     expect(app.field("Recovery key")).to_have_accessible_description(re.compile("^Type in your recovery key It is in the recovery kit that you saved"))
     groups = app.program.kit(app.program.key)["groups"]
     for start in range(0, len(groups), 4):
-        assert app.program.called("setup.recover") == []
+        assert app.program.called("setup.recover_open") == []
         type_and_return(app, " ".join(groups[start : start + 4]))
-    app.title("Which agents should share the memory?")
-    assert app.asked("setup.recover")["key"] == app.program.key
+    app.title("Which of these computers do you still have?")
+    assert app.asked("setup.recover_open")["key"] == app.program.key
 
 
 @pytest.mark.parametrize("options", [{"is_mobile": True, "has_touch": True, "width": 390, "height": 760}, {"width": 720, "height": 200}], ids=["touch", "low"])

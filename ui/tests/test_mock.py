@@ -70,7 +70,7 @@ def test_a_whole_life():
     with pytest.raises(Problem):
         program.call("recovery.confirm", {"typed": "nothing"})
     program.call("recovery.confirm", {"typed": kit["key"][-6:]})
-    assert program.call("recovery.test", {"key": kit["key"]}) == {"works": True}
+    assert program.call("recovery.test", {"key": kit["key"]}) == {"works": True, "copy": "off", "problem": None}
 
     stamp = program.call("agents.preview", {"id": "claude-code"})["stamp"]
     program.call("agents.connect", {"id": "claude-code", "options": EVERYTHING, "stamp": stamp})
@@ -97,6 +97,7 @@ def test_a_whole_life():
     assert problem.value.body["code"] == "no_copy"
     program.call("copy.set", {"place": FOLDER})
     program.call("copy.now", {})
+    assert program.call("recovery.test", {"key": kit["key"]})["copy"] == "works"
     for yes in (False, True):
         program.call("computers.add_start", {})
         while (shown := program.call("computers.add_status", {}))["state"] != "asking":

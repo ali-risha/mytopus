@@ -57,6 +57,7 @@ OTHER_SERVER = Problem(
 
 
 NOT_JOINING = Problem("not_ready", "This computer is not joining a brain.", "Enter the code from your other computer again.")
+NOT_OPENED = Problem("not_ready", "No brain was opened with a recovery kit.", "Enter your recovery key again.")
 NO_CODE = Problem("changed", "This code can't be used any more.", "Start again to get a new code.")
 OTHER_NUMBER = Problem("changed", "This is not the number that is shown now.", "Compare the numbers on both computers once more.")
 
@@ -174,6 +175,10 @@ class Program:
         ]
         self.key = self.new_key()
         self.next_key = None
+        self.old_computers = []  # what the recovery kit finds in the copy
+        self.missing = [[]]  # whose changes have not all arrived there, for one look after the other
+        self.opened = None  # the place of the copy that the kit has opened
+        self.kit_problem = None  # why the kit can't open the copy
 
         self.place = None
         self.place_label = None
@@ -379,8 +384,9 @@ class Program:
             raise Problem("invalid", "The computer needs a name.", "Type a name, for example Laptop.")
         self.phase = "ready"
         self.revision += 1
-        self.computer = {"id": "computer-1", "name": computer_name}
-        self.computers[0]["name"] = computer_name
+        # Also if this computer had a brain before, it is a new one for the brain that it gets now.
+        self.computer = {"id": self.new_id("computer"), "name": computer_name}
+        self.computers = [{**self.computer, "this": True, "added": self.now(), "last_seen": self.now(), "removed": False}]
 
     def may_set_up(self, put_aside):
         if self.phase == "ready":
@@ -407,15 +413,25 @@ class Program:
             raise Problem("wrong", "This recovery key has a typing mistake in it.", "Compare every group with your recovery kit, or paste the whole key.")
         return KEY_START + rest
 
-    def do_setup_recover(self, key, place, computer_name, secret=None, put_aside=False):
+    def do_setup_recover_open(self, key, place, secret=None, put_aside=False):
         read = self.read_key(key)
         self.may_set_up(put_aside)
         self.need_brain(place, secret)
         if read != self.key:
             raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
+        self.opened = place
+        return {"computers": self.old_computers, "missing": next_of(self.missing)}
+
+    def do_setup_recover(self, computer_name, remove):
+        if self.opened is None:
+            raise NOT_OPENED
+        if not set(remove) <= {computer["id"] for computer in self.old_computers}:
+            raise Problem("not_found", "This doesn't exist any more.")
         self.start(computer_name)
         self.kit_saved = True
-        self.use_place(place)
+        self.computers += [{**computer, "removed": computer["id"] in remove} for computer in self.old_computers]
+        self.use_place(self.opened)
+        self.opened = None
 
     def do_setup_join_start(self, code, place, computer_name, secret=None, put_aside=False):
         letters = "".join(c for c in code.upper() if c.isalnum())
@@ -1100,7 +1116,10 @@ class Program:
         self.revision += 1
 
     def do_recovery_test(self, key):
-        return {"works": self.read_key(key) == self.key}
+        if self.read_key(key) != self.key:
+            return {"works": False, "copy": "off", "problem": None}
+        copy = "off" if self.place is None else "failed" if self.kit_problem else "works"
+        return {"works": True, "copy": copy, "problem": self.kit_problem if copy == "failed" else None}
 
     # ---- where the copy is kept ----
 

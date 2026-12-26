@@ -226,10 +226,11 @@ METHODS = {
         },
     ),
     "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO)}, {"kit": KIT}),
-    "setup.recover": (
-        {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},
-        {},
+    "setup.recover_open": (
+        {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "put_aside": Optional(YES_NO)},
+        {"computers": [COMPUTER], "missing": [TEXT]},
     ),
+    "setup.recover": ({"computer_name": TEXT, "remove": [TEXT]}, {}),
     "setup.join_start": (
         {"code": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},
         {},
@@ -377,7 +378,7 @@ METHODS = {
     "computers.remove": ({"id": TEXT}, {}),
     "recovery.new": ({}, {"kit": KIT}),
     "recovery.confirm": ({"typed": TEXT}, {}),
-    "recovery.test": ({"key": TEXT}, {"works": YES_NO}),
+    "recovery.test": ({"key": TEXT}, {"works": YES_NO, "copy": OneOf("off", "works", "failed"), "problem": Maybe(PROBLEM)}),
     "copy.get": ({}, {"place": Maybe(PLACE), "suggestions": [SUGGESTION]}),
     "copy.check": (
         {"place": PLACE, "secret": Optional(TEXT), "trust": Optional(TEXT)},

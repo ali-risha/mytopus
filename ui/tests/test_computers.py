@@ -298,8 +298,40 @@ def test_a_kit_that_works(computers):
     computers.has_focus("Recovery key")
     computers.page.keyboard.type(" ".join(computers.program.kit(key)["groups"]).lower())
     computers.press("Enter")
-    computers.sees("This kit works.", "Put it back in its safe place.")
+    computers.sees("This kit works.", "It has just opened your encrypted copy. Put it back in its safe place.")
     assert computers.asked("recovery.test") == {"key": key}
+    computers.is_nowhere(key)
+
+
+def test_a_kit_without_a_copy(computers):
+    """It is the right one, but alone it brings nothing back."""
+    computers.program.place = None
+    key = computers.program.key
+    computers.link("Test a recovery kit").click()
+    computers.field("Recovery key").fill(key)
+    computers.click("Test it")
+    computers.sees("This is the right kit, but there is no copy yet.", "If the computer is lost, the kit alone brings nothing back.")
+    computers.misses("This kit works.")
+    computers.is_nowhere(key)
+    computers.link("Choose a place for a copy").click()
+    computers.title("Settings")
+
+
+def test_a_kit_that_cannot_open_the_copy_now(computers):
+    problem = {"code": "offline", "message": "OneDrive can't be reached right now.", "hint": "Check your internet connection."}
+    computers.program.kit_problem = problem
+    key = computers.program.key
+    computers.link("Test a recovery kit").click()
+    computers.field("Recovery key").fill(key)
+    computers.click("Test it")
+    computers.sees("This is the right kit, but it could not open your copy just now.", problem["message"], problem["hint"])
+    computers.misses("This kit works.")
+    # Nobody has to type so many letters again for the next try.
+    expect(computers.field("Recovery key")).to_have_value(key)
+    computers.program.kit_problem = None
+    computers.click("Test it")
+    computers.sees("This kit works.")
+    computers.misses("This is the right kit, but")
     computers.is_nowhere(key)
 
 

@@ -55,7 +55,8 @@ The brain is encrypted anyway, but others in that network can read the password 
 | `notices.close` | `{"id"}` | `{}`, the person has seen this notice |
 | `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
 | `setup.create` | `{"computer_name", "put_aside"?: bool}` | `{"kit": Kit}` |
-| `setup.recover` | `{"key", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
+| `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "missing": ["Laptop"]}` |
+| `setup.recover` | `{"computer_name", "remove": ["id"]}` | `{}` |
 | `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
 | `setup.join_status` | `{}` | `{"state": "waiting" or "asking" or "ready" or "refused" or "expired", "check": "123 456" or null}` |
 | `setup.join_answer` | `{"yes": bool, "check"?: "123 456"}` | `{}`, or the error `changed` |
@@ -73,6 +74,17 @@ The brain is encrypted anyway, but others in that network can read the password 
           "problem": {"code", "message", "hint"} | null},
  "notices": [{"id", "level": "info" | "warn" | "problem", "message", "hint": "..." | null, "can_close": bool}]}
 ```
+
+**With the recovery kit**, the set-up has two steps. `setup.recover_open` opens the copy with the key. It fetches
+everything, so it can take a while, but it changes nothing. `computers` are the ones that belong to the brain now, in the
+same form as in `computers.list`. `missing` names computers whose changes have not arrived completely, for example because
+a cloud drive is still copying. The person can look again, which is the same request once more, or go on.
+
+Then the person says for each computer whether they still have it. `setup.recover` finishes the set-up and shuts out the
+ones in `remove`. This list always has to be there, `[]` if they still have all of them. What is missing of a computer
+that is shut out does not count later either. Errors: `not_ready` nothing is open any more, because the program was
+started again or another set-up began, so the person needs the key again. `not_found` an id that was not in the list.
+After `offline` or `busy`, the same request can simply be sent again.
 
 `phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `locked` its key can't be read
 from the keychain right now, `damaged` the files of the brain on this computer can't be read any more, `newer` a newer
@@ -218,7 +230,11 @@ example in two areas, because nobody can say which of them the password is for.
 | `computers.remove` | `{"id"}` | `{}` |
 | `recovery.new` | `{}` | `{"kit": Kit}`. The old kit works until the new one is confirmed. |
 | `recovery.confirm` | `{"typed"}` | `{}`, or the error `wrong` |
-| `recovery.test` | `{"key"}` | `{"works": bool}` |
+| `recovery.test` | `{"key"}` | `{"works": bool, "copy": "off" or "works" or "failed", "problem": {"code", "message", "hint"} or null}` |
+
+The test of a kit has four results. `works` is false if it is not the kit of this brain. Otherwise `copy` says whether it
+could bring the memory back: `works` it has just opened the copy, `off` there is no copy, so the kit alone brings nothing
+back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why.
 
 A new computer gets in with a code and a number. The old computer shows the code (`computers.add_start`), and the person
 types it on the new one (`setup.join_start`). As soon as both know of each other, their state is `asking` and both show the

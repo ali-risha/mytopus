@@ -98,6 +98,15 @@ def start(tmp_path):
         computer.stop()
 
 
+def is_out(computer):
+    """Whether this computer knows that it was removed. It hears of that when it looks at the copy."""
+    try:
+        computer.ask("copy.now")
+    except Refused as problem:
+        assert problem.code == "not_allowed"  # it has heard of it already
+    return computer.ask("state")["phase"] == "removed"
+
+
 def test_everyday_things(start):
     desk = start("desk")
     assert desk.ask("state")["phase"] == "new"
@@ -106,7 +115,7 @@ def test_everyday_things(start):
     kit = desk.ask("setup.create", computer_name="Desk")["kit"]
     assert desk.refused("recovery.confirm", typed="nothing") == "wrong"
     desk.ask("recovery.confirm", typed=kit["key"][-6:])
-    assert desk.ask("recovery.test", key=kit["key"]) == {"works": True}
+    assert desk.ask("recovery.test", key=kit["key"]) == {"works": True, "copy": "off", "problem": None}
     assert desk.ask("recovery.new")["kit"]["key"] != kit["key"]
     state = desk.ask("state")
     assert (state["phase"], state["kit_saved"]) == ("ready", True)
@@ -202,6 +211,7 @@ def test_several_computers(start, tmp_path):
     desk.ask("copy.set", place=place)
     desk.ask("copy.now")
     desk.until(lambda: desk.ask("state")["copy"]["last"], "the first copy")
+    assert desk.ask("recovery.test", key=kit["key"]) == {"works": True, "copy": "works", "problem": None}
     assert desk.ask("copy.get")["place"] == place
 
     laptop = start("laptop")
@@ -226,21 +236,28 @@ def test_several_computers(start, tmp_path):
     arrived = lambda: (desk.ask("copy.now"), desk.ask("items.list")["total"] == 2)[1]  # noqa: E731
     desk.until(arrived, "the desk sees what the laptop saved")
 
+    # With the kit, the phone gets everything back, and the laptop is shut out, because the person has lost it.
     phone = start("phone")
-    wrong = {"key": "AGE-SECRET-KEY-PQ-1XXXX", "place": place, "computer_name": "Phone"}
-    assert phone.refused("setup.recover", **wrong) == "wrong"
-    phone.ask("setup.recover", key=kit["key"], place=place, computer_name="Phone")
+    assert phone.refused("setup.recover", computer_name="Phone", remove=[]) == "not_ready"
+    assert phone.refused("setup.recover_open", key="AGE-SECRET-KEY-PQ-1XXXX", place=place) == "wrong"
+    found = phone.ask("setup.recover_open", key=kit["key"], place=place)
+    old = {one["name"]: one["id"] for one in found["computers"]}
+    assert (set(old), found["missing"]) == ({"Desk", "Laptop"}, [])
+    assert phone.ask("state")["phase"] == "new"
+    assert phone.refused("setup.recover", computer_name="Phone", remove=["nobody"]) == "not_found"
+    phone.ask("setup.recover", computer_name="Phone", remove=[old["Laptop"]])
     assert phone.ask("items.list")["total"] == 2
     removed = phone.ask("state")["computer"]["id"]
     desk.until(lambda: (desk.ask("copy.now"), len(desk.ask("computers.list")["computers"]) == 3)[1], "three computers")
+    assert [one["name"] for one in desk.ask("computers.list")["computers"] if one["removed"]] == ["Laptop"]
+    laptop.until(lambda: is_out(laptop), "the laptop is out")
     # The desk has not added the phone itself, so it says that there is a new computer until the person has seen it.
     news = f"computer:{removed}"
     assert [(notice["id"], notice["can_close"]) for notice in desk.ask("state")["notices"]] == [(news, True)]
     desk.ask("notices.close", id=news)
     assert desk.ask("state")["notices"] == []
     desk.ask("computers.remove", id=removed)
-    phone.ask("copy.now")
-    phone.until(lambda: phone.ask("state")["phase"] == "removed", "the phone is out")
+    phone.until(lambda: is_out(phone), "the phone is out")
     assert phone.refused("items.list") == "not_allowed"
     assert phone.ask("agents.disconnect_all") == {"problems": []}
     desk.ask("copy.set", place=None)
@@ -386,7 +403,8 @@ def test_crashes(start, tmp_path):
 
 def restored(computer, key, place):
     try:
-        computer.ask("setup.recover", key=key, place=place, computer_name="Laptop")
+        computer.ask("setup.recover_open", key=key, place=place)
+        computer.ask("setup.recover", computer_name="Laptop", remove=[])
     except Refused as problem:
         assert problem.code == "wrong"
         return False
