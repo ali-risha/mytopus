@@ -5,6 +5,7 @@
 
 pub mod chat;
 pub mod guard;
+pub mod history;
 pub mod names;
 pub mod remote;
 pub mod secrets;
