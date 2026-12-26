@@ -6,3 +6,4 @@
 pub mod chat;
 pub mod names;
 pub mod remote;
+pub mod secrets;
