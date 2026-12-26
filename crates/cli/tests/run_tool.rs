@@ -35,7 +35,7 @@ const TOOL: &str = if cfg!(windows) {
      case \"$1\" in\n\
      login) echo \"login=$API_KEY mode=$MODE\" ;;\n\
      copy) cat ;;\n\
-     wait) echo ready; cat ;;\n\
+     wait) echo ready; exec cat ;;\n\
      end) exit 30 ;;\n\
      'pass on') \"$MYTOPUS_FOR_TEST\" \"$2\" ;;\n\
      neighbour) neighbour ;;\n\
@@ -203,7 +203,9 @@ fn a_tool_ends_together_with_us() {
     let mut tool = Running::new(start(&pc, "wait"));
     assert_eq!(tool.line(), "ready");
     // Our end comes without a warning, and the input of the tool is still open. Its output only
-    // ends when all programs behind it have ended.
+    // ends when all programs behind it have ended. On Windows, that includes what the tool has
+    // started itself. Elsewhere the tool has taken our place, so whoever ends us ends the tool,
+    // and nothing else, just as without Mytopus. That is why it is a single program here.
     tool.kill();
     assert_eq!(tool.rest(), Vec::<String>::new());
 }
