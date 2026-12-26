@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import random
+import shutil
 import subprocess
 import threading
 import time
@@ -100,11 +101,17 @@ def start(tmp_path):
 
 def is_out(computer):
     """Whether this computer knows that it was removed. It hears of that when it looks at the copy."""
-    try:
-        computer.ask("copy.now")
-    except Refused as problem:
-        assert problem.code == "not_allowed"  # it has heard of it already
+    computer.ask("copy.now")
     return computer.ask("state")["phase"] == "removed"
+
+
+def named(computer, name):
+    """What this computer knows about the one with this name."""
+    return [one for one in computer.ask("computers.list")["computers"] if one["name"] == name][0]
+
+
+def notices(computer):
+    return [(notice["id"], notice["can_close"]) for notice in computer.ask("state")["notices"]]
 
 
 def test_everyday_things(start):
@@ -179,10 +186,10 @@ def test_everyday_things(start):
     assert desk.refused("areas.delete", id="personal") == "not_allowed"
 
 
-def use_code(desk, laptop, place):
+def use_code(desk, laptop, place, name="Laptop"):
     """The laptop uses a code of the desk. The answer is the number that both of them show then."""
     code = desk.ask("computers.add_start")["code"]
-    laptop.ask("setup.join_start", code=code, place=place, computer_name="Laptop")
+    laptop.ask("setup.join_start", code=code, place=place, computer_name=name)
     seen = {}
 
     def both_ask():
@@ -253,17 +260,80 @@ def test_several_computers(start, tmp_path):
     desk.until(lambda: (desk.ask("copy.now"), len(desk.ask("computers.list")["computers"]) == 3)[1], "three computers")
     assert [one["name"] for one in desk.ask("computers.list")["computers"] if one["removed"]] == ["Laptop"]
     laptop.until(lambda: is_out(laptop), "the laptop is out")
-    # The desk has not added the phone itself, so it says that there is a new computer until the person has seen it.
-    news = f"computer:{removed}"
-    assert [(notice["id"], notice["can_close"]) for notice in desk.ask("state")["notices"]] == [(news, True)]
-    desk.ask("notices.close", id=news)
-    assert desk.ask("state")["notices"] == []
+    # The desk has done none of this itself, so it says who is new and who is out until the person has seen it.
+    news = [f"computer:{removed}", f"removed:{old['Laptop']}"]
+    assert notices(desk) == [(one, True) for one in news]
+    for one in news:
+        desk.ask("notices.close", id=one)
+    assert notices(desk) == []
     desk.ask("computers.remove", id=removed)
     phone.until(lambda: is_out(phone), "the phone is out")
     assert phone.refused("items.list") == "not_allowed"
     assert phone.ask("agents.disconnect_all") == {"problems": []}
     desk.ask("copy.set", place=None)
     assert not desk.ask("state")["copy"]["on"]
+
+
+def test_computers_that_remove_each_other(start, tmp_path):
+    """The desk and the laptop remove each other while neither hears of the other one. The mini decides."""
+    storage, elsewhere = tmp_path / "storage", tmp_path / "elsewhere"
+    storage.mkdir()
+
+    def exchange():
+        """Like a cloud drive that brings the folders of two computers together."""
+        for one, other in ((storage, elsewhere), (elsewhere, storage)):
+            for file in one.rglob("*"):
+                there = other / file.relative_to(one)
+                if file.is_file() and not there.exists():
+                    there.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(file, there)
+
+    def hear(computer, works, what):
+        computer.until(lambda: (computer.ask("copy.now"), works())[1], what)
+
+    def phase(computer):
+        return computer.ask("state")["phase"]
+
+    place = {"type": "folder", "path": str(storage)}
+    desk = start("desk")
+    desk.ask("setup.create", computer_name="Desk")
+    desk.ask("items.save", kind="fact", area="personal", title="Roses", text="Water them.")
+    desk.ask("copy.set", place=place)
+    laptop, mini = start("laptop"), start("mini")
+    for new, name in ((laptop, "Laptop"), (mini, "Mini")):
+        check = use_code(desk, new, place, name)
+        new.ask("setup.join_answer", yes=True, check=check)
+        desk.ask("computers.add_answer", yes=True, check=check)
+        new.until(lambda: new.ask("setup.join_status")["state"] == "ready", f"{name} is let in")
+    hear(laptop, lambda: len(laptop.ask("computers.list")["computers"]) == 3, "the laptop knows the mini")
+
+    # From now on, the laptop has a folder of its own.
+    shutil.copytree(storage, elsewhere)
+    laptop.ask("copy.set", place={"type": "folder", "path": str(elsewhere)})
+    ids = {name: named(mini, name)["id"] for name in ("Desk", "Laptop", "Mini")}
+    assert desk.ask("computers.remove", id=ids["Laptop"]) == {"told": True}
+    assert laptop.ask("computers.remove", id=ids["Desk"]) == {"told": True}
+    exchange()
+    for one, by in ((desk, "Laptop"), (laptop, "Desk")):
+        hear(one, lambda: phase(one) == "contested", "both are out")
+        assert [doer["name"] for doer in one.ask("state")["removed_by"]] == [by]
+        assert one.refused("items.list") == "not_allowed"
+
+    hear(mini, lambda: notices(mini) == [("contested", False)], "the mini asks for a decision")
+    row = named(mini, "Desk")
+    assert (row["removed"], row["contested"], row["removed_by"]["name"]) == (True, True, "Laptop")
+    seen = mini.ask("computers.look", id=ids["Laptop"])
+    assert ([one["name"] for one in seen["removed"]], seen["back"], seen["by"]) == (["Desk"], [], "this")
+    seen = mini.ask("computers.look", id=ids["Laptop"], back=[ids["Desk"]])
+    assert ([one["name"] for one in seen["back"]], seen["out"]) == (["Desk"], [])
+    assert mini.ask("computers.remove", id=ids["Laptop"], back=[ids["Desk"]]) == {"told": True}
+    assert notices(mini) == []
+    hear(desk, lambda: phase(desk) == "ready", "the desk is in again")
+    assert desk.ask("items.list")["total"] == 1
+    assert named(desk, "Laptop")["removed_by"]["name"] in ("Desk", "Mini")
+    exchange()
+    laptop.ask("copy.now")
+    assert laptop.refused("items.list") == "not_allowed"
 
 
 def test_agents(start):

@@ -139,16 +139,17 @@ fn whom(doer: &Doer) -> String {
     }
 }
 
-/// What the person has to do if it was not them.
+/// What the person has to do if it was not them. Whoever can still write into the storage could
+/// shut out everybody else as soon as they hear of it, so its password comes first.
 fn if_not_you(doer: &Doer, then: &str) -> String {
     match &doer.name {
         Some(name) => format!(
-            "If that was not you, somebody else may be using “{name}”. Remove “{name}” in the list \
-             of computers right away{then}, and change the password of your storage."
+            "If that was not you, somebody else may be using “{name}”. First change the password of \
+             your storage. Then remove “{name}” in the list of computers{then}."
         ),
         None => format!(
-            "If that was not you, somebody else has your recovery kit. Make a new one right \
-             away{then}, and change the password of your storage."
+            "If that was not you, somebody else has your recovery kit. First change the password of \
+             your storage. Then make a new kit{then}."
         ),
     }
 }
@@ -190,8 +191,8 @@ fn newcomers(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
             whom(&doer)
         );
         let then = match &doer.name {
-            Some(_) => format!(", also remove “{name}”, make a new recovery kit"),
-            None => format!(", remove “{name}”"),
+            Some(_) => format!(", also remove “{name}”, and make a new recovery kit"),
+            None => format!(" and remove “{name}” in the list of computers"),
         };
         can_close(id, message, &if_not_you(&doer, &then))
     });
@@ -212,8 +213,10 @@ fn removed_ones(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
             whom(&doer)
         );
         let then = match &doer.name {
-            Some(_) => format!(", say there that you still have “{name}”, make a new recovery kit"),
-            None => format!(", add “{name}” again"),
+            Some(_) => {
+                format!(", say there that you still have “{name}”, and make a new recovery kit")
+            }
+            None => format!(" and add “{name}” again"),
         };
         let hint = if_not_you(&doer, &then);
         Some(can_close(format!("{REMOVED}{id}"), message, &hint))
@@ -281,7 +284,7 @@ fn new_kits(known: &KnownKeys, now: &Membership) -> Vec<Notice> {
             day(doer.at),
             whom(&doer)
         );
-        let then = ", make a new recovery kit here";
+        let then = " and make a new recovery kit here";
         can_close(id, message, &if_not_you(&doer, then))
     });
     let what = "more recovery kits can open your brain.";

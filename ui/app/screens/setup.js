@@ -35,13 +35,13 @@ const ART = new Map([
 const LONGEST_NAME = 60;
 
 /**
- * `first` is 'start', 'join' for a computer that was removed, or 'again' if the brain on this computer can't be opened.
- * `isLocked` says that only its key can't be read. `leave()` goes back to where the person was before, and is null if they
- * were nowhere. `done()` opens the finished app.
+ * `first` is 'start', or 'join' or 'recover' for a computer that was removed, or 'again' if the brain on this computer can't
+ * be opened or used. `isLocked` says that only its key can't be read. `leave()` goes back to where the person was before,
+ * and is null if they were nowhere. `done()` opens the finished app.
  */
 export class Setup extends Part {
-  step = this.props.first === 'join' ? 'computer' : 'start';
-  way = this.props.first === 'join' ? 'join' : null;
+  way = ['join', 'recover'].includes(this.props.first) ? this.props.first : null;
+  step = this.way ? 'computer' : 'start';
   /** A part of the requests that make the new brain: the person knows that the old one is put aside then. */
   aside = this.props.first === 'again' ? { put_aside: true } : {};
   /** Something was already done for the new brain. */
@@ -150,7 +150,7 @@ export class Setup extends Part {
     const { name, choice, aside } = this;
     // The password of the server and the key are not needed any more after this step.
     const next = (lost = []) => this.goTo('agents', { choice: null, kit: null, lost });
-    if (way === 'new') return [stepHead(t('kit.title')), h(KitSteps, { key: 'kit', kit: this.kit, done: next })];
+    if (way === 'new') return [stepHead(t('kit.title')), h(KitSteps, { key: 'kit', kit: this.kit, done: () => next() })];
     return h(way === 'join' ? JoinStep : RecoverStep, { key: way, name, choice, aside, back: () => this.goTo('copy'), next });
   }
 

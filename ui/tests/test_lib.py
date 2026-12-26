@@ -492,6 +492,12 @@ ONE_OR_MORE = (
     "recover.missing.text",
     "recover.computers",
     "setup.done.password.hint",
+    "stopped.not_you.computer",
+    "computers.remove.back",
+    "computers.remove.back.hint",
+    "computers.remove.out",
+    "computers.remove.added",
+    "computers.remove.kits",
 )
 
 

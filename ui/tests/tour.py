@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
-from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
+from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT, quarrel
 from mock.program import KEY_START, TOO_LATE, agent, pretend_server_key
 from window import App
 
@@ -66,6 +66,16 @@ def phase(name):
         app.program.phase = name
 
     return prepare
+
+
+def tablet_is_lost(app):
+    quarrel(app.program)
+
+
+def shut_out_with_a_kit(app):
+    app.program.phase = "removed"
+    app.program.removed_by = [{"id": "kit-1", "name": None, "at": app.program.now()}]
+    app.program.copy_problem = {"code": "offline", "message": "OneDrive is away for a moment.", "hint": "Try again later."}
 
 
 def trouble(app):
@@ -272,6 +282,8 @@ TOUR = [
     Stop("areas, delete", "#/areas/work", (fold("Delete this area"), click("Delete the area"), sees("What should happen to the entries?"))),
     Stop("computers", "#/computers", (fold("One removed computer"), sees("Old laptop"))),
     Stop("computers, remove", "#/computers", (click("Remove: Desktop"), sees("Remove this computer?"))),
+    Stop("computers, two that are shut out", "#/computers", (sees("Tablet removed it on"),), prepare=tablet_is_lost),
+    Stop("computers, decide", "#/computers", (click("Remove: Tablet"), tick("Desktop"), sees("This computer is then out too:")), prepare=tablet_is_lost),
     Stop("computers, add", "#/computers/add", (sees("Show the code"),)),
     Stop("computers, the code", "#/computers/add", (click("Show the code"), title("Code for the other computer")), prepare=nobody_answers),
     Stop("computers, the number", "#/computers/add", LET_IN),
@@ -317,6 +329,8 @@ TOUR = [
     Stop("damaged", prepare=phase("damaged")),
     Stop("damaged, set up again", steps=(click("Set up this computer again"), sees("The old files stay on this computer")), prepare=phase("damaged")),
     Stop("removed", prepare=phase("removed")),
+    Stop("removed with a kit", prepare=shut_out_with_a_kit),
+    Stop("contested", prepare=phase("contested")),
     Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),
     Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),
     Stop("newer", prepare=phase("newer")),

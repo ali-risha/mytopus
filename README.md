@@ -133,7 +133,8 @@ their limits.
 
 **What if I lose my computer?** With a copy in another place, nothing is lost. If you still have another computer with
 Mytopus, remove the lost one there, on the page **Computers**. If you have none, install Mytopus on a new computer and
-choose **Use my recovery kit**. Without a copy, your memory was only on the lost computer.
+choose **Use my recovery kit**. If somebody else could have the lost one, first change the password of the place where
+your copy is. Without a copy, your memory was only on the lost computer.
 
 What is on the lost computer stays there. Your memory is not encrypted there, so turn on the encryption of the whole
 disk on every computer (it is called BitLocker or device encryption on Windows, FileVault on a Mac, and LUKS on Linux).

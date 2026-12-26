@@ -15,7 +15,10 @@ import { asWrong, button, Field, startInField, toFirstWrong, trouble } from '../
 const LONGEST_FILE = 100_000;
 const KEY = /AGE-SECRET-KEY-PQ-1[02-9AC-HJ-NP-Z]{58}/;
 
-/** `kit` is from the program. `done()` is called when the person has proved that the kit is saved. */
+/**
+ * `kit` is from the program. `done(told)` is called when the person has proved that the kit is saved. If `told` is false,
+ * the encrypted copy does not know the new kit yet, so only an older one opens it.
+ */
 export class KitSteps extends Part {
   isChecking = false;
   /** Whether the key could be in the clipboard. */
@@ -134,9 +137,9 @@ export class KitSteps extends Part {
     this.problem = null;
     if (!this.wrong) {
       try {
-        await call('recovery.confirm', { typed: this.typed });
+        const { told } = await call('recovery.confirm', { typed: this.typed });
         this.typed = '';
-        this.props.done();
+        this.props.done(told);
         return;
       } catch (error) {
         if (error.code === 'wrong') this.wrong = asWrong(error);

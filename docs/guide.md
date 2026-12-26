@@ -433,12 +433,17 @@ that new chats don't come in until Mytopus is updated, too.
 
 ### You still have another one with Mytopus
 
-1. Open Mytopus there and go to **Computers**. Click **Remove** next to the lost computer, then **Remove it**. From now
-   on it gets nothing new, and nothing that comes from it is used. Open Mytopus on all your other computers soon, too,
-   so that they hear of it.
-2. If somebody else could have the lost computer, change the password of your cloud drive or server, and those of your
-   tools.
-3. If your recovery kit was on it, [make a new one](#keep-your-recovery-kit-safe).
+1. **Could somebody else have the lost computer? Then first change the password of your cloud drive or server.** The
+   computer still knows it, and whoever gets in there could shut out your other computers as well.
+2. Open Mytopus on your other computer and go to **Computers**. Click **Remove** next to the lost computer. If it had
+   removed other computers, tick the ones that you still have. Then click **Remove it**. From now on it gets nothing
+   new, and nothing that comes from it is used.
+3. Open Mytopus on all your other computers soon, too, so that they hear of it.
+4. If your recovery kit was on the lost computer, [make a new one](#keep-your-recovery-kit-safe).
+5. Change the passwords of your tools.
+
+Your other computers have to hear of this. So if the place of your copy can't be reached, Mytopus removes nothing and
+tells you.
 
 What is already on the lost computer stays there, and Mytopus can't erase it from far away. Whoever can sign in to that
 computer can read it. What helps is to encrypt the whole disk *before* it is lost: with BitLocker or device encryption
@@ -448,29 +453,48 @@ on Windows, FileVault on a Mac, or LUKS on Linux.
 
 You need two things: your copy and your recovery kit.
 
-1. If your copy is in a cloud drive, install its program on the new computer, sign in, and wait until your files are
+1. **Could somebody else have one of your old computers? Then first change the password of your cloud drive or server.**
+   The old computer still knows it. Change those of your tools later, too.
+2. If your copy is in a cloud drive, install its program on the new computer, sign in, and wait until your files are
    there.
-2. Install Mytopus, open it, and choose **Use my recovery kit**.
-3. Give the computer a name, and choose the place of your copy.
-4. Type in the key from your kit, or open the saved file. If Mytopus says **Not everything is here yet**, your cloud
+3. Install Mytopus, open it, and choose **Use my recovery kit**.
+4. Give the computer a name, and choose the place of your copy.
+5. Type in the key from your kit, or open the saved file. If Mytopus says **Not everything is here yet**, your cloud
    drive may still be copying. Wait until it is done, then click **Look again**.
-5. Mytopus asks about each of your old computers. Those that you don't have any more are shut out: they get nothing new,
+6. Mytopus asks about each of your old computers. Those that you don't have any more are shut out: they get nothing new,
    and nothing new is taken from them. If you have only set up the same computer again, choose **It is this computer, set
    up again**.
-6. If somebody else could have one of them, change the password of your cloud drive or server, and those of your tools.
-   The computer still knows them.
 7. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
+
+### This computer is shut out until you decide
+
+Two of your computers have removed each other, or somebody else has one of them. Mytopus can't tell which one is still
+yours, so both wait for you. [Security](security.md#if-computers-shut-out-each-other) explains why.
+
+1. If somebody else could have one of them, first change the password of your cloud drive or server.
+2. Open Mytopus on another computer that is not shut out. The first page shows what has happened. Go to **Computers**,
+   and remove the one that you don't have any more, or the one that was wrong. Tick the ones that you still have.
+3. On the computers that are in again, click **Try again**. It can take a minute until they hear of it.
+
+If you have no other computer, click **Set up this computer again** and choose **Use my recovery kit**. Mytopus then asks
+about each computer whether you still have it.
 
 ### You removed a computer, but still have it
 
-Mytopus says on it: **This computer was removed**. If that was a mistake, click **Add this computer again**. If not,
-click **Take Mytopus out of my agents**. Otherwise your agents there still have your rules and facts in their files.
+Mytopus says on it: **This computer was removed**, and which computer did it. If that was a mistake, click **Add this
+computer again**. If not, click **Take Mytopus out of my agents**. Otherwise your agents there still have your rules and
+facts in their files.
 
-When you add it again, everything that you deleted on your other computers in the meantime is deleted there, too. If
-Mytopus is not sure about a file in your folder `Mytopus`, it leaves the file alone and tells you what you can do.
+When you add it again, everything that you deleted on your other computers in the meantime is deleted there, too. What
+this computer had saved and could not send any more comes in again from your folder `Mytopus`. If Mytopus is not sure
+about a file there, it leaves the file alone and tells you what you can do.
 
 The old files of Mytopus stay in a folder `old-…` in `.mytopus`. They can still have something that you erased for good.
 So delete this folder when you don't need it any more.
+
+**Was it not you who removed it?** Then somebody else may be using the computer that is named there, or has your
+recovery kit. First change the password of your cloud drive or server. If you have another computer that is not removed,
+remove the wrong one there, and tick that you still have this one. If not, click **Use my recovery kit** here.
 
 ## Take everything with you
 
@@ -513,6 +537,9 @@ The first page says when something needs you, and what you can do. These are the
 | **There is already a different brain in this place** | Two brains can't share one place. Choose another one. If it is the brain of your other computer, choose **Use the brain that is there** in the set-up. |
 | *Some changes from … are still on their way.* | The copy is not complete yet. Turn on the computer with this name, and wait until its cloud drive has uploaded everything. |
 | *Somebody put changes into the storage that are not from your computers.* | Somebody else can write into the place of your copy. Mytopus did not use these changes. Change the password of this place. |
+| *… was added to your brain*, *… was removed from your brain*, or *The recovery kit that was made on …* | This happened on another computer. If it was you, click **That was me**. If not, do what stands there: somebody else may be using that computer. |
+| *The computer … seems to exist twice.* | Its files were copied to another computer, or came back from a backup. After a backup, everything is fine. If you don't know the reason, somebody else may have its key: remove this computer on another one, and add it again. |
+| **This computer is shut out until you decide** | See [here](#this-computer-is-shut-out-until-you-decide). |
 | **Mytopus can't open your brain right now** | Your keys are in the password store of your computer, and it can't be opened. Sign out of the computer and sign in again. |
 | **Mytopus can't read your brain on this computer any more** | Some of its files are damaged. Click **Set up this computer again**, and take your recovery kit or another computer. The copy and your other computers are not affected. |
 | **This computer needs a newer Mytopus** | Install the newest version. |

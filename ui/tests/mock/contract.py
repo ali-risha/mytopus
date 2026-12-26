@@ -102,12 +102,16 @@ ADDING = {
     "check": Maybe(TEXT),
 }
 
+# A computer, or a recovery kit, which has no name.
+DOER = {"id": TEXT, "name": Maybe(TEXT), "at": NUMBER}
+
 STATE = {
     "version": TEXT,
     "os": OneOf("windows", "mac", "linux"),
-    "phase": OneOf("new", "ready", "removed", "locked", "damaged", "newer"),
+    "phase": OneOf("new", "ready", "removed", "contested", "locked", "damaged", "newer"),
     "revision": NUMBER,
     "computer": Maybe({"id": TEXT, "name": TEXT}),
+    "removed_by": [DOER],
     "waiting": NUMBER,
     "kit_saved": YES_NO,
     "copy": {
@@ -213,9 +217,14 @@ COMPUTER = {
     "name": TEXT,
     "this": YES_NO,
     "added": NUMBER,
+    "added_by": Maybe(DOER),
     "last_seen": Maybe(NUMBER),
     "removed": YES_NO,
+    "removed_by": Maybe(DOER),
+    "contested": YES_NO,
 }
+NAMED = {"id": TEXT, "name": TEXT}
+TOUCHED = {"id": TEXT, "name": TEXT, "at": NUMBER}
 
 # method: (request, answer)
 METHODS = {
@@ -231,12 +240,15 @@ METHODS = {
             "places": [SUGGESTION],
         },
     ),
-    "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO), "take_over": Optional(YES_NO)}, {"kit": KIT}),
+    "setup.create": (
+        {"computer_name": TEXT, "put_aside": Optional(YES_NO), "take_over": Optional(YES_NO), "without": Optional(MapOf(NUMBER))},
+        {"kit": KIT},
+    ),
     "setup.recover_open": (
         {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "put_aside": Optional(YES_NO)},
-        {"computers": [COMPUTER], "missing": [TEXT], "incomplete": YES_NO},
+        {"computers": [COMPUTER], "removed": [COMPUTER], "missing": [TEXT], "incomplete": YES_NO},
     ),
-    "setup.recover": ({"computer_name": TEXT, "remove": [TEXT]}, {}),
+    "setup.recover": ({"computer_name": TEXT, "remove": [TEXT], "back": Optional([TEXT])}, {}),
     "setup.join_start": (
         {"code": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},
         {},
@@ -378,9 +390,24 @@ METHODS = {
     "computers.add_start": ({}, {"code": TEXT, "qr": TEXT, "until": NUMBER}),
     "computers.add_status": ({}, ADDING),
     "computers.add_answer": ({"yes": YES_NO, "check": Optional(TEXT)}, ADDING),
-    "computers.remove": ({"id": TEXT}, {}),
+    "computers.look": (
+        {"id": TEXT, "since": Optional(NUMBER), "back": Optional([TEXT])},
+        {
+            "added": [TOUCHED],
+            "removed": [TOUCHED],
+            "kits": [NUMBER],
+            "changes": NUMBER,
+            "out": [NAMED],
+            "back": [NAMED],
+            "by": Maybe(OneOf("this", "kit")),
+        },
+    ),
+    "computers.remove": (
+        {"id": TEXT, "since": Optional(NUMBER), "back": Optional([TEXT]), "key": Optional(TEXT)},
+        {"told": YES_NO},
+    ),
     "recovery.new": ({}, {"kit": KIT}),
-    "recovery.confirm": ({"typed": TEXT}, {}),
+    "recovery.confirm": ({"typed": TEXT}, {"told": YES_NO}),
     "recovery.test": ({"key": TEXT}, {"works": YES_NO, "copy": OneOf("off", "works", "failed"), "problem": Maybe(PROBLEM)}),
     "copy.get": ({}, {"place": Maybe(PLACE), "suggestions": [SUGGESTION]}),
     "copy.check": (

@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT, SHUT_OUT_AGAIN
+from mock.data import CONTESTED, FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT, REMOVED_ELSEWHERE, SHUT_OUT_AGAIN
 from mock.program import DAY, HOUR, MINUTE, Problem, agent, person
 
 
@@ -167,31 +167,34 @@ def notice(app, about):
 
 def test_notices_that_the_person_has_to_see(open_app):
     def prepare(app):
-        app.program.notices = [NEW_COMPUTER, NEW_KIT, SHUT_OUT_AGAIN, FOREIGN_CHANGES]
+        app.program.notices = [CONTESTED, NEW_COMPUTER, REMOVED_ELSEWHERE, NEW_KIT, SHUT_OUT_AGAIN, FOREIGN_CHANGES]
 
     app = open_app(prepare=prepare)
-    app.title("Please look at these 4 things")
+    app.title("Please look at these 6 things")
     app.sees(NEW_COMPUTER["message"], NEW_COMPUTER["hint"], NEW_KIT["message"], NEW_KIT["hint"], SHUT_OUT_AGAIN["message"], SHUT_OUT_AGAIN["hint"])
     expect(app.page.locator("main .button.main")).to_have_text(["Look at all 4"])  # nothing here is only to be clicked away
-    # Computers and kits are something that only the person may add, so there it is a question. The rest is only news.
+    # Only the person may add or remove computers and make kits, so there it is a question. The rest is only news. What the
+    # person has to decide can't be closed at all.
     for one, seen, has_way in (
-        (NEW_COMPUTER, "That was me", True),
-        (NEW_KIT, "That was me", True),
-        (SHUT_OUT_AGAIN, "Got it", True),
-        (FOREIGN_CHANGES, "Got it", False),
+        (CONTESTED, [], True),
+        (NEW_COMPUTER, ["That was me"], True),
+        (REMOVED_ELSEWHERE, ["That was me"], True),
+        (NEW_KIT, ["That was me"], True),
+        (SHUT_OUT_AGAIN, ["Got it"], True),
+        (FOREIGN_CHANGES, ["Got it"], False),
     ):
         box = notice(app, one["message"])
-        expect(box.get_by_role("button")).to_have_text([seen])
+        expect(box.get_by_role("button")).to_have_text(seen)
         expect(box.get_by_role("link")).to_have_text(["Look at my computers"] if has_way else [])
-    for left, one in ((3, FOREIGN_CHANGES), (2, SHUT_OUT_AGAIN)):
+    for left, one in ((5, FOREIGN_CHANGES), (4, SHUT_OUT_AGAIN)):
         notice(app, one["message"]).get_by_role("button", name="Got it").click()
         app.title(f"Please look at these {left} things")
         app.misses(one["message"])
-        assert app.asked("notices.close", times=4 - left) == {"id": one["id"]}
+        assert app.asked("notices.close", times=6 - left) == {"id": one["id"]}
     notice(app, "New laptop").get_by_role("link").click()
     app.title("Computers and recovery")
     app.go("#/home")
-    app.title("Please look at these 2 things")  # looking there is not an answer
+    app.title("Please look at these 4 things")  # looking there is not an answer
 
 
 def test_a_double_click_closes_only_one_notice(open_app):

@@ -228,6 +228,38 @@ fn the_person_ends_a_quarrel_on_another_computer() {
     assert_eq!(desk.names(), ["Desk", "Mini"]);
 }
 
+/// A computer that was removed by mistake has saved something that nobody else has heard of. Its
+/// files still have it, so it is there again when the person adds this computer again.
+#[test]
+fn unsent_work_comes_back_with_the_computer() {
+    let three = three();
+    let Three {
+        storage,
+        place,
+        desk,
+        laptop,
+        mini,
+        ..
+    } = &three;
+    // The laptop is on a journey and can't reach the storage.
+    let away = storage.path().with_extension("away");
+    fs::rename(storage.path(), &away).unwrap();
+    laptop.save("fact", "Journey", "The hotel has a garden.");
+    laptop.app.work_once();
+    fs::rename(&away, storage.path()).unwrap();
+    remove(desk, "Laptop");
+    talk(&[desk, laptop, mini]);
+    assert_eq!(phase(laptop), "removed");
+    assert_eq!(desk.titles(), ["Tea"]);
+
+    desk.let_in(laptop, "Laptop", place);
+    talk(&[laptop, desk, mini]);
+    for pc in [desk, laptop, mini] {
+        assert_eq!(pc.titles(), ["Journey", "Tea"]);
+        assert_eq!(pc.names().len(), 3);
+    }
+}
+
 /// There is no other computer, but the person has the recovery kit.
 #[test]
 fn with_the_kit_a_shut_out_computer_lets_itself_in_again() {

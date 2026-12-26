@@ -5,6 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+from mock.data import CONTESTED, quarrel
 from mock.program import KEY_START, Problem
 from window import in_the_background
 
@@ -26,13 +27,16 @@ def test_list(computers):
     expect(card(computers, "Desktop")).to_contain_text("Last seen 3 hours ago")
     expect(computers.button("Remove: Laptop")).to_have_count(0)
     computers.fold("One removed computer").click()
-    computers.sees("Old laptop")
+    computers.sees("Old laptop", "Laptop removed it on")
 
 
 def test_remove(computers):
     computers.click("Remove: Desktop")
     expect(computers.dialog).to_contain_text("Desktop gets nothing new any more, and nothing new is taken from it.")
     expect(computers.dialog).to_contain_text("What is already on it stays there.")
+    expect(computers.dialog).to_contain_text("Then first change the password of the place where your copy is")
+    for text in ("It had removed", "It has added", "The recovery kit that works now"):
+        expect(computers.dialog).not_to_contain_text(text)
     computers.has_focus("Cancel")
     computers.press("Enter")
     assert computers.program.called("computers.remove") == []
@@ -41,6 +45,99 @@ def test_remove(computers):
     computers.news("Desktop is removed.")
     assert computers.asked("computers.remove") == {"id": "computer-2"}
     expect(computers.page.locator(".computer")).to_have_count(1)
+
+
+def test_nobody_is_removed_in_secret(computers):
+    """The program refuses it as long as the other computers would not hear of it."""
+    computers.expects("computers.remove")
+    hint = "Nothing was changed, because your other computers would not hear of it. Try again later."
+    computers.program.errors["computers.remove"] = [Problem("offline", "OneDrive is away for a moment.", hint)]
+    computers.click("Remove: Desktop")
+    computers.click("Remove it")
+    expect(computers.dialog.get_by_role("alert")).to_contain_text(hint)
+    computers.click("Remove it")
+    computers.news("Desktop is removed.")
+
+
+def test_the_others_do_not_know_it_yet(computers):
+    computers.program.told = False
+    computers.click("Remove: Desktop")
+    computers.click("Remove it")
+    computers.news("Desktop is removed here, but your other computers don’t know it yet. Mytopus goes on trying.")
+
+
+# ---- computers that have removed each other ----
+
+
+ADDED = "It has added this computer. If you don’t know it, remove it too."
+OUT_TOO = "This computer is then out too:"
+
+
+@pytest.fixture
+def two_out(open_app):
+    app = open_app(path="#/computers", prepare=lambda app: quarrel(app.program))
+    app.title("Computers and recovery")
+    return app
+
+
+def test_the_person_decides_who_stays(two_out):
+    app = two_out
+    app.sees(CONTESTED["message"], CONTESTED["hint"])
+    expect(app.page.locator(".computer")).to_have_count(4)
+    for name, doer in (("Desktop", "Tablet"), ("Tablet", "Desktop")):
+        expect(card(app, name)).to_contain_text("Shut out until you decide")
+        expect(card(app, name)).to_contain_text(f"{doer} removed it on")
+    expect(card(app, "Phone")).not_to_contain_text("Shut out")
+
+    app.click("Remove: Tablet")
+    expect(app.dialog).to_contain_text("It had removed another computer. Do you still have that one?")
+    expect(app.dialog).to_contain_text(ADDED)
+    expect(app.dialog).to_contain_text("The recovery kit that works now was made there on")
+    app.tick("Desktop")
+    said = app.dialog.get_by_role("status")
+    expect(said).to_contain_text("That computer belongs to your brain again. What Tablet did after removing it does not count any more. That is 3 changes.")
+    expect(said).to_contain_text(OUT_TOO)
+    expect(said.get_by_role("listitem")).to_have_text(["Phone"])
+    expect(app.dialog).not_to_contain_text(ADDED)  # that would be the same computer
+    app.click("Remove it")
+    app.news("Tablet is removed.")
+    assert app.asked("computers.remove") == {"id": "computer-4", "back": ["computer-2"]}
+    expect(app.page.locator(".computer")).to_have_count(2)
+    app.misses("Shut out until you decide", CONTESTED["message"])
+    app.fold("3 removed computers").click()
+    app.sees("Phone")
+
+
+def test_an_answer_can_be_taken_back(two_out):
+    app = two_out
+    app.click("Remove: Tablet")
+    app.tick("Desktop")
+    expect(app.dialog).to_contain_text(OUT_TOO)
+    app.field("Desktop").uncheck()
+    expect(app.dialog).to_contain_text(ADDED)
+    expect(app.dialog).not_to_contain_text(OUT_TOO)
+    app.click("Remove it")
+    app.news("Tablet is removed.")
+    assert app.asked("computers.remove") == {"id": "computer-4"}
+
+
+def test_an_older_answer_comes_last(two_out):
+    """What the dialog says always belongs to what is ticked."""
+    app = two_out
+    app.click("Remove: Tablet")
+    expect(app.dialog).to_contain_text(ADDED)
+    held = app.hold("computers.look")
+    app.tick("Desktop")
+    held.wait_for(1)
+    app.field("Desktop").uncheck()
+    held.wait_for(2)
+    for number in (0, 1):
+        held.arrive(number)
+    for number in (1, 0):
+        held.answer(number)
+        app.page.wait_for_timeout(200)
+        expect(app.dialog).to_contain_text(ADDED)
+        expect(app.dialog).not_to_contain_text(OUT_TOO)
 
 
 # ---- add one ----
@@ -554,6 +651,18 @@ def test_a_copied_key_does_not_stay(open_app, is_allowed):
     else:
         app.news("The key is still in the clipboard, where other programs can read it. Copy something else now.")
     assert app.page.evaluate("navigator.clipboard.readText()") == ("" if is_allowed else key)
+
+
+def test_a_new_kit_that_the_copy_does_not_know_yet(computers):
+    """Then only the old one opens the copy for now, so nobody may throw it away."""
+    computers.program.told = False
+    key = new_kit(computers)
+    computers.click("I have saved it")
+    computers.field("Type the last 6 letters").fill(key[-6:])
+    computers.click("Check")
+    computers.news("Your recovery kit is saved and checked, but the encrypted copy does not know it yet.")
+    computers.news("If you have an older kit, keep it until the copy is up to date again.")
+    computers.misses("Older kits don’t work any more.")
 
 
 def test_a_new_kit_that_is_not_saved(computers):
