@@ -245,6 +245,20 @@ fn connections_the_person_already_has_stay_theirs() {
     computer.connect(ID, &wanted_later());
     computer.disconnect(ID);
     assert_eq!(computer.read(".claude.json"), own);
+
+    // The same ones, but with the login itself, and without a word that can be left out.
+    let own = format!(
+        r#"{{"mcpServers": {{
+        "weather": {{"command": "npx", "args": ["-y", "@example/weather"], "env": {{"UNITS": "metric"}}}},
+        "notes": {{"type": "http", "url": "https://notes.example/mcp", "headers": {{"Authorization": "{}"}}}}
+    }}}}"#,
+        login(1)
+    );
+    let mut computer = Computer::with(&[(".claude.json", &own)]);
+    assert_eq!(computer.connect(ID, &wanted()), [""; 0]);
+    assert_eq!(computer.record(ID).tools, ["maps", "mytopus"]);
+    computer.disconnect(ID);
+    assert_eq!(computer.read(".claude.json"), own);
 }
 
 #[test]
@@ -283,6 +297,16 @@ fn names_that_do_not_work_are_left_out() {
     }
     let notes = computer.connect(ID, &wanted);
     assert_eq!(notes.len(), 8);
+    assert_eq!(
+        notes[..2],
+        [
+            "The tool connection \"workspace\" was left out, because Claude Code uses this name \
+             for something else.",
+            "The tool connection \"with space\" was left out, because Claude Code may not be able \
+             to use this name. A short one with just the letters a to z, digits and dashes works \
+             everywhere."
+        ]
+    );
     assert_eq!(computer.record(ID).tools, ["good", "mytopus"]);
 }
 
@@ -309,7 +333,7 @@ fn a_moved_settings_folder_is_found() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     let (first, second) = (login(1), login(2));
     computer.write(
         ".claude.json",
@@ -362,13 +386,10 @@ fn finds_what_the_agent_knows() {
         "fact Zoë drinks green tea: No sugar.",
         "fact Checks commas first.: Checks commas first.",
         "skill mine: SKILL.md, run.sh",
-        r#"{"name":"code","type":"stdio","command":"npx","args":["code","--key","${secret:code/key}"],"env":{"CODE_TOKEN":{"secret":"code/CODE_TOKEN"},"MODE":{"plain":"fast"}}}"#,
+        r#"{"name":"code","type":"stdio","command":"npx","args":["code","--key","${secret:code/key}"],"env":{"CODE_TOKEN":{"secret":"code/CODE_TOKEN"},"MODE":"fast"}}"#,
         "file agents/reviewer.md",
         "file commands/deploy.md",
         "file keybindings.json",
     ];
-    assert_eq!(computer.found(ID), found);
-    // What Mytopus adds is not found.
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

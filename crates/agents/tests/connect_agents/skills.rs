@@ -159,7 +159,7 @@ fn an_agent_does_not_get_the_same_skill_twice() {
     )]);
     let notes = computer.connect("copilot", &wanted);
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].contains("already has a skill \"tea-time\" in"));
+    assert!(notes[0].starts_with("There is already a skill \"tea-time\" for GitHub Copilot in "));
     assert!(!computer.has(".agents"));
 }
 
@@ -237,6 +237,47 @@ fn a_skill_that_is_already_there_is_not_claimed() {
         assert_eq!(computer.connect(id, &newer).len(), 1);
         computer.disconnect(id);
         check_same(&computer.tree(), &before);
+    }
+}
+
+/// The brain keeps every text in one form. On Windows, many files of people have other line ends.
+#[test]
+fn a_skill_that_only_looks_different_is_the_same() {
+    let ours = skill("tea-time", "Make tea.");
+    let text = String::from_utf8(ours.files["SKILL.md"].clone()).unwrap();
+    let mut wanted = nothing();
+    wanted.skills.push(ours);
+    for (id, folder) in [
+        ("claude-code", ".claude/skills/tea-time"),
+        ("codex", ".agents/skills/tea-time"),
+        // Not the folder for our copies, but the agent reads it as well.
+        ("copilot", ".copilot/skills/tea-time"),
+    ] {
+        for theirs in [
+            windows(&text),
+            format!("\u{feff}{text}"),
+            format!("{text} \r\n\n"),
+            text.trim_end().to_owned(),
+        ] {
+            let mut computer = Computer::new();
+            computer.write(&format!("{folder}/SKILL.md"), &theirs);
+            computer.write(&format!("{folder}/scripts/run it.py"), "print('hi')\r\n");
+            let before = computer.tree();
+            assert_eq!(computer.connect(id, &wanted), [""; 0], "{id}: {theirs:?}");
+            assert!(computer.record(id).files.is_empty());
+            computer.disconnect(id);
+            check_same(&computer.tree(), &before);
+        }
+        // One word is a difference, and so is a space in the middle.
+        for theirs in [
+            text.replace("Make", "Drink"),
+            text.replace("Make tea", "Make  tea"),
+        ] {
+            let mut computer = Computer::new();
+            computer.write(&format!("{folder}/SKILL.md"), &theirs);
+            assert_eq!(computer.connect(id, &wanted).len(), 1, "{id}: {theirs:?}");
+            assert_eq!(computer.read(&format!("{folder}/SKILL.md")), theirs);
+        }
     }
 }
 

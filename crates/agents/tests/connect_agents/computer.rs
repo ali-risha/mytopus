@@ -170,6 +170,35 @@ impl Computer {
         };
         self.find(id).into_iter().map(show).collect()
     }
+
+    /// What the app wants for an agent after the person brought everything in that it knows. The
+    /// brain keeps texts with the same line ends everywhere, and tools as text.
+    fn brought_in(&self, id: &str) -> Wanted {
+        let kept = |data: Vec<u8>| match String::from_utf8(data) {
+            Ok(text) => text.replace("\r\n", "\n").into_bytes(),
+            Err(error) => error.into_bytes(),
+        };
+        let mut wanted = nothing();
+        for found in self.find(id) {
+            match found.what {
+                FoundItem::Skill(Skill { name, files }) => {
+                    let files = files.into_iter().map(|(name, data)| (name, kept(data)));
+                    let files = files.collect();
+                    wanted.skills.push(Skill { name, files });
+                }
+                FoundItem::Tool(tool) => {
+                    let text = serde_json::to_string(&tool).unwrap();
+                    wanted.tools.push(serde_json::from_str(&text).unwrap());
+                }
+                FoundItem::File { name, data } => {
+                    wanted.files.insert(name, kept(data));
+                }
+                // The app leaves out what the agent already reads by itself.
+                FoundItem::Instructions { .. } | FoundItem::Fact { .. } => {}
+            }
+        }
+        wanted
+    }
 }
 
 pub fn agent(id: &str) -> Box<dyn Connector> {
@@ -420,6 +449,37 @@ pub fn check_new(id: &str, new: &Files) {
     computer.connect(id, &wanted());
     computer.disconnect(id);
     check_same(&computer.tree(), &Tree::new());
+}
+
+/// Checks what `find` returns. When the agent is connected, that is still the same, because nothing
+/// of ours belongs in it.
+///
+/// And if the person brings all of it in and connects the agent, it has everything already. So
+/// nothing of it is written, and no note says that something is in the way.
+#[track_caller]
+pub fn check_found(mut computer: Computer, id: &str, expected: &[&str]) {
+    let before = computer.tree();
+    assert_eq!(computer.found(id), expected);
+    computer.connect(id, &wanted());
+    assert_eq!(computer.found(id), expected);
+    computer.disconnect(id);
+    check_same(&computer.tree(), &before);
+
+    for line_ends in [str::to_owned, windows] {
+        for (name, data) in &before {
+            if data.is_some() {
+                computer.write(name, line_ends(&text_of(&before, name)));
+            }
+        }
+        let theirs = computer.tree();
+        let brain = computer.brought_in(id);
+        computer.connect(id, &nothing());
+        let connected = computer.tree();
+        assert_eq!(computer.connect(id, &brain), [""; 0], "{id}");
+        check_same(&computer.tree(), &connected);
+        computer.disconnect(id);
+        check_same(&computer.tree(), &theirs);
+    }
 }
 
 fn text_of(tree: &Tree, name: &str) -> String {

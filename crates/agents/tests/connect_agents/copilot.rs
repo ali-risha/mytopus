@@ -110,7 +110,7 @@ fn unknown_formats_are_refused() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     for (name, text) in [
         (
             "instructions/all.instructions.md",
@@ -137,7 +137,5 @@ fn finds_what_the_agent_knows() {
         r#"{"name":"calendar","type":"http","url":"https://calendar.example","headers":{}}"#,
         "file agents/tester.agent.md",
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

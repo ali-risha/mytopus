@@ -97,12 +97,10 @@ fn finds_what_the_agent_knows() {
         }}}}"#,
         login(1)
     );
-    let mut computer = Computer::with(&[(FILE, &text)]);
+    let computer = Computer::with(&[(FILE, &text)]);
     let found = [
         r#"{"name":"code","type":"stdio","command":"docker","args":["run","-e","KEY=${secret:code/KEY}","code"],"env":{}}"#,
         r#"{"name":"files","type":"stdio","command":"npx","args":["files","/home/zoë/Notes"],"env":{}}"#,
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use mytopus_core::names::{check_rel_path, same_file_name};
 
 use super::draft::{Draft, shown};
+use super::edit::decode;
 use super::files::{self, below, hash};
 use super::folders::{fits, name_from, name_in, skill_folders, skill_name};
 use super::shared::Shared;
@@ -111,6 +112,7 @@ fn settle(draft: &mut Draft, group: &Group) -> Result<Outcome, AgentError> {
     let on_disk = |name: &str| now.get(name).and_then(Option::as_ref);
     let is_changed =
         |(name, old): (&String, &String)| on_disk(name).is_some_and(|data| hash(data) != *old);
+    let is_there = |(name, data): (&String, &Vec<u8>)| on_disk(name) == Some(data);
     let is_free = |(name, data): (&String, &Vec<u8>)| {
         group.written.contains_key(name) || on_disk(name).is_none_or(|now| now == data)
     };
@@ -121,23 +123,23 @@ fn settle(draft: &mut Draft, group: &Group) -> Result<Outcome, AgentError> {
         if group.written.iter().any(is_changed) {
             return Ok(Outcome::Changed);
         }
-    } else if !wanted
-        .iter()
-        .all(|(name, data)| on_disk(name) == Some(data))
-    {
-        if group.written.is_empty() {
-            if wanted.keys().any(|name| on_disk(name).is_some()) {
-                return Ok(Outcome::Taken);
-            }
-        } else if group.written.iter().any(is_changed)
-            || !wanted.iter().all(is_free)
-            || missing > 0 && missing < group.written.len()
-        {
-            return Ok(Outcome::Changed);
-        }
     } else if group.written.is_empty() {
-        // The person has exactly the same already.
-        return Ok(Outcome::Nothing);
+        let is_same = |(name, data): (&String, &Vec<u8>)| {
+            on_disk(name).is_some_and(|now| says_the_same(now, data))
+        };
+        if wanted.iter().all(is_same) {
+            // The person has the same already.
+            return Ok(Outcome::Nothing);
+        }
+        if wanted.keys().any(|name| on_disk(name).is_some()) {
+            return Ok(Outcome::Taken);
+        }
+    } else if !wanted.iter().all(is_there)
+        && (group.written.iter().any(is_changed)
+            || !wanted.iter().all(is_free)
+            || missing > 0 && missing < group.written.len())
+    {
+        return Ok(Outcome::Changed);
     }
 
     let agent = draft.agent.name;
@@ -161,6 +163,18 @@ fn settle(draft: &mut Draft, group: &Group) -> Result<Outcome, AgentError> {
     Ok(Outcome::Ours(hashes.collect()))
 }
 
+/// Whether two files say the same. The brain keeps texts in one form, but a file of the person can
+/// have the line ends of Windows, a mark at its start, or empty lines at its end.
+fn says_the_same(one: &[u8], other: &[u8]) -> bool {
+    if one == other {
+        return true;
+    }
+    let (Ok((_, one)), Ok((_, other))) = (decode(one), decode(other)) else {
+        return false;
+    };
+    one.trim_end().lines().eq(other.trim_end().lines())
+}
+
 /// Keeps the record of a group, and tells the person if it was left alone.
 fn remember(draft: &mut Draft, group: &Group, outcome: &Outcome) {
     let agent = draft.agent.name;
@@ -175,7 +189,8 @@ fn remember(draft: &mut Draft, group: &Group, outcome: &Outcome) {
         }
         Outcome::Changed => draft.note(format!("You changed {title} in {agent}, so it stays.")),
         Outcome::Taken => draft.note(format!(
-            "{agent} already has something different in the place of {title}. It stays as it is."
+            "There is already something different in the place of {title} in {agent}. It stays as \
+             it is."
         )),
         Outcome::Link => draft.note(format!(
             "The folder for {title} is a link to another place, so Mytopus did not change it."
@@ -342,11 +357,13 @@ fn goals<'a>(
         });
         if let Some((_, path)) = twin {
             let is_same = |(name, data): (&String, &Vec<u8>)| {
-                files::read(&below(path, name)).is_ok_and(|there| there.as_ref() == Some(data))
+                let there = files::read(&below(path, name)).ok().flatten();
+                there.is_some_and(|there| says_the_same(&there, data))
             };
             if !skill.files.iter().all(is_same) {
                 draft.note(format!(
-                    "{agent} already has a skill {} in {}. Mytopus did not add a second one.",
+                    "There is already a skill {} for {agent} in {}. Mytopus did not add a second \
+                     one.",
                     shown(&skill.name),
                     path.display()
                 ));

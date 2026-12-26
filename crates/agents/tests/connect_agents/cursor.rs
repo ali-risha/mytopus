@@ -118,7 +118,16 @@ fn unknown_formats_are_refused() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
+    // Many people have names with spaces, because the makers of tools suggest them.
+    computer.edit(
+        ".cursor/mcp.json",
+        "    /* mine */\n",
+        &format!(
+            "    \"My Notes\": {{\"command\": \"npx\", \"args\": [\"notes\", \"--key={}\"]}},\n",
+            login(2)
+        ),
+    );
     for (name, text) in [
         (".cursor/agents/tester.md", "Test."),
         (".cursor/skills/mine/SKILL.md", "---\nname: mine\n---\n"),
@@ -130,10 +139,9 @@ fn finds_what_the_agent_knows() {
     }
     let found = [
         "skill mine: SKILL.md",
+        r#"{"name":"My Notes","type":"stdio","command":"npx","args":["notes","--key=${secret:My Notes/key}"],"env":{}}"#,
         r#"{"name":"calendar","type":"http","url":"https://calendar.example/mcp","headers":{}}"#,
         "file agents/tester.md",
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

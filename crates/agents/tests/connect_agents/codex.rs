@@ -187,7 +187,7 @@ fn a_file_that_is_already_long_gets_nothing() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     computer.edit(
         ".codex/config.toml",
         "[tui]\n",
@@ -233,12 +233,10 @@ enabled = false
         "fact Tests: Twice.",
         "skill mine: SKILL.md",
         "skill old: SKILL.md",
-        r#"{"name":"calendar","type":"stdio","command":"npx","args":["-y","@example/calendar"],"env":{"UNITS":{"plain":"metric"}}}"#,
-        r#"{"name":"docs","type":"http","url":"https://docs.example/mcp?key=${secret:docs/key}&lang=de","headers":{"Accept":{"plain":"text/plain"},"Authorization":{"plain":"Bearer ${secret:docs/DOCS_LOGIN}"},"X-Api-Key":{"secret":"docs/X-Api-Key"},"X-Team":{"secret":"docs/X-Team"}}}"#,
+        r#"{"name":"calendar","type":"stdio","command":"npx","args":["-y","@example/calendar"],"env":{"UNITS":"metric"}}"#,
+        r#"{"name":"docs","type":"http","url":"https://docs.example/mcp?key=${secret:docs/key}&lang=de","headers":{"Accept":"text/plain","Authorization":"Bearer ${secret:docs/DOCS_LOGIN}","X-Api-Key":{"secret":"docs/X-Api-Key"},"X-Team":{"secret":"docs/X-Team"}}}"#,
         "file agents/tester.toml",
         "file prompts/review.md",
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

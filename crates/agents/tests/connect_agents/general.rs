@@ -41,9 +41,7 @@ fn unknown_formats_are_refused() {
 
 #[test]
 fn finds_what_is_there() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     let found = ["instructions # Mine\n\nBe brief.", "skill mine: SKILL.md"];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

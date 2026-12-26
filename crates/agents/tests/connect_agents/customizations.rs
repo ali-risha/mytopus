@@ -52,8 +52,8 @@ fn a_file_of_the_person_stays_as_it_is() {
     assert_eq!(
         notes,
         [
-            "Claude Code already has something different in the place of the file \
-             \"commands/team/deploy.md\". It stays as it is."
+            "There is already something different in the place of the file \
+             \"commands/team/deploy.md\" in Claude Code. It stays as it is."
         ]
     );
     assert!(computer.record(ID).files.is_empty());

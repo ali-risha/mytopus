@@ -145,7 +145,7 @@ fn unknown_formats_are_refused() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     computer.edit(
         ".gemini/config/mcp_config.json",
         "// often used",
@@ -177,7 +177,5 @@ fn finds_what_the_agent_knows() {
         "file agents/helper.md",
         "file agents/tester/agent.md",
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

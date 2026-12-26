@@ -117,7 +117,7 @@ fn the_character_of_hermes_stays() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     computer.edit(
         at!("config.yaml"),
         "  # often used\n",
@@ -154,11 +154,9 @@ fn finds_what_the_agent_knows() {
         "fact Likes tea.: Likes tea.\nGreen.",
         "fact The tests need 5 minutes.: The tests need 5 minutes.",
         "skill tea: SKILL.md",
-        r#"{"name":"code","type":"http","url":"https://code.example/${secret:code/login}/mcp","headers":{"Authorization":{"plain":"Bearer ${secret:code/Authorization}"}}}"#,
+        r#"{"name":"code","type":"http","url":"https://code.example/${secret:code/login}/mcp","headers":{"Authorization":"Bearer ${secret:code/Authorization}"}}"#,
         r#"{"name":"calendar","type":"stdio","command":"npx","args":["-y","@example/calendar"],"env":{}}"#,
         "file skins/night.yaml",
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

@@ -137,7 +137,7 @@ fn other_instructions_are_not_hidden() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     computer.write(
         ".config/opencode/opencode.json",
         format!(
@@ -167,12 +167,10 @@ fn finds_what_the_agent_knows() {
         "instructions Be brief.",
         "skill mine: SKILL.md",
         r#"{"name":"calendar","type":"stdio","command":"npx","args":["-y","@example/calendar"],"env":{}}"#,
-        r#"{"name":"code","type":"stdio","command":"npx","args":["code","--key=${secret:code/key}"],"env":{"HOME_ID":{"plain":"7"},"LOGIN":{"secret":"code/LOGIN"}}}"#,
+        r#"{"name":"code","type":"stdio","command":"npx","args":["code","--key=${secret:code/key}"],"env":{"HOME_ID":"7","LOGIN":{"secret":"code/LOGIN"}}}"#,
         "file agents/team/tester.md",
         "file commands/deploy.md",
         "file themes/night.json",
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }

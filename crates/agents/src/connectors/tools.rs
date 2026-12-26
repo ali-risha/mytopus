@@ -9,6 +9,7 @@ use super::draft::{Draft, shown};
 use super::edit::{Edit, Format, Settings, Step, What};
 use super::files::unknown;
 use super::logins::read_tool;
+use super::secrets::fill_in;
 use crate::{AgentError, Machine, Setting, Tool, Transport, Wanted};
 
 /// The name of our own connection in every agent.
@@ -164,24 +165,23 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
     let Some(table) = &draft.agent.tools else {
         return Ok(());
     };
-    let entries = match wanted {
-        Some(wanted) => entries(draft, table, wanted)?,
-        None => BTreeMap::new(),
-    };
-    let nothing = BTreeMap::new();
     let files = (table.files)(draft.machine, &draft.folder);
     for path in &files {
         draft.allow(path);
     }
     let chosen = choose(draft, table, &files)?;
+    let (tools, entries) = match wanted {
+        Some(wanted) => (
+            wanted.tools.as_slice(),
+            entries(draft, table, wanted, &files)?,
+        ),
+        None => (&[][..], BTreeMap::new()),
+    };
+    let nothing = BTreeMap::new();
     for (index, path) in files.iter().enumerate() {
         let gets_them = chosen.contains(&index);
-        plan_file(
-            draft,
-            table,
-            path,
-            if gets_them { &entries } else { &nothing },
-        )?;
+        let entries = if gets_them { &entries } else { &nothing };
+        plan_file(draft, table, path, entries, tools)?;
     }
     let ours = draft.record.entries.iter();
     let ours = ours.filter(|(path, _)| files.contains(path));
@@ -221,16 +221,28 @@ fn entries(
     draft: &mut Draft,
     table: &Tools,
     wanted: &Wanted,
+    files: &[PathBuf],
 ) -> Result<BTreeMap<String, Value>, AgentError> {
     let program = program_text(&wanted.program)?;
     let agent = draft.agent;
     let own = local_entry(table, OWN, program, &own_args(agent.id));
     let mut entries = BTreeMap::from([(OWN.to_owned(), own)]);
+    let mut existing = None;
     for tool in &wanted.tools {
         let name = &tool.name;
-        let reserved = table.reserved.contains(&name.as_str());
-        let problem = if !is_plain_name(name) || name.len() > table.longest_name || reserved {
-            format!("{} can't use this name", agent.name)
+        let problem = if table.reserved.contains(&name.as_str()) {
+            format!("{} uses this name for something else", agent.name)
+        } else if !is_plain_name(name) || name.len() > table.longest_name {
+            let existing = existing.get_or_insert_with(|| existing_entries(draft, table, files));
+            if existing.iter().any(|(name, now)| is_same(tool, name, now)) {
+                // The person connected it to this agent by hand, and the name works there.
+                continue;
+            }
+            format!(
+                "{} may not be able to use this name. A short one with just the letters a to z, \
+                 digits and dashes works everywhere",
+                agent.name
+            )
         } else if entries.contains_key(name) {
             "there is already one with this name".to_owned()
         } else {
@@ -243,6 +255,25 @@ fn entries(
         ));
     }
     Ok(entries)
+}
+
+/// Everything in the files of an agent that can be read. If one can't, `plan_file` says why.
+fn existing_entries(draft: &Draft, table: &Tools, files: &[PathBuf]) -> Vec<(String, Value)> {
+    let read = |path: &PathBuf| {
+        let data = draft.read(path).ok()?;
+        let settings = draft.settings(table.format, path, data.as_deref()).ok()?;
+        table.listing.entries(&settings).ok()
+    };
+    let entries = files.iter().filter_map(read).flatten();
+    entries.map(|(name, _, entry)| (name, entry)).collect()
+}
+
+/// Whether an entry of the person is this tool. It can look different from ours, for example with
+/// the login itself in it.
+fn is_same(tool: &Tool, name: &str, entry: &Value) -> bool {
+    // What a login is called does not matter.
+    let filled = |tool: &Tool| fill_in(tool, |_| Some("login".to_owned())).ok();
+    tool.name == name && read_tool(name, entry).is_some_and(|own| filled(&own) == filled(tool))
 }
 
 /// The path of our program as text, because settings files hold nothing but text.
@@ -348,11 +379,13 @@ fn plain_settings(settings: &BTreeMap<String, Setting>) -> Map<String, Value> {
         .collect()
 }
 
+/// `wanted` are the entries for this file, and `tools` is what the brain knows about them.
 fn plan_file(
     draft: &mut Draft,
     table: &Tools,
     path: &Path,
     wanted: &BTreeMap<String, Value>,
+    tools: &[Tool],
 ) -> Result<(), AgentError> {
     let agent = draft.agent.name;
     let data = match draft.read(path) {
@@ -396,6 +429,7 @@ fn plan_file(
             continue;
         };
         let is_ours = old.map_or_else(|| starts_us(name, &now), |old| holds(&now, old));
+        let is_there = |tool: &Tool| is_same(tool, name, &now);
         match goal {
             // Without Mytopus, one that starts it is of no use, whatever the person changed in it.
             None if is_ours || is_mytopus(&now) => table
@@ -427,7 +461,7 @@ fn plan_file(
                     )));
                 }
                 // The person has the same connection already, so there is nothing to add.
-                None if holds(&now, goal) => {}
+                None if holds(&now, goal) || tools.iter().any(is_there) => {}
                 None => draft.note(format!(
                     "{agent} already has a different tool connection named {}. It stays as it is.",
                     shown(name)

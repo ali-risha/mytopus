@@ -112,7 +112,7 @@ fn unknown_formats_are_refused() {
 
 #[test]
 fn finds_what_the_agent_knows() {
-    let mut computer = Computer::with(FILES);
+    let computer = Computer::with(FILES);
     computer.edit(
         PATCH,
         "",
@@ -139,9 +139,7 @@ fn finds_what_the_agent_knows() {
         "instructions Be brief.\nAlways.",
         "skill mine: SKILL.md",
         r#"{"name":"calendar","type":"stdio","command":"npx","args":["-y","@example/calendar"],"env":{}}"#,
-        r#"{"name":"code","type":"http","url":"https://code.example/mcp","headers":{"Authorization":{"plain":"Bearer ${secret:code/Authorization}"}}}"#,
+        r#"{"name":"code","type":"http","url":"https://code.example/mcp","headers":{"Authorization":"Bearer ${secret:code/Authorization}"}}"#,
     ];
-    assert_eq!(computer.found(ID), found);
-    computer.connect(ID, &wanted());
-    assert_eq!(computer.found(ID), found);
+    check_found(computer, ID, &found);
 }
