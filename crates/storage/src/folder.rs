@@ -134,23 +134,12 @@ impl Folder {
         Ok(entries)
     }
 
-    /// Remove files that an interrupted Mytopus left behind long ago, once per subfolder. `now`
-    /// is the time on the drive itself, because the clock of a network drive may differ from
-    /// ours. A failure here does no harm.
-    fn clean_up(&self, folder: &str, path: &Path, now: SystemTime) {
+    /// Search every subfolder once for left-over files. `now` is the time on the drive itself,
+    /// because the clock of a network drive may differ from ours.
+    fn clean_up_once(&self, folder: &str, path: &Path, now: SystemTime) {
         let mut cleaned = self.cleaned.lock().unwrap_or_else(PoisonError::into_inner);
-        if !cleaned.insert(folder.to_string()) {
-            return;
-        }
-        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
-            let ours = entry.file_name().to_str().is_some_and(names::is_unfinished);
-            if ours
-                && let Ok(found) = entry.metadata()
-                && found.is_file()
-                && is_older(&found, now, LEFT_OVER)
-            {
-                let _ = fs::remove_file(entry.path());
-            }
+        if cleaned.insert(folder.to_string()) {
+            clean_up(path, now);
         }
     }
 
@@ -242,7 +231,7 @@ impl Remote for Folder {
         publish(&unfinished.0, &target).map_err(explain)?;
         drop(unfinished);
         flush_folder(&path);
-        self.clean_up(folder, &path, now);
+        self.clean_up_once(folder, &path, now);
         Ok(())
     }
 
@@ -267,8 +256,23 @@ fn checked(name: &str) -> Result<(&str, &str), RemoteError> {
     Ok(names::split(name))
 }
 
+/// Remove files that an interrupted Mytopus left behind in this folder long ago. A failure here
+/// does no harm.
+pub(crate) fn clean_up(path: &Path, now: SystemTime) {
+    for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+        let ours = entry.file_name().to_str().is_some_and(names::is_unfinished);
+        if ours
+            && let Ok(found) = entry.metadata()
+            && found.is_file()
+            && is_older(&found, now, LEFT_OVER)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// A file that is still being written. It disappears whatever goes wrong.
-struct Unfinished(PathBuf);
+pub(crate) struct Unfinished(pub(crate) PathBuf);
 
 impl Drop for Unfinished {
     fn drop(&mut self) {
