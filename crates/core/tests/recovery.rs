@@ -81,13 +81,11 @@ fn a_stolen_computer_gets_nothing_new_after_a_recovery() {
     let both = BTreeSet::from(["one".into(), "two".into()]);
     assert_eq!((new.texts(), tablet.texts()), (both.clone(), both));
 
-    // The stolen one has neither the new key nor the new text, and its own changes don't count.
+    // The stolen one has neither the new key nor the new text, and its own changes don't count, not
+    // even there.
     stolen.save("from the thief");
     assert!(stolen.sync(&remote).removed);
-    assert_eq!(
-        stolen.texts(),
-        BTreeSet::from(["one".into(), "from the thief".into()])
-    );
+    assert_eq!(stolen.texts(), BTreeSet::from(["one".into()]));
     let key = current_key(&new);
     assert!(stolen.opened.ring.get(&key).is_none());
     assert_eq!(current_key(&tablet), key);
