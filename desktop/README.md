@@ -35,12 +35,16 @@ Linux, here for Ubuntu 22.04. An app that is built on a newer system does not st
 The installers are not signed yet. So Windows warns people before it starts them, and a Mac refuses the app until the
 person allows it in the system settings.
 
+Compilers like to write into a program in which folder it was built, and with that your name. Here they are told not to.
+If the app or the program names one of your folders anyway, there will be no installer, and `cargo tauri build` says why.
+
 ## Work on it
 
     cargo xtask prepare
     cargo run
 
-The first line makes what the app brings along. It is only needed once, and again after a change to `crates/cli`.
+The first line makes what the app brings along. It is only needed once, and again after a change to `crates/cli`. What
+`cargo run` builds is only for you: it still names your folders.
 
 **Never try things with your own memory.** With these variables, the app uses a home that is made up. Then it also leaves
 the list of programs that start with the computer alone:
@@ -53,15 +57,18 @@ Before you commit:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 
-The tests in `tests` use the finished app through its real window. They never touch the mouse, the keyboard or the real
+The tests in `tests` use the whole app through its real window. They never touch the mouse, the keyboard or the real
 list of programs that start with the computer. Most of them need Windows, only `test_start.py` is for all systems:
 
-    pip install -r ../ui/tests/requirements.txt
+    pip install pytest
     cargo build
     python -m pytest tests
 
-After `cargo tauri build`, they also look into the installer for Windows, and try what the uninstaller does. Nothing is
-installed. Only on the computers of GitHub, which nobody uses, the app is really installed, updated and removed.
+They look into the page through `src/test_door.rs`, which is only in builds for developers.
+
+After `cargo tauri build`, they also look into the installer for Windows. They install the app into a temporary folder,
+use it, and remove it again. A file takes the place of the registry meanwhile, so nothing changes on your computer. Only
+on the computers of GitHub, which nobody uses, the app is installed in the same way as by a person.
 
 ## What the window may do
 

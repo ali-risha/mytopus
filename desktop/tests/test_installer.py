@@ -1,13 +1,17 @@
-"""What is in the installer for Windows, and what the uninstaller does. Nothing is installed here.
+"""What is in the installer for Windows, what it does, and what the uninstaller does.
 
-Build it first with `cargo tauri build`.
+Build it first with `cargo tauri build`. What is installed here gets into a temporary folder, with a made-up registry.
 """
 
+import contextlib
+import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import winreg
 from pathlib import Path
 
 import pytest
@@ -23,6 +27,9 @@ PARTS = RELEASE / "nsis" / "x64"
 VERSION = "0.1.0"
 INSTALLER = RELEASE / "bundle" / "nsis" / f"Mytopus_{VERSION}_x64-setup.exe"
 PROGRAM = DESKTOP / "binaries" / "mytopus-x86_64-pc-windows-msvc.exe"
+
+FILES = {"mytopus-desktop.exe", "mytopus.exe", "LICENSE.txt", "LIBRARIES.txt", "uninstall.exe"}
+WINDOWS = r"Software\Microsoft\Windows\CurrentVersion"
 
 pytestmark = pytest.mark.skipif(not INSTALLER.is_file(), reason="The installer is not built.")
 
@@ -63,13 +70,36 @@ def test_it_says_everything_in_plain_words(parts):
         assert word not in texts, word
 
 
-def test_nobody_can_see_who_built_it():
-    name = Path.home().name
-    for program in (RELEASE / "mytopus-desktop.exe", PROGRAM):
-        data = program.read_bytes()
-        for text in (str(Path.home()), str(DESKTOP), Path.home().as_posix()):
-            for way in ("utf-8", "utf-16-le"):
-                assert text.encode(way) not in data, f"{program.name} contains {name}"
+def test_nobody_can_see_who_built_it(parts):
+    """Not in the installer, not in the programs, and in nothing else that comes out of it."""
+    files = {file.name: file.read_bytes() for file in (INSTALLER, RELEASE / "mytopus-desktop.exe", PROGRAM)}
+    files |= {f"part {number} of the installer": part for number, part in enumerate(parts)}
+    words = about_this_computer()
+    for name, data in files.items():
+        data = plain(data)
+        for word in words:
+            assert word not in data, f"{name} contains {word}"
+
+
+def about_this_computer():
+    """The folders and names that would tell who built it."""
+    home = Path.home()
+    folders = (home, DESKTOP.parent, TARGET, os.environ.get("CARGO_HOME", home / ".cargo"), "/.cargo/registry/")
+    names = {home.name, native.short_name(home), os.environ["USERNAME"], os.environ["COMPUTERNAME"]}
+    # A name can also be a usual word, like Max. Then only a folder with this name says something.
+    texts = [*map(str, folders), *(f"/{name}/" if name.isalpha() else name for name in names)]
+    return {plain(text.encode(way, "replace")) for text in texts for way in ("utf-8", "mbcs")}
+
+
+def plain(data):
+    """The same path can be there with one or two bytes for each letter, with / or \\, and with small or capital letters."""
+    return re.sub(rb"[/\\]+", b"/", data.replace(b"\0", b"")).lower()
+
+
+def test_the_way_for_tests_is_not_in_the_finished_app():
+    for word in (b"MYTOPUS_TEST_DOOR", b"the page says "):
+        assert word in (TARGET / "debug" / "mytopus-desktop.exe").read_bytes()
+        assert word not in (RELEASE / "mytopus-desktop.exe").read_bytes()
 
 
 def test_the_programs_need_nothing_from_microsoft():
@@ -103,23 +133,28 @@ def make(tmp_path_factory):
 
 
 @pytest.fixture
-def installed(home, start, look_into, tmp_path):
+def installed(home, start, tmp_path):
     """The app in a folder of its own, used by a person with one made-up agent."""
     folder = tmp_path / "Programme für alle"
     folder.mkdir()
     shutil.copy2(TARGET / "debug" / "mytopus-desktop.exe", folder)
     shutil.copy2(PROGRAM, folder / "mytopus.exe")
+    return use(home, start, folder), folder
+
+
+def use(home, start, folder):
+    """A person sets up the app for developers that is in this folder, and connects a made-up agent."""
     (home.user / ".claude").mkdir()
     (home.user / ".claude" / "settings.json").write_text('{"theme": "dark"}', encoding="utf-8")
     app = start(program=folder / "mytopus-desktop.exe")
-    with look_into(app) as page:
-        page.set_up()
-        page.call("items.save", kind="instruction", area="personal", title="Tea", text="Always offer tea.", tags=[])
-        stamp = page.call("agents.preview", id="claude-code", options=ALL)["stamp"]
-        assert "error" not in page.call("agents.connect", id="claude-code", options=ALL, stamp=stamp)
+    page = app.look_inside()
+    page.set_up()
+    page.call("items.save", kind="instruction", area="personal", title="Tea", text="Always offer tea.", tags=[])
+    stamp = page.call("agents.preview", id="claude-code", options=ALL)["stamp"]
+    assert "error" not in page.call("agents.connect", id="claude-code", options=ALL, stamp=stamp)
     assert (home.own / "bin" / "mytopus.exe").is_file()
     assert traces(home), "The agent is not connected."
-    return app, folder
+    return app
 
 
 def traces(home):
@@ -201,8 +236,6 @@ def test_the_same_version_can_be_removed_with_its_installer(installed, make, hom
 
 
 def windows_version():
-    import winreg
-
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
         return winreg.QueryValueEx(key, "DisplayVersion")[0]
 
@@ -233,3 +266,135 @@ def test_a_person_reads_that_the_memory_stays(make, home, tmp_path):
         if process.poll() is None:
             process.kill()
     assert os.listdir(home.user / "Mytopus") == []
+
+
+# ---- installing and removing it ----
+
+
+# At the beginning of the installer and of the uninstaller. What they take for the registry of this person is a file.
+OWN_REGISTRY = """
+  System::Call 'advapi32::RegLoadAppKeyW(w "FILE", *p .r0, i 0xF003F, i 0, i 0) i .r1'
+  ${If} $1 = 0
+    System::Call 'advapi32::RegOverridePredefKey(p 0x80000001, p r0) i .r1'
+  ${EndIf}
+  ${If} $1 <> 0
+    SetErrorLevel 99
+    Quit
+  ${EndIf}
+"""
+
+
+@pytest.fixture
+def twin(tmp_path):
+    """The same installer, but with a made-up registry. It is not packed, because that takes a minute."""
+    folder, registry = tmp_path / "twin", tmp_path / "registry"
+    folder.mkdir()
+    for part in PARTS.glob("*.nsh"):
+        shutil.copy2(part, folder)
+    script = (PARTS / "installer.nsi").read_text(encoding="utf-8")
+    for old, new in {
+        'SetCompressor /SOLID "lzma"\n': "SetCompress off\n",
+        "Function .onInit\n": "Function .onInit\n" + OWN_REGISTRY.replace("FILE", str(registry)),
+        "Function un.onInit\n": "Function un.onInit\n" + OWN_REGISTRY.replace("FILE", str(registry)),
+    }.items():
+        assert script.count(old) == 1, old
+        script = script.replace(old, new)
+    (folder / "installer.nsi").write_text(script, encoding="utf-8", newline="\n")
+    compiler = next((TARGET / ".tauri").glob("NSIS-3*/makensis.exe"))
+    subprocess.run([compiler, "-INPUTCHARSET", "UTF8", "-V2", folder / "installer.nsi"], check=True, stdout=sys.stderr)
+    return folder / "nsis-output.exe", registry
+
+
+@contextlib.contextmanager
+def opened(registry):
+    """The top folder of a made-up registry."""
+    top = ctypes.c_void_p()
+    problem = ctypes.windll.advapi32.RegLoadAppKeyW(str(registry), ctypes.byref(top), winreg.KEY_ALL_ACCESS, 0, 0)
+    if problem:
+        raise OSError(problem, "The made-up registry can't be opened.")
+    try:
+        yield top.value
+    finally:
+        winreg.CloseKey(top.value)
+
+
+def ours_in(registry):
+    """What is about Mytopus in a made-up registry: the values with their folders."""
+    found = {}
+    with opened(registry) as top:
+        folders = [""]
+        while folders:
+            path = folders.pop()
+            with winreg.OpenKey(top, path) as key:
+                below, count, _ = winreg.QueryInfoKey(key)
+                folders += [f"{path}\\{winreg.EnumKey(key, number)}".lstrip("\\") for number in range(below)]
+                values = dict(winreg.EnumValue(key, number)[:2] for number in range(count))
+            if "mytopus" in f"{path} {values}".lower():
+                found[path] = values
+    return found
+
+
+def ours_on_this_computer():
+    """What is about Mytopus in the real places that an installer writes to. It only looks there."""
+    found = []
+    for path in (r"Software\Mytopus", rf"{WINDOWS}\Uninstall\Mytopus"):
+        with contextlib.suppress(FileNotFoundError):
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, path))
+            found.append(path)
+    with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{WINDOWS}\Run") as key:
+        found.append(winreg.QueryValueEx(key, "Mytopus"))
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{WINDOWS}\Explorer\Shell Folders") as key:
+        icons = [Path(winreg.QueryValueEx(key, place)[0], "Mytopus.lnk") for place in ("Programs", "Desktop")]
+    return found + [icon for icon in icons if icon.exists()]
+
+
+def test_a_whole_life(twin, home, start, tmp_path):
+    """Really installs it, uses it, installs it once more, and removes it."""
+    installer, registry = twin
+    before = ours_on_this_computer()
+    folder = tmp_path / "Programme für alle" / "Mytopus"
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    variables = {**home.variables(), "TEMP": str(temporary), "TMP": str(temporary)}
+    # NSIS takes everything after /D= as the folder, so there may be no quotes. /NS means: no icons on the desktop.
+    install = f'"{installer}" /S /NS /D={folder}'
+    assert subprocess.run(install, env=variables, timeout=120).returncode == 0
+    assert {file.name for file in folder.iterdir()} == FILES
+    listed = ours_in(registry)[rf"{WINDOWS}\Uninstall\Mytopus"]
+    assert (listed["DisplayName"], listed["DisplayVersion"]) == ("Mytopus", VERSION)
+    assert listed["UninstallString"] == f'"{folder / "uninstall.exe"}"'
+
+    # The finished app lets no test in, so the one for developers does the first steps.
+    first = use(home, start, TARGET / "debug")
+    first.close_window()
+    assert first.ends() == 0
+    connected = {f: f.read_bytes() for f in traces(home)}
+
+    # Installing it again closes the app, and the agents stay connected.
+    app = start(program=folder / "mytopus-desktop.exe")
+    app.shows_window()
+    assert subprocess.run(install, env=variables, timeout=120).returncode == 0
+    assert app.ends(5) == 0
+    assert {f: f.read_bytes() for f in traces(home)} == connected
+
+    # What the app writes when it starts with the computer, and what the task manager adds.
+    with opened(registry) as top:
+        for path in ("Run", r"Explorer\StartupApproved\Run"):
+            with winreg.CreateKey(top, rf"{WINDOWS}\{path}") as key:
+                winreg.SetValueEx(key, "Mytopus", 0, winreg.REG_SZ, f'"{folder / "mytopus-desktop.exe"}"')
+    app = start(program=folder / "mytopus-desktop.exe")
+    app.shows_window()
+    subprocess.run([folder / "uninstall.exe", "/S"], env=variables, check=True, timeout=60)
+
+    def is_removed():
+        # The uninstaller goes on in a copy of itself, and has the registry open.
+        with contextlib.suppress(OSError):
+            return not folder.exists() and not ours_in(registry)
+
+    native.wait_until(is_removed, "everything is removed", 120)
+    assert app.ends(5) == 0
+    assert traces(home) == []
+    assert json.loads((home.user / ".claude" / "settings.json").read_text(encoding="utf-8")) == {"theme": "dark"}
+    assert not (home.own / "bin").exists() and not (home.own / "webview").exists()
+    assert any((home.user / "Mytopus").rglob("*")), "The memory is gone."
+    assert ours_on_this_computer() == before

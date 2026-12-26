@@ -50,6 +50,9 @@ Var MytopusHome
   ${If} $UpdateMode <> 1
     ; What the task manager of Windows remembers about programs that start with the computer.
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
+    ; In which folder the app was. Tauri keeps that, but nobody needs it any more.
+    DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty SHCTX "${MANUKEY}"
     !insertmacro FIND_HOME
     ${If} $DeleteAppDataCheckboxState = 1
       Delete "$MytopusHome\desktop.json"
