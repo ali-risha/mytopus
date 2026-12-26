@@ -500,14 +500,7 @@ impl<'a> Chats<'a> {
     ) -> Result<BTreeSet<String>, ChatError> {
         let index = self.load()?;
         if !also_old && !index.agents.contains(agent) {
-            self.change(|index| {
-                index.agents.insert(agent.to_owned());
-                for (session, stamp) in found {
-                    let key = seen_key(agent, session);
-                    index.seen.entry(key).or_insert_with(|| stamp.clone());
-                }
-                Ok(())
-            })?;
+            self.note(agent, found)?;
             return Ok(BTreeSet::new());
         }
         let saved: HashSet<&str> = index
@@ -525,6 +518,18 @@ impl<'a> Chats<'a> {
             })
             .map(|(session, _)| session.clone())
             .collect())
+    }
+
+    /// Note all chats of an agent as they are now, without saving them. From then on, only what
+    /// is new or changed counts as [`changed`](Self::changed).
+    pub fn note(&self, agent: &str, found: &[(String, String)]) -> Result<(), ChatError> {
+        self.change(|index| {
+            index.agents.insert(agent.to_owned());
+            for (session, stamp) in found {
+                index.seen.insert(seen_key(agent, session), stamp.clone());
+            }
+            Ok(())
+        })
     }
 
     /// Save chats, or new versions of them. Returns how many had something new in them.

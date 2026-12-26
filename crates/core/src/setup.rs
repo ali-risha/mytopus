@@ -234,6 +234,18 @@ pub fn replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<()
     Ok(())
 }
 
+/// Remove a computer from the brain. What it changed so far stays. The next sync tells it, and
+/// gives everybody else a new vault key. Bring this computer up to date first, because changes of
+/// the removed one that have not arrived here will be ignored.
+pub fn remove_computer(store: &mut Store, id: &DeviceId) -> Result<(), StoreError> {
+    let last = store.heights().get(id).copied().unwrap_or(0);
+    let action = Action::DeviceRemove {
+        device: id.clone(),
+        last,
+    };
+    store.write(|w| w.add(action).map(|_| ()))
+}
+
 /// Finish joining a brain after another computer said yes. `None` if not everything that is
 /// needed has arrived in the storage yet.
 pub(crate) fn join(

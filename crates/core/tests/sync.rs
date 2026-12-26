@@ -167,13 +167,7 @@ fn a_removed_computer_cannot_read_what_comes_later() {
     let mut c = a.invite(&remote, "C");
     b.sync(&remote);
     let old_keys: Vec<_> = b.opened.ring.keys().map(|k| k.id().clone()).collect();
-    let device = b.opened.store.me().clone();
-    let last = a.opened.store.heights().get(&device).copied().unwrap_or(0);
-    a.opened
-        .store
-        .write(|w| w.add(Action::DeviceRemove { device, last }).map(|_| ()))
-        .map_err(|e: StoreError| e)
-        .unwrap();
+    setup::remove_computer(&mut a.opened.store, b.opened.store.me()).unwrap();
     // Also what was written before the next sync is none of its business.
     a.save("only for A and C, before the sync");
     a.sync(&remote);

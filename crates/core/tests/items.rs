@@ -99,6 +99,48 @@ fn facts_count_at_once_and_repeats_are_noticed() {
 }
 
 #[test]
+fn it_is_known_beforehand_what_can_be_taken_back() {
+    let mut brain = brain();
+    let codex = agent("codex");
+    let saved = brain.save(&codex, fact("Coffee without sugar.")).unwrap();
+    let first = saved.version.unwrap();
+    assert!(brain.can_undo(&saved.id, &first));
+    let mut change = Draft::of(&brain.view(&codex, &saved.id).unwrap());
+    change.text = "Tea without sugar.".into();
+    let second = brain.save(&codex, change).unwrap().version.unwrap();
+    assert!(!brain.can_undo(&saved.id, &first));
+    assert!(brain.can_undo(&saved.id, &second));
+    brain.undo(&Who::Person, &saved.id, &second).unwrap();
+    // It is taken back already.
+    assert!(!brain.can_undo(&saved.id, &second));
+
+    brain.save(&codex, fact("Something else.")).unwrap();
+    let history = brain.history(&saved.id);
+    let whats: Vec<What> = history.iter().map(|h| h.what).collect();
+    assert_eq!(whats, [What::Changed, What::Changed, What::Created]);
+    assert_eq!(history[1].version, second);
+    assert_eq!(history[0].by.how, How::Person);
+    assert!(brain.history(&ItemId::random()).is_empty());
+}
+
+#[test]
+fn a_proposal_can_be_seen_before_the_decision() {
+    let mut brain = brain();
+    let codex = agent("codex");
+    let draft = |text| Draft::new(Kind::Instruction, PERSONAL, "Tests", text);
+    let saved = brain.save(&codex, draft("Test first.")).unwrap();
+    brain.save(&codex, draft("Always test first.")).unwrap();
+    let view = brain.proposed(&saved.id).unwrap();
+    assert_eq!(view.body.text, "Always test first.");
+    let version = brain.waiting().remove(0).version;
+    brain
+        .approve(&Who::Person, &saved.id, &version, None)
+        .unwrap();
+    assert!(brain.proposed(&saved.id).is_none());
+    assert_eq!(text(&brain, &saved.id).unwrap(), "Always test first.");
+}
+
+#[test]
 fn rules_and_skills_of_agents_wait() {
     let mut brain = brain();
     let codex = agent("codex");
