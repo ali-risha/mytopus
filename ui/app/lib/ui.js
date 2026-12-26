@@ -3,7 +3,7 @@
 import { focusOn, h, Part } from './dom.js';
 import { linkTo } from './router.js';
 import { ago, fullTime, t } from './text.js';
-import { withBoxes } from './theirs.js';
+import { theirs } from './theirs.js';
 
 let lastId = 0;
 export const newId = () => `x${++lastId}`;
@@ -31,12 +31,15 @@ export function linkButton(text, href, { kind = 'plain', sign, label = null } = 
   return h('a', { href, class: `button ${kind}`, 'aria-label': label }, sign && icon(sign), h('span', null, text));
 }
 
-/** The title of a card that opens a page. The whole card can be clicked, but there is only one link in it. */
-export const cardLink = (name, href) => [h('h3', null, h('a', { class: 'row-title', href }, name)), icon('forward', 'card-sign flip')];
+/**
+ * The title of a card that opens a page. The whole card can be clicked, but there is only one link in it. `tag` is h2 when
+ * the cards come right after the title of the screen.
+ */
+export const cardLink = (name, href, tag = 'h3') => [h(tag, null, h('a', { class: 'row-title', href }, name)), icon('forward', 'card-sign flip')];
 
-/** Connects a field with its hint and with what is wrong with it, for screen readers. */
-function describe(id, hint, wrong) {
-  const by = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(' ');
+/** Connects a field with its hint and with what is wrong with it, for screen readers. `about` see Field. */
+function describe(id, hint, wrong, about) {
+  const by = [!wrong && about, hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(' ');
   return { 'aria-describedby': by || null, 'aria-invalid': wrong ? 'true' : null };
 }
 
@@ -44,15 +47,16 @@ const whatIsWrong = (id, wrong) => h('p', { class: 'wrong', id: `${id}-wrong` },
 
 /**
  * A field with its label, a hint and what is wrong with it. `tag` is input, textarea or select; all other properties
- * go to it.
+ * go to it. `about` has the ids of the title and the explanation above a field that takes the focus at once. A screen
+ * reader reads them with the field, otherwise nobody would hear them.
  */
 export class Field extends Part {
   id = newId();
 
-  view({ label, hint, wrong, tag = 'input', options, after, className = '', ...props }) {
+  view({ label, hint, wrong, about, tag = 'input', options, after, className = '', ...props }) {
     const control = h(
       tag,
-      { ...props, id: this.id, ...describe(this.id, hint, wrong) },
+      { ...props, id: this.id, ...describe(this.id, hint, wrong, about) },
       options?.map(({ value, label: name }) => h('option', { value, key: value }, name)),
     );
     return h(
@@ -68,6 +72,25 @@ export class Field extends Part {
 
 /** Go to the first field that is not right, so that nobody has to search for it. */
 export const toFirstWrong = (node) => focusOn(node.querySelector('[aria-invalid="true"]'));
+
+/** For `about` of a field: the title of the page or step, and the text below it. */
+export const ABOUT_PAGE = 'page-title page-intro';
+
+/**
+ * Begin a step that is little more than one field: in this field, so that the person can type at once. But a keyboard
+ * on the screen would cover the explanation, and if the field is further down, the page would jump past it. Then the
+ * step begins at its title.
+ */
+export function startInField(node) {
+  const field = node.querySelector('input, textarea');
+  const isInView = field.getBoundingClientRect().bottom <= window.innerHeight;
+  if (isInView && !matchMedia('(pointer: coarse)').matches) {
+    field.focus();
+    field.select();
+  } else {
+    focusOn(node.querySelector('h1, h2'));
+  }
+}
 
 /** A box to tick, or one of several to choose, with an explanation below. */
 export class Tick extends Part {
@@ -138,9 +161,12 @@ export function note(level, message, hint, actions) {
 export function wordsFor(error) {
   if (error?.code === 'gone') return { message: t('error.gone'), hint: t('error.gone.hint') };
   if (error?.code === 'closed') return { message: t('error.closed'), hint: t('error.closed.hint') };
-  if (error?.code && error.message) return { message: withBoxes(error.message), hint: error.hint && withBoxes(error.hint) };
+  if (error?.code && error.message) return { message: theirs(error.message), hint: error.hint && theirs(error.hint) };
   return { message: t('error.unknown'), hint: t('error.unknown.hint') };
 }
+
+/** An error that belongs to one field, for its `wrong`. */
+export const asWrong = ({ message, hint }) => [theirs(message), hint && [' ', theirs(hint)]];
 
 /** Where the person can put a problem right, if there is a screen for that. */
 export const wayOut = (error) => error?.code === 'no_copy' && linkButton(t('home.choose_place'), linkTo('settings'));
@@ -151,8 +177,7 @@ export function trouble(error, actions) {
 }
 
 /** The program's own problems come as { message, hint } too. */
-export const programNote = (level, { message, hint }, actions) =>
-  note(level, withBoxes(message), hint && withBoxes(hint), actions);
+export const programNote = (level, { message, hint }, actions) => note(level, theirs(message), hint && theirs(hint), actions);
 
 /** Shown when there is nothing yet: says what to do. */
 export function nothing(title, text, actions, art = 'empty') {
@@ -189,11 +214,11 @@ export class Answer {
   /** Resolved as soon as the page shows the newest data, or what went wrong. */
   load() {
     this.turn += 1;
-    this.newest = this.fetch(this.turn);
+    this.newest = this.ask(this.turn);
     return this.newest;
   }
 
-  async fetch(turn) {
+  async ask(turn) {
     if (this.data === undefined) {
       setTimeout(() => {
         if (turn !== this.turn || this.data !== undefined || this.error) return;

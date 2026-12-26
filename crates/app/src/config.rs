@@ -3,7 +3,7 @@
 //! Several Mytopus programs run at the same time, so both files are read again for each use and
 //! only changed while holding a lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Answer, ApiError};
+use crate::worker::Part;
 
 const MAX_FILE: u64 = 16 << 20;
 
@@ -133,6 +134,8 @@ pub struct Status {
     pub history_until: i64,
     /// So many erased things are certainly not in the history.
     pub history_erased: usize,
+    /// Parts of the work in the background in which Mytopus itself made a mistake.
+    pub(crate) broken: BTreeSet<Part>,
 }
 
 trait Kept: Default + PartialEq + Serialize + DeserializeOwned {
@@ -159,9 +162,17 @@ impl Kept for Status {
     const FILE: &'static str = "status.json";
 }
 
+/// A file that is far too large is damaged, too.
+fn read_kept(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match files::read(path, MAX_FILE) {
+        Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => Ok(Some(Vec::new())),
+        other => other,
+    }
+}
+
 fn load<T: Kept>(home: &Path) -> Answer<T> {
     let path = home.join(T::FILE);
-    let data = files::read(&path, MAX_FILE).map_err(|e| ApiError::file(&path, &e))?;
+    let data = read_kept(&path).map_err(|e| ApiError::file(&path, &e))?;
     Ok(match data {
         None => T::default(),
         Some(data) => serde_json::from_slice(&data).unwrap_or_else(|_| T::after_damage()),
@@ -172,7 +183,7 @@ fn change<T: Kept, R>(home: &Path, work: impl FnOnce(&mut T) -> R) -> Answer<R> 
     let _lock = lock(&home.join("config.lock"), Duration::from_secs(10))?;
     let path = home.join(T::FILE);
     let failed = |e| ApiError::file(&path, &e);
-    let data = files::read(&path, MAX_FILE).map_err(failed)?;
+    let data = read_kept(&path).map_err(failed)?;
     let old: Option<T> = data.as_ref().and_then(|d| serde_json::from_slice(d).ok());
     if let (Some(data), None) = (&data, &old) {
         // Somebody may want to look at it.

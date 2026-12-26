@@ -143,8 +143,9 @@ Group   {"key", "by": By, "from", "to",
 | `agents.preview` | `{"id", "options"?: Options, "remove"?: bool}` | `{"changes": [{"path", "why", "what": "new" or "changed" or "removed", "diff": Diff}], "notes": [], "stamp"}` |
 | `agents.connect` | `{"id", "options": Options, "stamp"}` | `{"notes": []}` |
 | `agents.disconnect` | `{"id", "stamp"}` | `{"notes": []}` |
-| `agents.look` | `{"id"}` | `{"found": [{"key", "kind", "title", "preview", "path", "known": bool, "problem": "plain sentence" or null}]}`, what the agent already knows |
-| `agents.bring_in` | `{"id", "area", "keys": []}` | `{"saved": 12, "skipped": [{"title", "why"}]}` |
+| `agents.disconnect_all` | `{}` | `{"problems": [{"agent": "Cursor", "problem": {"code", "message", "hint"}}]}`, also works on a computer that was removed |
+| `agents.look` | `{"id"}` | `{"found": [{"key", "kind", "title", "preview", "path", "known": bool, "problem": "plain sentence" or null, "reasons": ["plain sentence"], "files": ["path"]}]}`, what the agent already knows. `reasons` say what looks odd in it, `files` are the other files that belong to it. The screen shows both. |
+| `agents.bring_in` | `{"id", "area", "keys": []}` | `{"saved": 12, "waiting": 1, "skipped": [{"title", "why"}]}`. So many of the saved things wait for an OK, because something in them looks odd. |
 
 `stamp` comes from `agents.preview`. If the files changed since then, `agents.connect` changes nothing and fails with
 `changed`, so nothing is ever written that the person did not see.
@@ -169,6 +170,10 @@ A connection never holds a password itself. It only names one, and each computer
 | `secrets.list` | `{}` | `{"secrets": [{"name", "tools": ["GitHub"], "saved": bool}]}` |
 | `secrets.set` | `{"name", "value"}` | `{}` |
 | `secrets.delete` | `{"name"}` | `{}` |
+
+A password only goes to the address or the program for which it was typed in. When a connection leads somewhere else,
+`saved` is false again. `secrets.set` fails with `not_allowed` while different connections have the same name, for
+example in two areas, because nobody can say which of them the password is for.
 
 ## Tasks
 

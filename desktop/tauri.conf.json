@@ -1,0 +1,77 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mytopus",
+  "mainBinaryName": "mytopus-desktop",
+  "identifier": "io.github.ali-risha.mytopus",
+  "build": {
+    "frontendDist": "../ui/app",
+    "beforeBuildCommand": { "script": "cargo xtask prepare", "cwd": "." },
+    "removeUnusedCommands": true,
+    "windows": { "staticVCRuntime": false }
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "img-src": "'self' data:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "freezePrototype": true,
+      "headers": {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Permissions-Policy": "camera=(), display-capture=(), geolocation=(), hid=(), microphone=(), midi=(), payment=(), serial=(), usb=()",
+        "X-Content-Type-Options": "nosniff"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "app", "dmg", "deb", "appimage"],
+    "useLocalToolsDir": true,
+    "publisher": "Mytopus",
+    "homepage": "https://github.com/ali-risha/mytopus",
+    "copyright": "Free and open source under the Apache License 2.0",
+    "category": "Productivity",
+    "shortDescription": "One private memory for all your AI agents",
+    "longDescription": "Mytopus gives all your AI agents one shared memory. It is encrypted, keeps every older version, and belongs only to you.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/mytopus"],
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "binaries/libraries.txt": "LIBRARIES.txt"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "languages": ["English"],
+        "customLanguageFiles": { "English": "windows/English.nsh" },
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": { "recommends": ["xdg-utils"], "section": "utils" }
+    }
+  }
+}

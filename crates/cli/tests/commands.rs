@@ -3,7 +3,17 @@
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-fn run(dir: &Path, args: &[&str]) -> Output {
+/// What agents set for the commands that they run. An agent can also be the one who runs these tests.
+const AGENTS: [&str; 6] = [
+    "CLAUDECODE",
+    "CODEX_SANDBOX",
+    "CURSOR_AGENT",
+    "GEMINI_CLI",
+    "OPENCODE",
+    "AI_AGENT",
+];
+
+fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mytopus"));
     command
         .args(args)
@@ -12,7 +22,14 @@ fn run(dir: &Path, args: &[&str]) -> Output {
         .env("MYTOPUS_BRAIN", dir.join("brain"))
         .env("MYTOPUS_KEYSTORE", "file")
         .stdin(Stdio::null());
-    command.output().unwrap()
+    for name in AGENTS {
+        command.env_remove(name);
+    }
+    command
+}
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    command(dir, args).output().unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -28,6 +45,19 @@ fn without_arguments_and_without_a_person_it_says_nothing() {
     assert!(output.status.success());
     assert_eq!((output.stdout, output.stderr), (vec![], vec![]));
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+/// Only the person decides which agents know something.
+#[test]
+fn an_agent_does_not_take_mytopus_out_of_the_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for agent in AGENTS {
+        let mut command = command(dir.path(), &["disconnect", "--all"]);
+        let output = command.env(agent, "1").output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{agent}");
+        assert!(output.stdout.is_empty(), "{agent}");
+        assert!(text(&output.stderr).contains("Please do this yourself"));
+    }
 }
 
 #[test]

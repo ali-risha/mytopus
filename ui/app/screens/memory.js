@@ -131,16 +131,17 @@ export class Memory extends Screen {
       this.picked && this.pickBar(items, areas),
       items.length === 0 && this.none(isFiltered),
       items.length > 0 && h('ul', { class: 'rows', role: 'list' }, items.map((item) => this.row(item, areas, id))),
-      h(
-        'div',
-        { class: 'list-foot' },
-        rest > 0 &&
-          button(t('list.more', { n: rest }), async () => {
-            this.pages += 1;
-            await this.list.load();
-          }),
-        !wanted.deleted && button(t('memory.deleted.show'), () => this.look({ deleted: true }), { kind: 'quiet', sign: 'delete' }),
-      ),
+      (rest > 0 || !wanted.deleted) &&
+        h(
+          'div',
+          { class: 'list-foot' },
+          rest > 0 &&
+            button(t('list.more', { n: rest }), async () => {
+              this.pages += 1;
+              await this.list.load();
+            }),
+          !wanted.deleted && button(t('memory.deleted.show'), () => this.look({ deleted: true }), { kind: 'quiet', sign: 'delete' }),
+        ),
     ];
   }
 
@@ -237,12 +238,15 @@ export class Memory extends Screen {
 class Detail extends Screen {
   one = this.ask(() => call('items.get', { id: this.props.id }));
   versions = VERSIONS;
+  isEditing = false;
+  /** After that, the focus goes back to the title. */
+  wasEditing = false;
 
   view({ areas }) {
     return h(
       'section',
       { class: 'detail' },
-      this.one.show((data) => (this.editing ? this.edit(data, areas) : this.read(data, areas))),
+      this.one.show((data) => (this.isEditing ? this.edit(data, areas) : this.read(data, areas))),
     );
   }
 
@@ -253,7 +257,8 @@ class Detail extends Screen {
         areas,
         one: data,
         done: async (saved) => {
-          this.editing = false;
+          this.isEditing = false;
+          this.wasEditing = true;
           if (saved) await this.one.load();
           this.update();
         },
@@ -266,7 +271,7 @@ class Detail extends Screen {
     const others = Object.entries(fields);
     return [
       h('div', { class: 'detail-kind' }, kindTag(item.kind), areaName(areas, item.area)),
-      h('h2', { tabindex: -1, key: 'read', focus: justArrived() }, theirs(item.title || t('no_title'), 'span')),
+      h('h2', { tabindex: -1, key: 'read', focus: justArrived() || this.wasEditing }, theirs(item.title || t('no_title'), 'span')),
       h('p', { class: 'meta' }, h('span', null, whoSaved(item.by)), since(item.at)),
       item.tags.length > 0 && h('ul', { class: 'tags', role: 'list', 'aria-label': t('memory.tags') }, item.tags.map((tag, index) => h('li', { key: index }, theirs(tag)))),
       item.deleted && note('info', t('memory.is_deleted'), t('memory.is_deleted.text'), button(t('restore'), () => this.restore(item), { kind: 'main', sign: 'undo' })),
@@ -278,7 +283,7 @@ class Detail extends Screen {
           'div',
           { class: 'actions' },
           button(t('edit'), () => {
-            this.editing = true;
+            this.isEditing = true;
             this.update();
           }, { sign: 'edit' }),
           button(t('delete'), () => this.delete(item), { sign: 'delete' }),

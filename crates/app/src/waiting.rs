@@ -2,15 +2,16 @@
 
 use std::path::Path;
 
+use mytopus_agents::connectors::secrets;
 use mytopus_agents::{Tool, Transport};
-use mytopus_core::items::{Waiting, Who};
+use mytopus_core::items::{Waiting, Who, some_of};
 use mytopus_core::op::Kind;
 use serde::{Deserialize, Serialize};
 
 use crate::Inner;
 use crate::error::{Answer, ApiError};
 use crate::items::{VersionRequest, item_id, tool_text, version_id};
-use crate::show::{By, FileDiff, kind_name, shown_text, where_to};
+use crate::show::{By, FileDiff, MAX_LINES, kind_name, shown_text, where_to};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct WaitingList {
@@ -77,19 +78,29 @@ const PROGRAMS: [&str; 17] = [
     "rb", "pl", "php",
 ];
 
+/// So many lines are in the whole list at most, however much somebody proposes.
+const MAX_LIST: usize = 60_000;
+
 /// What the person should know before they say yes, besides what looks odd.
 fn consequences(waiting: &Waiting) -> Vec<String> {
     match waiting.kind {
         Kind::Tool => match serde_json::from_str::<Tool>(&waiting.body.text) {
-            Ok(tool) => vec![match tool.transport {
-                Transport::Stdio { .. } => {
-                    format!(
-                        "It starts this program on your computers: {}",
-                        where_to(&tool)
-                    )
+            Ok(tool) => {
+                let place = where_to(&tool);
+                let mut list = vec![match tool.transport {
+                    Transport::Stdio { .. } => {
+                        format!("It starts this program on your computers: {place}")
+                    }
+                    Transport::Http { .. } => format!("It connects to {place}"),
+                }];
+                let logins = secrets::labels(&tool);
+                let logins: Vec<&str> = logins.iter().map(String::as_str).collect();
+                if !logins.is_empty() {
+                    let logins = some_of(&logins);
+                    list.push(format!("It asks you for a password or key: {logins}"));
                 }
-                Transport::Http { .. } => format!("It connects to {}", where_to(&tool)),
-            }],
+                list
+            }
             Err(_) => vec!["Mytopus does not understand this connection.".into()],
         },
         Kind::Skill => {
@@ -109,7 +120,7 @@ fn consequences(waiting: &Waiting) -> Vec<String> {
             }
             vec![format!(
                 "It has programs in it that your agents may run: {}",
-                programs.join(", ")
+                some_of(&programs)
             )]
         }
         _ => Vec::new(),
@@ -120,8 +131,19 @@ impl Inner {
     pub(crate) fn waiting_list(&self) -> Answer<WaitingList> {
         self.brain(|brain| {
             let show = brain.show();
+            let mut room = MAX_LIST;
             let items = brain.store.waiting().into_iter().map(|w| {
                 let mut reasons = consequences(&w);
+                let mut left = room.min(MAX_LINES);
+                room -= left;
+                let now = w.now.as_deref();
+                let (diff, too_long) = show.diff_within(w.kind, now, Some(&w.body), &mut left);
+                room += left;
+                if !too_long.is_empty() {
+                    let names: Vec<&str> = too_long.iter().map(String::as_str).collect();
+                    let names = some_of(&names);
+                    reasons.push(format!("This is too long to be shown here: {names}"));
+                }
                 reasons.extend(brain.store.reasons(&w));
                 ShownWaiting {
                     id: w.id.to_string(),
@@ -134,7 +156,7 @@ impl Inner {
                     is_new: w.now.is_none(),
                     reasons,
                     text: shown_text(w.kind, &w.body),
-                    diff: show.diff(w.kind, w.now.as_deref(), Some(&w.body)),
+                    diff,
                 }
             });
             let views = brain.store.views(&Who::Person).into_iter();

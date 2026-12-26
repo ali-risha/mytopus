@@ -39,9 +39,15 @@ class News extends Part {
     this.update();
   }
 
-  async undo({ id, undo }) {
-    await undo();
-    this.remove(id);
+  async undo(entry) {
+    entry.isBusy = true;
+    try {
+      await entry.undo();
+    } finally {
+      entry.isBusy = false;
+    }
+    this.remove(entry.id);
+    this.add({ text: t('undone'), level: 'ok' });
   }
 
   view() {
@@ -82,7 +88,7 @@ export function tellProblem(error) {
 
 /** Undo the newest thing that can be undone. For Ctrl+Z. True if there was one. */
 export function undoNewest() {
-  const entry = list?.entries.findLast((one) => one.undo);
+  const entry = list?.entries.findLast((one) => one.undo && !one.isBusy);
   if (!entry) return false;
   list.undo(entry).catch(tellProblem);
   return true;

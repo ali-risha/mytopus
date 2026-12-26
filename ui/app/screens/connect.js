@@ -6,13 +6,19 @@ import { h, Part } from '../lib/dom.js';
 import { Changes } from '../lib/lines.js';
 import { act } from '../lib/live.js';
 import { t } from '../lib/text.js';
-import { theirs, withBoxes } from '../lib/theirs.js';
+import { theirs } from '../lib/theirs.js';
 import { Answer, button, Fold, note, Tick } from '../lib/ui.js';
 import { kindTag } from '../lib/words.js';
 
 const FIRST = 30;
 
 export const EVERYTHING = Object.freeze({ text: true, skills: true, tools: true, extras: true, start_note: true });
+
+/**
+ * This one is not a program but a folder that many agents read. It can be connected before the folder is there, and only
+ * the person knows whether that is of any use.
+ */
+export const GENERAL = 'general';
 
 const PARTS = [
   ['text', 'gets.text', 'gets.text.hint'],
@@ -47,9 +53,13 @@ const WHAT = new Map([
 
 const fileName = (path) => path.split(/[\\/]/).findLast(Boolean) ?? path;
 
-function changeList({ changes, notes }) {
+/** What the program says about an agent: what to do after connecting, what it can't do, and what was left out. */
+export const goodToKnow = (title, texts) =>
+  texts.length > 0 && note('info', title, [...new Set(texts)].map((text, index) => [index > 0 && h('br'), theirs(text)]));
+
+function changeList({ changes, notes }, said) {
   return [
-    notes.map((text, index) => h('div', { key: index }, note('info', withBoxes(text)))),
+    goodToKnow(t('agent.notes'), notes.filter((text) => !said.includes(text))),
     changes.length === 0
       ? h('p', { class: 'quiet' }, t('plan.none'))
       : h(
@@ -118,8 +128,9 @@ export class Plan {
     }
   }
 
-  view() {
-    return this.answer.show(changeList);
+  /** `said` are the notes that the page shows already. */
+  view(said = []) {
+    return this.answer.show((data) => changeList(data, said));
   }
 }
 
@@ -175,7 +186,7 @@ export class Known extends Part {
       fresh.length === 0 && h('p', { class: 'quiet' }, t('known.none')),
       fresh.length > 1 &&
         h('p', null, button(this.keys.length > 0 ? t('known.untick') : t('known.tick'), () => this.tickAll(this.keys.length === 0), { kind: 'quiet' })),
-      h('div', { class: 'choices' }, fresh.slice(0, this.shown).map((one) => this.tick(one))),
+      fresh.length > 0 && h('div', { class: 'choices' }, fresh.slice(0, this.shown).map((one) => this.tick(one))),
       rest > 0 &&
         button(t('list.more', { n: rest }), () => {
           this.shown = fresh.length;
@@ -184,7 +195,7 @@ export class Known extends Part {
       stay.length > 0 &&
         h(Fold, {
           label: t('known.stay', { n: stay.length }),
-          inside: () => h('ul', { class: 'reasons' }, stay.map((one) => h('li', { key: one.key }, h('strong', null, theirs(one.title)), ' ', withBoxes(one.problem)))),
+          inside: () => h('ul', { class: 'reasons' }, stay.map((one) => h('li', { key: one.key }, h('strong', null, theirs(one.title)), ' ', theirs(one.problem)))),
         }),
       known > 0 && h('p', { class: 'hint' }, t('known.already', { n: known })),
     ];
@@ -216,5 +227,5 @@ export const leftOut = (skipped) =>
   skipped.length > 0 &&
   h(Fold, {
     label: t('known.left', { n: skipped.length }),
-    inside: () => h('ul', { class: 'reasons' }, skipped.map(({ title, why }, index) => h('li', { key: index }, h('strong', null, theirs(title)), ' ', withBoxes(why)))),
+    inside: () => h('ul', { class: 'reasons' }, skipped.map(({ title, why }, index) => h('li', { key: index }, h('strong', null, theirs(title)), ' ', theirs(why)))),
   });

@@ -6,11 +6,11 @@ import { h, Part } from '../lib/dom.js';
 import { act } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { goInstead, justArrived, linkTo } from '../lib/router.js';
-import { backLink, head, Screen } from '../lib/screen.js';
+import { backLink, gone, head, Screen } from '../lib/screen.js';
 import { t, visible } from '../lib/text.js';
 import { askToLeave, keepSafe } from '../lib/textbox.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, cardLink, Field, Fold, icon, linkButton, newId, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { button, cardLink, Field, Fold, icon, linkButton, newId, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { agentName, kindCount } from '../lib/words.js';
 
 // Not a name that an area can have.
@@ -37,7 +37,7 @@ export class Areas extends Screen {
     const agents = this.agents.data?.agents;
     return [
       backLink(linkTo('areas'), t('nav.areas')),
-      !area && id !== NEW ? note('problem', t('areas.unknown')) : agents && h(AreaForm, { key: id, area, areas, agents }),
+      !area && id !== NEW ? gone(t('areas.unknown')) : agents && h(AreaForm, { key: id, area, areas, agents }),
     ];
   }
 
@@ -53,7 +53,7 @@ export class Areas extends Screen {
     return h(
       'li',
       { key: area.id, class: 'card opens' },
-      cardLink(theirs(area.title, 'span'), linkTo('areas', area.id)),
+      cardLink(theirs(area.title, 'span'), linkTo('areas', area.id), 'h2'),
       h('p', { class: 'meta' }, counts.length === 0 ? t('areas.empty') : counts.map(([kind, n]) => h('span', { key: kind }, kindCount(kind, n)))),
       h(
         'dl',

@@ -10,11 +10,11 @@ use thiserror::Error;
 
 use crate::body::{Author, Body, FileRef, How, merge};
 use crate::ids::{DeviceId, Digest, ItemId, OpId};
-use crate::names::{check_rel_path, same_file_name, slug};
+use crate::names::{check_rel_path, file_key, same_file_name, slug};
 use crate::op::{Action, Kind};
 use crate::screen::{Screened, reason, screen, was_hidden};
 use crate::spaces::{Space, body_of};
-use crate::state::{Contents, Item, Version};
+use crate::state::{Contents, Item};
 use crate::store::{Store, StoreError, Writer};
 
 /// Longest title, in characters.
@@ -141,6 +141,8 @@ pub struct Draft {
     pub beside: bool,
     /// The person wants to keep it although it looks like it has a password in it.
     pub even_if_secret: bool,
+    /// Let it wait for the person in any case, because they have not seen all of it yet.
+    pub ask: bool,
 }
 
 impl Draft {
@@ -157,6 +159,7 @@ impl Draft {
             heads: None,
             beside: false,
             even_if_secret: false,
+            ask: false,
         }
     }
 
@@ -273,9 +276,10 @@ fn clean_name(name: &str, text: &str) -> String {
 }
 
 impl Draft {
-    /// Whether sizes, names and contents are fine, without saving anything.
-    pub fn dry_run(&self, who: &Who) -> Result<(), BrainError> {
-        self.clone().check(who).map(|_| ())
+    /// Whether sizes, names and contents are fine, without saving anything. Returns plain
+    /// sentences that say what looks odd.
+    pub fn dry_run(&self, who: &Who) -> Result<Vec<String>, BrainError> {
+        self.clone().check(who).map(|odd| odd.reasons)
     }
 
     /// Check sizes, names and contents, and clean the texts.
@@ -318,13 +322,9 @@ impl Draft {
         for path in self.files.keys() {
             check_rel_path(path)
                 .map_err(|e| BrainError::Invalid(format!("{path} can't be used: {e}")))?;
-            let twins = self.files.keys().filter(|p| same_file_name(p, path));
-            if twins.count() > 1 {
-                return Err(BrainError::Invalid(format!(
-                    "There are two files with the name {path}."
-                )));
-            }
         }
+        let added = self.files.iter().filter(|(_, data)| data.is_some());
+        check_names(self.kind, added.map(|(path, _)| path))?;
 
         let mut odd = Odd::default();
         let mut look = |text: &str| -> Result<Screened, BrainError> {
@@ -364,6 +364,16 @@ impl Draft {
         }
         odd.hidden = hidden;
         Ok(odd)
+    }
+}
+
+/// The first names of a list that can be very long.
+pub fn some_of(names: &[&str]) -> String {
+    const SHOWN: usize = 10;
+    let list = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => list,
+        more => format!("{list} and {more} more"),
     }
 }
 
@@ -420,22 +430,45 @@ impl Store {
         })
     }
 
-    /// Plain sentences that say what looks odd in something that waits. For a skill with many
-    /// files, this takes a moment.
+    /// Plain sentences that say what looks odd in something that waits, and what of it can't be
+    /// seen. For a skill with many files, this takes a moment.
     pub fn reasons(&self, waiting: &Waiting) -> Vec<String> {
-        let body = &waiting.body;
+        let mut reasons = self.odd_in(&waiting.body);
+        reasons.extend(waiting.body.hidden.then(was_hidden));
+        reasons.into_iter().collect()
+    }
+
+    fn odd_in(&self, body: &Body) -> BTreeSet<String> {
         let texts = [&body.name, &body.text].into_iter();
         let texts = texts.chain(&body.tags).chain(body.fields.values());
         let mut reasons: BTreeSet<String> = texts.filter_map(|text| reason(text)).collect();
+        let (mut missing, mut unreadable) = (Vec::new(), Vec::new());
         for (path, file) in &body.files {
-            let text = self
-                .file(file)
-                .and_then(|data| String::from_utf8(data).ok());
+            let mut text = None;
+            if let Some(data) = self.file(file) {
+                text = String::from_utf8(data).ok().filter(|t| !t.contains('\0'));
+                if text.is_none() {
+                    unreadable.push(path.as_str());
+                }
+            } else {
+                missing.push(path.as_str());
+            }
             let odd = text.and_then(|text| reason(&text)).or_else(|| reason(path));
             reasons.extend(odd.map(|odd| format!("{path}: {odd}")));
         }
-        reasons.extend(body.hidden.then(was_hidden));
-        reasons.into_iter().collect()
+        if !missing.is_empty() {
+            reasons.insert(format!(
+                "Some files have not arrived on this computer yet: {}",
+                some_of(&missing)
+            ));
+        }
+        if !unreadable.is_empty() {
+            reasons.insert(format!(
+                "Mytopus can't show you these files, because they are not texts: {}",
+                some_of(&unreadable)
+            ));
+        }
+        reasons
     }
 
     /// Everything that waits for the person, oldest first.
@@ -494,7 +527,7 @@ impl Store {
                 Some(View {
                     id: item.id.clone(),
                     kind: item.kind,
-                    body: self.before(item, last)?,
+                    body: item.content_before(last, self)?,
                     heads: tips,
                     at: last.at,
                     dev: last.dev.clone(),
@@ -523,7 +556,7 @@ impl Store {
             return Vec::new();
         }
         let versions = item.versions.iter().filter_map(|version| {
-            let before = self.before(item, version);
+            let before = item.content_before(version, self);
             let what = match (&version.body, &before) {
                 (Some(_), None) => What::Created,
                 (Some(_), Some(_)) => What::Changed,
@@ -551,29 +584,30 @@ impl Store {
         versions.collect()
     }
 
-    /// The content just before a version was made.
-    fn before(&self, item: &Item, version: &Version) -> Option<Arc<Body>> {
-        let newest = version
-            .parents
-            .iter()
-            .map(|i| &item.versions[*i])
-            .next_back()?;
-        body_of(self, newest.body.as_ref())
-    }
-
-    /// The content of one version and the content before it.
+    /// The content of one version, and what was in use before it.
     pub fn step(&self, id: &ItemId, op: &OpId) -> Option<Step> {
         let item = self.state().items.get(id)?;
         let version = item.version(op)?;
         Some(Step {
             after: body_of(self, version.body.as_ref()),
-            before: self.before(item, version),
+            before: item.content_before(version, self),
         })
     }
 
-    /// A thing of a named kind, also if it is still waiting for the person.
-    pub fn find_named(&self, kind: Kind, space: &str, name: &str) -> Option<ItemId> {
-        let fits = |body: &Body| body.space == space && same_file_name(&body.name, name);
+    /// A thing of a named kind, also if it is still waiting for the person. Files of agents only
+    /// have to differ from other files of the same agent.
+    pub fn find_named(
+        &self,
+        kind: Kind,
+        space: &str,
+        name: &str,
+        agent: Option<&str>,
+    ) -> Option<ItemId> {
+        let fits = |body: &Body| {
+            body.space == space
+                && same_file_name(&body.name, name)
+                && (kind != Kind::AgentFile || body.field("agent") == agent)
+        };
         self.state()
             .items
             .values()
@@ -653,7 +687,7 @@ impl Store {
                 let tips = item.tips();
                 let last = tips.last().and_then(|op| item.version(op));
                 let body = last
-                    .and_then(|v| store.before(item, v))
+                    .and_then(|v| item.content_before(v, store))
                     .ok_or(BrainError::NotFound)?;
                 put(w, who, id, &tips, Body::clone(&body))?;
             }
@@ -705,6 +739,7 @@ impl Store {
                 .find(|v| v.op == *version)
                 .ok_or(BrainError::Changed)?;
             let body = body_of(store, found.body.as_ref()).ok_or(BrainError::NotFound)?;
+            check_arrived(store, &body)?;
             let tips = item.tips();
             let ancestors = item.before(version);
             let builds_on_current = tips.iter().all(|t| ancestors.contains(t));
@@ -823,11 +858,13 @@ impl Store {
         }
         let waiting = item.waiting();
         let last = waiting.last()?;
+        let mut heads = item.tips();
+        heads.push(last.op.clone());
         Some(View {
             id: item.id.clone(),
             kind: item.kind,
             body: body_of(self, last.body.as_ref())?,
-            heads: item.tips(),
+            heads,
             at: last.at,
             dev: last.dev.clone(),
             conflict: Vec::new(),
@@ -933,6 +970,7 @@ fn put(
         .get(id)
         .ok_or(BrainError::NotFound)?;
     let kind = item.kind;
+    check_arrived(w.store(), &body)?;
     body.by = who.author();
     let body = w.add_body(&body)?;
     w.add(Action::Put {
@@ -943,6 +981,44 @@ fn put(
         ok: who.approves(),
         hold: false,
     })?;
+    Ok(())
+}
+
+/// Nobody can say yes to files that nobody can see here yet.
+fn check_arrived(store: &Store, body: &Body) -> Result<(), BrainError> {
+    if body.files.values().all(|f| store.blobs().has(&f.blob)) {
+        return Ok(());
+    }
+    Err(BrainError::Invalid(
+        "Some files of this have not arrived on this computer yet. Please try again in a few \
+         minutes."
+            .into(),
+    ))
+}
+
+/// Whether these files can be next to each other in one folder on every computer.
+fn check_names<'a>(kind: Kind, paths: impl Iterator<Item = &'a String>) -> Result<(), BrainError> {
+    let mut known = BTreeSet::new();
+    if kind == Kind::Skill {
+        // That is the text of the skill.
+        known.insert(file_key("SKILL.md"));
+    }
+    let paths: Vec<(String, &String)> = paths.map(|path| (file_key(path), path)).collect();
+    for (key, path) in &paths {
+        if !known.insert(key.clone()) {
+            return Err(BrainError::Invalid(format!(
+                "There are two files with the name {path}."
+            )));
+        }
+    }
+    for (key, path) in &paths {
+        let mut folders = key.match_indices('/').map(|(end, _)| &key[..end]);
+        if folders.any(|folder| known.contains(folder)) {
+            return Err(BrainError::Invalid(format!(
+                "{path} can't be used, because there is a file with the name of its folder."
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -958,7 +1034,7 @@ fn own_words(text: &str) -> Result<String, BrainError> {
     }
 }
 
-fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Saved, BrainError> {
+fn write_draft(w: &mut Writer, who: &Who, draft: Draft, mut odd: Odd) -> Result<Saved, BrainError> {
     let store = w.store();
     let spaces = store.spaces();
     if draft.kind != Kind::Space
@@ -971,7 +1047,14 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
     // Which thing is meant?
     let mut target = draft.item.clone();
     if named(draft.kind) && draft.kind != Kind::Space {
-        let twin = store.find_named(draft.kind, &draft.space, &draft.name);
+        let agent = match draft.fields.get("agent") {
+            Some(agent) => agent.clone(),
+            None => target
+                .as_ref()
+                .and_then(|id| store.view(who, id))
+                .and_then(|view| view.body.field("agent").map(str::to_owned)),
+        };
+        let twin = store.find_named(draft.kind, &draft.space, &draft.name, agent.as_deref());
         match (&target, twin) {
             // For an agent, proposing the same skill again means a new version of it.
             (None, Some(twin)) if !matches!(who, Who::Person) => target = Some(twin),
@@ -987,7 +1070,10 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
             .filter(|v| v.kind == draft.kind && v.body.space == draft.space);
         if draft.kind == Kind::Fact {
             for twin in twins.by_ref() {
-                if same_words(&twin.body.text, &draft.text) {
+                let same_name = same_words(&twin.body.name, &draft.name);
+                // Agents often write the same down again. A person has a reason for a new title.
+                let is_repeat = same_name || *who != Who::Person;
+                if is_repeat && same_words(&twin.body.text, &draft.text) {
                     return Ok(Saved {
                         id: twin.id.clone(),
                         version: None,
@@ -995,7 +1081,7 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
                         reasons: Vec::new(),
                     });
                 }
-                if is_agent && same_words(&twin.body.name, &draft.name) {
+                if is_agent && same_name {
                     return Err(BrainError::Exists(Some(twin.id.clone())));
                 }
             }
@@ -1004,6 +1090,7 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
 
     // What is there already?
     let mut base: Option<Arc<Body>> = None;
+    let mut is_base_used = true;
     let mut parents = Vec::new();
     if let Some(id) = &target {
         let item = store.state().items.get(id).ok_or(BrainError::NotFound)?;
@@ -1018,6 +1105,14 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
             .filter(|b| who.may_see(spaces.get(&b.space)));
         if view.is_none() && proposed.is_none() {
             return Err(BrainError::NotFound);
+        }
+        // Saving something that waits also approves it, so it has to be what the person saw.
+        if view.is_none()
+            && *who == Who::Person
+            && let Some(seen) = &draft.heads
+            && store.proposed(id).is_none_or(|now| now.heads != *seen)
+        {
+            return Err(BrainError::Changed);
         }
         let outdated = draft
             .heads
@@ -1040,6 +1135,7 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
         } else if !who.approves() {
             // A new proposal takes the place of an older one.
             parents.extend(waiting.iter().map(|v| v.op.clone()));
+            is_base_used = proposed.is_none();
             base = proposed.or(base);
         } else if base.is_none() {
             parents.extend(waiting.iter().map(|v| v.op.clone()));
@@ -1071,6 +1167,17 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
     if body.files.len() + new_files.len() > MAX_FILES {
         return Err(BrainError::TooLarge("There are too many files.".into()));
     }
+    let mut paths: BTreeSet<&String> = body.files.keys().collect();
+    paths.extend(new_files.iter().map(|(path, _)| path));
+    check_names(draft.kind, paths.into_iter())?;
+    let is_approved = who.approves() && !draft.ask;
+    if who.approves() {
+        check_arrived(store, &body)?;
+    } else if !is_base_used {
+        // Parts of what still waits come along. Nobody said yes to them yet.
+        let known: BTreeSet<String> = odd.reasons.drain(..).collect();
+        odd.reasons = known.union(&store.odd_in(&body)).cloned().collect();
+    }
     let unchanged = base.as_ref().is_some_and(|b| b.same_content(&body)) && new_files.is_empty();
     if let (true, Some(id)) = (unchanged, &target) {
         return Ok(Saved {
@@ -1092,20 +1199,20 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, odd: Odd) -> Result<Save
     }
 
     let id = target.unwrap_or_else(ItemId::random);
-    let hold = !odd.reasons.is_empty() && !who.approves();
+    let hold = draft.ask || (!odd.reasons.is_empty() && !is_approved);
     let body = w.add_body(&body)?;
     let version = w.add(Action::Put {
         item: id.clone(),
         kind: draft.kind,
         parents,
         body,
-        ok: who.approves(),
+        ok: is_approved,
         hold,
     })?;
     Ok(Saved {
         id,
         version: Some(version),
-        waiting: (hold || draft.kind.needs_approval()) && !who.approves(),
+        waiting: (hold || draft.kind.needs_approval()) && !is_approved,
         reasons: odd.reasons,
     })
 }
@@ -1156,7 +1263,7 @@ fn way_back(store: &Store, id: &ItemId, op: &OpId) -> Result<WayBack, BrainError
         return Ok(WayBack::Reject);
     }
     let tips = item.tips();
-    let before = store.before(item, version);
+    let before = item.content_before(version, store);
     if tips == [op.clone()] {
         return match before {
             Some(body) => Ok(WayBack::Put {

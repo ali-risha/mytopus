@@ -1,0 +1,202 @@
+"""Every screen and dialog of the app, and how a person gets there. For the tests that look at all of them."""
+
+from dataclasses import dataclass
+from typing import Callable
+
+from mock.program import KEY_START, pretend_server_key
+from window import App
+
+CODE = "0123456789ABCDEFGHJKMNPQR"
+
+
+# ---- steps ----
+
+
+def click(name, exact=True):
+    return lambda app: app.click(name, exact)
+
+
+def link(name):
+    return lambda app: app.link(name).first.click()
+
+
+def fold(name):
+    return lambda app: app.fold(name).first.click()
+
+
+def tick(label):
+    return lambda app: app.tick(label)
+
+
+def fill(label, text):
+    return lambda app: app.field(label).fill(text)
+
+
+def sees(text):
+    return lambda app: app.sees(text)
+
+
+def title(text):
+    return lambda app: app.title(text)
+
+
+def type_the_end_of_the_key(app):
+    app.field("Type the last 6 letters").fill(app.program.next_key[-6:])
+
+
+def type_the_key(app):
+    app.field("Recovery key").fill(app.program.key)
+
+
+# ---- changes before the page opens ----
+
+
+def phase(name):
+    def prepare(app):
+        app.program.phase = name
+
+    return prepare
+
+
+def trouble(app):
+    app.program.kit_saved = False
+    app.program.copy_problem = {"code": "refused", "message": "OneDrive did not let us in.", "hint": "Sign in to OneDrive again."}
+    app.program.notices = [{"id": "n1", "level": "warn", "message": "A file in the brain folder can't be read: notes.md", "hint": "Open the file and look for the mistake."}]
+
+
+def something_deleted(app):
+    app.program.do_items_delete([app.item("Short answers"), app.item("My time zone")])
+
+
+def codex_knows_more(app):
+    app.program.known["codex"] = app.program.known["antigravity"]
+
+
+def nobody_answers(app):
+    app.program.add_answers = [("waiting", None)]
+    app.program.join_answers = ["waiting"]
+
+
+def another_key(app):
+    app.program.servers["server.example"] = [pretend_server_key("ED25519", "somebody else")]
+    app.program.trusted["server.example"] = "SHA256:the-old-one"
+
+
+def codex_does_not_let_go(app):
+    app.program.phase = "removed"
+    codex = next(one for one in app.program.agents if one["id"] == "codex")
+    codex["problem"] = {"code": "agent_file", "message": "The file settings.json has a mistake in line 4.", "hint": "Correct it, then try again."}
+
+
+def is_closed(app):
+    app.silence()
+    app.look()
+    app.sees("Mytopus does not answer.")
+
+
+@dataclass(frozen=True)
+class Stop:
+    name: str
+    path: str = ""
+    steps: tuple = ()
+    scene: str = "friendly"
+    prepare: Callable | None = None
+
+    def visit(self, browser, **options):
+        """Open the app and go to this place."""
+        app = App(browser, self.scene, prepare=self.prepare, **options)
+        if self.path:
+            app.go(self.path)
+        for step in self.steps:
+            step(app)
+        app.settle()
+        return app
+
+
+START_NEW = (click("Start new", exact=False),)
+TO_PLACE = (*START_NEW, click("Next"), title("Where should your copy be?"))
+TO_KIT = (*TO_PLACE, click("Next"), title("Your recovery kit"))
+TO_PROOF = (*TO_KIT, click("I have saved it"), sees("Is it really saved?"))
+TO_AGENTS = (*TO_PROOF, type_the_end_of_the_key, click("Check"), title("Which agents should share the memory?"), sees("See what changes in 4 files"))
+TO_KNOWN = (*TO_AGENTS, click("Connect 2 agents"), title("What your agents already know"), sees("Sam bakes on Sundays"))
+TO_READY = (*TO_KNOWN, click("Bring in 4 entries"), title("Your shared memory is ready"))
+ADD_THIS = (click("Add this computer", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in the code"))
+RECOVER = (click("Use my recovery kit", exact=False), click("Next"), title("Where is your copy?"), click("Next"), title("Type in your recovery key"))
+OTHER_PLACE = (click("Choose another place"), fold("My own server"))
+SSH = (*OTHER_PLACE, tick("Server with SSH"), fill("Server", "server.example"), fill("User name", "sam"), fill("Folder on the server", "brain"))
+
+TOUR = [
+    Stop("home"),
+    Stop("home, empty", scene="empty"),
+    Stop("home, trouble", prepare=trouble),
+    Stop("home, undone", steps=(click("Undo: Short answers"), sees("Undone: Short answers"))),
+    Stop("memory", "#/memory", (sees("20 entries"),)),
+    Stop("memory, empty", "#/memory", (sees("Your memory is still empty"),), scene="empty"),
+    Stop("memory, nothing found", "#/memory", (fill("Search your memory", "no such words"), sees("Nothing found"))),
+    Stop("memory, a fact", "#/memory", (link("Release day is Thursday"), fold("What changed"), sees("We publish on Fridays at 10:00."))),
+    Stop("memory, a skill", "#/memory", (link("Write release notes"), fold("scripts/collect.py"), fold("logo.png"), fold("More"))),
+    Stop("memory, two versions", "#/memory", (link("Opening hours"), sees("There are two different versions of this."))),
+    Stop("memory, deleted", "#/memory", (click("Show deleted entries"), link("Short answers"), sees("This entry is deleted.")), prepare=something_deleted),
+    Stop("memory, select", "#/memory", (click("Select"), click("Select all"), sees("20 selected"))),
+    Stop("memory, new", "#/memory/new", (tick("Skill"), fold("Tags"), click("Save"), sees("Write a short title."))),
+    Stop("memory, hidden characters", "#/memory/new", (fill("Text", "pay\u200bpal and \u202e turned"), sees("There are 2 hidden characters in this text."))),
+    Stop("memory, edit", "#/memory", (link("Write release notes"), click("Edit"), fold("scripts/collect.py"))),
+    Stop("memory, move", "#/memory", (link("Short answers"), fold("More"), click("Move to another area"), sees("The area decides which agents can see it."))),
+    Stop("memory, erase", "#/memory", (link("Short answers"), fold("More"), click("Erase for good"), sees("Erase this for good?"))),
+    Stop("waiting", "#/waiting", (sees("Nothing new is used before you say OK."),)),
+    Stop("waiting, empty", "#/waiting", (sees("Nothing waits for your OK"),), scene="empty"),
+    Stop("waiting, a change", "#/waiting", (link("Check a page"), sees("OK, use it"))),
+    Stop("waiting, edit first", "#/waiting", (link("How to update the website"), click("Edit first"), sees("Use my wording"))),
+    Stop("waiting, two versions", "#/waiting", (link("Opening hours"), sees("Write my own version"))),
+    Stop("waiting, my own version", "#/waiting", (link("Opening hours"), click("Write my own version"), sees("Use my version"))),
+    Stop("tasks", "#/tasks", (fold("Details"),)),
+    Stop("tasks, empty", "#/tasks", (sees("No tasks yet"),), scene="empty"),
+    Stop("tasks, new", "#/tasks", (click("New task"), sees("What should be done?"))),
+    Stop("chats", "#/chats", (sees("4 chats"),)),
+    Stop("chats, empty", "#/chats", (sees("No chats yet"),), scene="empty"),
+    Stop("chats, found", "#/chats", (fill("Search your chats", "memory"), sees("One chat found"))),
+    Stop("chats, a chat", "#/chats", (link("Opening hours on the contact page"), fold("Look up memory"))),
+    Stop("chats, go on", "#/chats", (link("Opening hours on the contact page"), click("Continue in another agent"), sees("Copy this text and paste it into any agent."))),
+    Stop("chats, erase", "#/chats", (link("Texts for the winter menu"), click("Erase"), sees("Erase this chat for good?"))),
+    Stop("agents", "#/agents", (fold("One more agent that Mytopus knows"), click("Type it in: SHOP_KEY"))),
+    Stop("agents, connect", "#/agents/antigravity", (fold("settings.json"), sees('"theme": "dark"'))),
+    Stop("agents, a connected one", "#/agents/codex", (tick("Your skills"), fold("Disconnect this agent"), sees("Everything that Mytopus added to its files is taken away again."))),
+    Stop("agents, what it knows", "#/agents/codex", (click("Look for it"), sees("Holidays in August")), prepare=codex_knows_more),
+    Stop("agents, another one", "#/agents", (fill("Name of the agent", "Garden helper"), click("Get the text"), sees("Connect Garden helper"))),
+    Stop("areas", "#/areas", (sees("Bakery website"),)),
+    Stop("areas, one", "#/areas/projects%2Fbakery", (fold("Delete this area"), sees("Delete the area"))),
+    Stop("areas, new", "#/areas/~new", (click("Save"), sees("This is still empty."))),
+    Stop("areas, delete", "#/areas/work", (fold("Delete this area"), click("Delete the area"), sees("What should happen to the entries?"))),
+    Stop("computers", "#/computers", (fold("One removed computer"), sees("Old laptop"))),
+    Stop("computers, remove", "#/computers", (click("Remove: Desktop"), sees("Remove this computer?"))),
+    Stop("computers, add", "#/computers/add", (sees("Show the code"),)),
+    Stop("computers, the code", "#/computers/add", (click("Show the code"), title("Code for the other computer")), prepare=nobody_answers),
+    Stop("computers, the question", "#/computers/add", (click("Show the code"), title("Is this your computer?"))),
+    Stop("computers, new kit", "#/computers/kit", (click("Show my new kit"), sees("Save as a file"))),
+    Stop("computers, is it saved", "#/computers/kit", (click("Show my new kit"), click("I have saved it"), click("Check"), sees("This is still empty."))),
+    Stop("computers, test a kit", "#/computers/test", (type_the_key, click("Test it"), sees("This kit works."))),
+    Stop("computers, a kit that does not work", "#/computers/test", (fill("Recovery key", KEY_START + "0" * 58), click("Test it"), sees("This kit does not open your brain."))),
+    Stop("settings", "#/settings", (fold("For experts"), fold("Stop keeping a copy"))),
+    Stop("settings, a web folder", "#/settings", (*OTHER_PLACE, tick("Nextcloud or another web folder"), fill("Address", "http://cloud.example"), click("Use this place"), sees("Tick this box, or use an address that starts with https://."))),
+    Stop("settings, storage", "#/settings", (*OTHER_PLACE, tick("Online storage with access keys"), sees("Name of the bucket"))),
+    Stop("settings, a server", "#/settings", (*SSH, click("Use this place"), sees("Is this your server?"), fold("I set up the server myself"))),
+    Stop("settings, another key", "#/settings", (*SSH, click("Use this place"), sees("Is this still your server?")), prepare=another_key),
+    Stop("settings, a different brain", "#/settings", (*OTHER_PLACE, tick("Another folder"), fill("Path of the folder", "H:\\Other"), click("Use this place"), sees("There is already a different brain in this place"))),
+    Stop("set-up", steps=(title("Hello, this is Mytopus"),), scene="new"),
+    Stop("set-up, the name", steps=(*START_NEW, title("What is this computer called?")), scene="new"),
+    Stop("set-up, the place", steps=TO_PLACE, scene="new"),
+    Stop("set-up, the kit", steps=TO_KIT, scene="new"),
+    Stop("set-up, is it saved", steps=TO_PROOF, scene="new"),
+    Stop("set-up, agents", steps=(*TO_AGENTS, fold("See what changes in 4 files")), scene="new"),
+    Stop("set-up, what they know", steps=TO_KNOWN, scene="new"),
+    Stop("set-up, ready", steps=TO_READY, scene="new"),
+    Stop("set-up, the code", steps=ADD_THIS, scene="new"),
+    Stop("set-up, waiting", steps=(*ADD_THIS, fill("Code from the other computer", CODE), click("Next"), title("Look at your other computer")), scene="new", prepare=nobody_answers),
+    Stop("set-up, the key", steps=RECOVER, scene="new"),
+    Stop("locked", prepare=phase("locked")),
+    Stop("removed", prepare=phase("removed")),
+    Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),
+    Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),
+    Stop("newer", prepare=phase("newer")),
+    Stop("closed", "#/memory", (sees("20 entries"), is_closed)),
+]

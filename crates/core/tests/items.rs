@@ -77,6 +77,15 @@ fn facts_count_at_once_and_repeats_are_noticed() {
         .save(&agent("hermes"), fact("the person  LIKES metric units."))
         .unwrap();
     assert_eq!((again.id, again.version), (saved.id.clone(), None));
+    let mut titled = fact("The person likes metric units.");
+    titled.name = "Units".into();
+    let repeat = brain.save(&codex, titled.clone()).unwrap();
+    assert_eq!((repeat.id, repeat.version), (saved.id.clone(), None));
+    // The person has a reason for another title.
+    let own = brain.save(&Who::Person, titled.clone()).unwrap();
+    assert!(own.id != saved.id && own.version.is_some());
+    assert_eq!(brain.save(&Who::Person, titled).unwrap().version, None);
+    brain.delete(&Who::Person, &[own.id]).unwrap();
 
     // Same title, other content: the agent has to decide, nothing is replaced silently.
     let other = Draft::new(
@@ -248,7 +257,7 @@ fn rules_and_skills_of_agents_wait() {
 
     // The same agent improves its proposal: one decision, not two.
     let skill = brain
-        .find_named(Kind::Skill, PERSONAL, "always-test")
+        .find_named(Kind::Skill, PERSONAL, "always-test", None)
         .unwrap();
     let again = brain
         .save(

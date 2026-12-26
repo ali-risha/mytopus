@@ -1,0 +1,38 @@
+# Once a week, Dependabot looks for newer versions of everything that Mytopus is built with, and opens
+# pull requests for them. Each one starts all tests, so there are only a few: one for all small steps
+# and one for all big ones. They also don't start again whenever something else changes on main.
+#
+# Nothing newer than a week comes in, because most bad versions are found within a few days.
+#
+# These only change when somebody does it by hand, so look at them now and then:
+# - the version of Rust in rust-toolchain.toml. A new one often finds something new in our code.
+# - the Python libraries for the tests, in the files requirements.txt
+# - the programs that the workflows download, with their checksums
+
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: [/, /desktop]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    rebase-strategy: disabled
+    groups:
+      small-steps:
+        patterns: ['*']
+        update-types: [minor, patch]
+      big-steps:
+        patterns: ['*']
+        update-types: [major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    rebase-strategy: disabled
+    groups:
+      actions:
+        patterns: ['*']

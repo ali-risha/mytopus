@@ -22,6 +22,8 @@ const PREVIEW: usize = 200;
 const AROUND: usize = 3;
 /// Larger files are only named, not shown.
 pub(crate) const MAX_SHOWN: usize = 400_000;
+/// So many lines of one thing are shown at most.
+pub(crate) const MAX_LINES: usize = 20_000;
 
 /// Who did something, and where.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -141,7 +143,44 @@ impl Show<'_> {
 
     /// What changed between two contents of one thing.
     pub fn diff(&self, kind: Kind, before: Option<&Body>, after: Option<&Body>) -> Vec<FileDiff> {
+        let mut room = MAX_LINES;
+        self.diff_within(kind, before, after, &mut room).0
+    }
+
+    /// The same, but not more lines than there is room for. Also returns the names of files that
+    /// were too long.
+    pub fn diff_within(
+        &self,
+        kind: Kind,
+        before: Option<&Body>,
+        after: Option<&Body>,
+        room: &mut usize,
+    ) -> (Vec<FileDiff>, Vec<String>) {
+        let mut too_long = Vec::new();
+        let mut fit = |name: &str, old: Option<&[u8]>, new: Option<&[u8]>| {
+            let count = |data: Option<&[u8]>| data.map_or(0, |d| d.split(|b| *b == b'\n').count());
+            let is_shown = |data: Option<&[u8]>| data.is_none_or(|d| d.len() <= MAX_SHOWN);
+            // A small change in a large file is shown, so this can only be said for new ones.
+            let fits = is_shown(old) && is_shown(new) && (old.is_some() || count(new) <= *room);
+            let mut lines = data_lines(old, new, if fits { MAX_SHOWN } else { 0 });
+            if fits && lines.len() > *room {
+                lines = data_lines(old, new, 0);
+                too_long.push(name.to_owned());
+            } else if !fits {
+                too_long.push(name.to_owned());
+            }
+            *room = room.saturating_sub(lines.len());
+            lines
+        };
         let mut list = Vec::new();
+        if let (None, Some(after)) = (before, after)
+            && !after.tags.is_empty()
+        {
+            list.push(FileDiff {
+                file: Some("Tags".into()),
+                lines: lines("", &tags(after)),
+            });
+        }
         if let (Some(before), Some(after)) = (before, after) {
             let mut property = |name: &str, old: &str, new: &str| {
                 if old != new {
@@ -161,10 +200,11 @@ impl Show<'_> {
                 property("State", &state(before), &state(after));
             }
         }
-        let text = |body: Option<&Body>| body.map_or_else(String::new, |b| shown_text(kind, b));
+        let text = |body: Option<&Body>| body.map(|b| shown_text(kind, b).into_bytes());
+        let (old, new) = (text(before), text(after));
         let main = FileDiff {
             file: (kind == Kind::Skill).then(|| "SKILL.md".into()),
-            lines: lines(&text(before), &text(after)),
+            lines: fit("SKILL.md", old.as_deref(), new.as_deref()),
         };
         let paths: BTreeSet<&String> = [before, after]
             .into_iter()
@@ -179,14 +219,14 @@ impl Show<'_> {
                 let (old, new) = (old.and_then(read), new.and_then(read));
                 list.push(FileDiff {
                     file: Some(path.clone()),
-                    lines: data_lines(old.as_deref(), new.as_deref(), MAX_SHOWN),
+                    lines: fit(path, old.as_deref(), new.as_deref()),
                 });
             }
         }
         if !main.lines.is_empty() || list.is_empty() {
             list.insert(0, main);
         }
-        list
+        (list, too_long)
     }
 }
 

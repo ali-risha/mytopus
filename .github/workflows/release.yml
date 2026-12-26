@@ -1,0 +1,228 @@
+# Makes a new release, as a draft that nobody else can see. A person looks at it and publishes it.
+#
+# 1. Write the new version into Cargo.toml and desktop/Cargo.toml, and what is new into CHANGELOG.md.
+# 2. When that is on main and the tests are fine: git tag v1.2.3 && git push origin v1.2.3
+# 3. After about an hour, the draft is on the page "Releases". Try the files, then press "Publish".
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# Nothing that was built earlier may get into a release.
+cache-mode: none
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Does the version fit?
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Get the code and its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare the tag with the files
+        id: version
+        run: |
+          for file in Cargo.toml desktop/Cargo.toml; do
+            version=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["version"])' "$file")
+            if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error file=$file::The tag is $GITHUB_REF_NAME, but this file says version $version."
+              exit 1
+            fi
+          done
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+      - name: Check that it is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo '::error::Only what is on the branch main can become a release.'
+            exit 1
+          fi
+
+  tests:
+    name: Tests
+    needs: version
+    uses: $/.github/workflows/ci.yml
+    # The tests may use libraries that main has already built. What they build is thrown away.
+    cache-mode: read
+
+  # The app with its installers. The program for agents is in there, too.
+  installers:
+    name: Installers
+    needs: tests
+    uses: $/.github/workflows/desktop.yml
+
+  # The program for agents alone, for servers and for people who like to type.
+  programs:
+    name: Program for ${{ matrix.name }}
+    needs: [version, tests]
+    strategy:
+      matrix:
+        include:
+          - name: windows-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          # It runs on the Linux that it was built on and on all newer ones, so this is the oldest
+          # that there is. GitHub removes it in April 2027.
+          - name: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: linux-arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - name: mac
+            runner: macos-26
+            target: universal-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    outputs:
+      windows-x64: ${{ steps.number.outputs.windows-x64 }}
+      linux-x64: ${{ steps.number.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.number.outputs.linux-arm64 }}
+      mac: ${{ steps.number.outputs.mac }}
+    env:
+      NAME: ${{ matrix.name }}
+      TARGET: ${{ matrix.target }}
+      CARGO_TERM_COLOR: always
+      # The oldest macOS that Mytopus is for, as in desktop/tauri.conf.json.
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - &code
+        name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust version of rust-toolchain.toml
+        run: |
+          rustup set profile minimal
+          rustup toolchain install --no-self-update
+          if [ "$NAME" = mac ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+
+      # In the same way as for the installers. It also writes down the licences of all libraries.
+      - name: Build the program
+        working-directory: desktop
+        run: cargo xtask prepare --target "$TARGET"
+
+      # SIGNING
+      # Here is the place to sign desktop/binaries/mytopus-*, before it is started and packed.
+      # desktop.yml says what is needed for Windows and for Mac.
+
+      - name: Try it and pack it
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ending=
+          if [ "$NAME" = windows-x64 ]; then ending=.exe; fi
+          mkdir files mytopus
+          cp "desktop/binaries/mytopus-$TARGET$ending" "mytopus/mytopus$ending"
+          cp LICENSE desktop/binaries/libraries.txt mytopus/
+
+          said=$("mytopus/mytopus$ending" --version)
+          if [ "$said" != "mytopus $VERSION" ]; then
+            echo "::error::The program says \"$said\" instead of \"mytopus $VERSION\"."
+            exit 1
+          fi
+
+          if [ "$NAME" = windows-x64 ]; then
+            7z a -bso0 "files/mytopus-$NAME.zip" mytopus
+          else
+            tar -czf "files/mytopus-$NAME.tar.gz" mytopus
+          fi
+
+      - name: Keep it for the release
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Program for ${{ matrix.name }}
+          path: files
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Tell the last job under which number it is
+        id: number
+        env:
+          NUMBER: ${{ steps.keep.outputs.artifact-id }}
+        run: echo "$NAME=$NUMBER" >>"$GITHUB_OUTPUT"
+
+  draft:
+    name: Draft of the release
+    needs: [version, installers, programs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # to make the draft
+      id-token: write # to sign the proof of where the files come from
+      attestations: write # to keep that proof on GitHub
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - *code
+
+      # By number, because something else in this run could upload a file with the same name.
+      - name: Get what this run has built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: >-
+            ${{ needs.installers.outputs.windows }},${{ needs.installers.outputs.mac }},${{ needs.installers.outputs.linux }},${{
+            needs.programs.outputs.windows-x64 }},${{ needs.programs.outputs.mac }},${{
+            needs.programs.outputs.linux-x64 }},${{ needs.programs.outputs.linux-arm64 }}
+          path: files
+          merge-multiple: true
+
+      - name: Write down the checksums
+        working-directory: files
+        run: |
+          files=(Mytopus-Windows.exe Mytopus-Mac.dmg Mytopus-Linux.deb Mytopus-Linux.AppImage
+            mytopus-windows-x64.zip mytopus-mac.tar.gz mytopus-linux-x64.tar.gz mytopus-linux-arm64.tar.gz)
+          sha256sum "${files[@]}" | tee ../SHA256SUMS
+          if [ "$(find . -type f | wc -l)" -ne "${#files[@]}" ]; then
+            echo '::error::There are files that do not belong into a release:'
+            find . -type f
+            exit 1
+          fi
+          mv ../SHA256SUMS .
+
+      # GitHub can only do this for public repositories.
+      - name: Prove that the files come from here
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: files/SHA256SUMS
+
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          sed "s/VERSION/$VERSION/g" .github/release.md >"$RUNNER_TEMP/text.md"
+          if [ "$PRIVATE" = true ]; then
+            sed -i '/<!-- proof -->/,/<!-- end of proof -->/d' "$RUNNER_TEMP/text.md"
+          fi
+          options=(--draft --verify-tag --title "Mytopus $VERSION" --notes-file "$RUNNER_TEMP/text.md")
+          if [[ "$VERSION" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "v$VERSION" "${options[@]}" files/*

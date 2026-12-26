@@ -9,24 +9,25 @@ use std::time::Duration;
 
 use mytopus_agents::connectors::apply;
 use mytopus_agents::connectors::secrets::{self, Ready};
-use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Wanted};
+use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Transport, Wanted};
 use mytopus_core::chats::Chats;
 use mytopus_core::files;
 use mytopus_core::folder;
 use mytopus_core::guard::clean;
 use mytopus_core::ids::hex;
 use mytopus_core::items::{BrainError, Draft, View, Who};
-use mytopus_core::keychain;
+use mytopus_core::keychain::{self, Keychain};
 use mytopus_core::names::slug;
 use mytopus_core::op::Kind;
 use mytopus_core::screen::redact;
 use mytopus_core::store::{Lock, lock, now_ms};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::areas::keeps_chats;
-use crate::brief::{Brief, SKILL_FILE, brief, extra_data, tools_for};
+use crate::brief::{Brief, FACTS_HEADING, SKILL_FILE, brief, extra_data, tools_for};
 use crate::config::{Config, Options, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{StillSeen, plain_words};
@@ -103,6 +104,18 @@ pub(crate) struct Notes {
     notes: Vec<String>,
 }
 
+/// What did not work, by the name of the agent.
+#[derive(Debug, Serialize)]
+pub(crate) struct Problems {
+    problems: Vec<AgentProblem>,
+}
+
+#[derive(Debug, Serialize)]
+struct AgentProblem {
+    agent: String,
+    problem: ApiError,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Knows {
     found: Vec<ShownThing>,
@@ -116,6 +129,10 @@ struct ShownThing {
     preview: String,
     path: String,
     known: bool,
+    /// What looks odd in it. It waits for the person's OK then, also after it was brought in.
+    reasons: Vec<String>,
+    /// Files besides the text, for a skill.
+    files: Vec<String>,
     problem: Option<String>,
 }
 
@@ -130,6 +147,8 @@ pub(crate) struct BringInRequest {
 #[derive(Debug, Serialize)]
 pub(crate) struct BroughtIn {
     saved: usize,
+    /// How many of them wait for the person's OK, because something looks odd.
+    waiting: usize,
     skipped: Vec<Skipped>,
 }
 
@@ -257,6 +276,16 @@ struct Thing {
     path: PathBuf,
 }
 
+/// What an agent knows without asking, as plain words.
+#[derive(Debug, Default)]
+pub(crate) struct AlreadyReads {
+    /// Only rules and what the person wrote for this agent. A fact that quotes a rule does not
+    /// stand for the rule.
+    pub rules: String,
+    /// All of it.
+    pub facts: String,
+}
+
 impl Thing {
     fn new(found: Found, agent_name: &str) -> Self {
         let mut files = BTreeMap::new();
@@ -378,13 +407,28 @@ fn known_senses(brain: &Brain) -> BTreeSet<String> {
         .collect()
 }
 
+fn tool_in(view: &View) -> Option<Tool> {
+    let is_tool = view.kind == Kind::Tool;
+    let mut tool: Tool = serde_json::from_str(is_tool.then_some(&view.body.text)?).ok()?;
+    tool.name.clone_from(&view.body.name);
+    Some(tool)
+}
+
 /// The logins that something needs. Only tool connections need any.
 pub(crate) fn tool_logins(view: &View) -> BTreeSet<String> {
-    if view.kind != Kind::Tool {
-        return BTreeSet::new();
-    }
-    let tool = serde_json::from_str::<Tool>(&view.body.text);
+    let tool = tool_in(view);
     tool.map(|tool| secrets::labels(&tool)).unwrap_or_default()
+}
+
+/// What gets the logins of a tool connection: an address, or a program with everything that decides
+/// what it does. The name is not a part of it, because a login stays when only the name changes.
+fn receiver(tool: &Tool) -> String {
+    let receiver = match secrets::rename(tool, "").transport {
+        // More headers for the same address change nothing.
+        Transport::Http { url, .. } => json!(url),
+        program => json!(program),
+    };
+    hex(&Sha256::digest(receiver.to_string())[..16])
 }
 
 /// Agents that the person has not connected get nothing.
@@ -400,6 +444,27 @@ pub(crate) fn check_connected(config: &Config, agent: &str) -> Answer<()> {
 /// The name of a login in the keychain. Keychains have different ideas of what a name may be.
 fn keychain_name(label: &str) -> String {
     format!("tool-{}", hex(&Sha256::digest(label.as_bytes())[..16]))
+}
+
+/// A login that tool connections in the brain need.
+#[derive(Default)]
+struct Needed {
+    /// The names of these tools.
+    tools: Vec<String>,
+    /// There are only several if different tools have the same name, for example in two areas.
+    receivers: BTreeSet<String>,
+}
+
+/// Logins are saved together with their [`receiver`], and nothing else ever gets them.
+fn saved_login(
+    keychain: &dyn Keychain,
+    label: &str,
+    receiver: &str,
+) -> Answer<Option<Zeroizing<String>>> {
+    let saved = keychain.get(&keychain_name(label))?;
+    let saved = saved.as_ref().and_then(|saved| saved.split_once(' '));
+    let login = saved.filter(|(saved_for, _)| *saved_for == receiver);
+    Ok(login.map(|(_, login)| Zeroizing::new(login.to_owned())))
 }
 
 impl Inner {
@@ -453,26 +518,32 @@ impl Inner {
             options,
             connector.limits(),
             &own_rules.collect::<Vec<_>>(),
+            &|id| self.known.name(&brain.config, id),
             program::target(&self.places.home),
         )
     }
 
-    /// What an agent reads at the start of each chat anyway, from its own instruction files, as
-    /// plain words. Agents that Mytopus does not know read nothing by themselves.
-    pub(crate) fn already_reads(&self, brain: &Brain, agent: &str) -> String {
+    /// What an agent reads at the start of each chat anyway, from its own instruction files.
+    /// Agents that Mytopus does not know read nothing by themselves.
+    pub(crate) fn already_reads(&self, brain: &Brain, agent: &str) -> AlreadyReads {
         let options = brain.config.agents.get(agent).copied();
         let (Some(options), Ok(connector)) = (options, self.known.connector(agent)) else {
-            return String::new();
+            return AlreadyReads::default();
         };
         let last = self.connection(agent).unwrap_or_default();
-        let mut text = self.brief(brain, connector, options, &last).wanted.text;
+        let text = self.brief(brain, connector, options, &last).wanted.text;
+        let (rules, facts) = text.split_at(text.rfind(FACTS_HEADING).unwrap_or(text.len()));
+        let mut rules = rules.to_owned();
         for found in self.found(connector, &last).unwrap_or_default() {
             if let FoundItem::Instructions { text: own } = found.what {
-                text.push('\n');
-                text.push_str(&own);
+                rules.push('\n');
+                rules.push_str(&own);
             }
         }
-        plain_words(&text)
+        AlreadyReads {
+            facts: plain_words(&format!("{rules}\n{facts}")),
+            rules: plain_words(&rules),
+        }
     }
 
     fn plan(
@@ -697,6 +768,17 @@ impl Inner {
         }
     }
 
+    pub(crate) fn agents_disconnect_all(&self) -> Answer<Problems> {
+        let problems = self.disconnect_all()?;
+        self.signal.changed();
+        let problems = problems.into_iter();
+        Ok(Problems {
+            problems: problems
+                .map(|(agent, problem)| AgentProblem { agent, problem })
+                .collect(),
+        })
+    }
+
     /// Take everything back that Mytopus wrote for any agent, for example before it is
     /// uninstalled. Returns what did not work, by the name of the agent.
     pub(crate) fn disconnect_all(&self) -> Answer<Vec<(String, ApiError)>> {
@@ -786,19 +868,27 @@ impl Inner {
         let things = self.things(connector)?;
         let known = self.brain(|brain| Ok(known_senses(brain)))?;
         let who = Who::Import { agent: id.into() };
-        let found = things.into_iter().map(|thing| ShownThing {
-            key: thing.key(),
-            kind: kind_name(thing.kind),
-            title: thing.title.clone(),
-            preview: redact(&preview(thing.kind, &thing.text)),
-            path: thing.path.display().to_string(),
-            known: known.contains(&thing.own_sense(id)),
-            problem: {
-                let checked = thing
-                    .draft(id, mytopus_core::spaces::PERSONAL)
-                    .dry_run(&who);
-                checked.err().map(|e| e.to_string())
-            },
+        let found = things.into_iter().map(|thing| {
+            let mut shown = ShownThing {
+                key: thing.key(),
+                kind: kind_name(thing.kind),
+                title: thing.title.clone(),
+                preview: redact(&preview(thing.kind, &thing.text)),
+                path: thing.path.display().to_string(),
+                known: known.contains(&thing.own_sense(id)),
+                reasons: Vec::new(),
+                files: match thing.kind {
+                    Kind::Skill => thing.files.keys().cloned().collect(),
+                    _ => Vec::new(),
+                },
+                problem: None,
+            };
+            let draft = thing.draft(id, mytopus_core::spaces::PERSONAL);
+            match draft.dry_run(&who) {
+                Ok(reasons) => shown.reasons = reasons,
+                Err(e) => shown.problem = Some(e.to_string()),
+            }
+            shown
         });
         Ok(Knows {
             found: found.collect(),
@@ -814,23 +904,41 @@ impl Inner {
         };
         let mut result = BroughtIn {
             saved: 0,
+            waiting: 0,
             skipped: Vec::new(),
         };
         self.own_brain(|brain| {
             let mut known = known_senses(brain);
-            for thing in things {
-                let title = thing.title.clone();
-                let named = matches!(thing.kind, Kind::Skill | Kind::Tool);
+            let members = &brain.store.state().membership.members;
+            let me = members.get(brain.store.me());
+            let computer = me.map_or_else(String::new, |m| m.name.clone());
+            for mut thing in things {
                 let is_new = known.insert(thing.own_sense(&request.id));
-                let twin = brain.store.find_named(thing.kind, &request.area, &title);
+                let is_taken = |title: &str| {
+                    let store = &brain.store;
+                    let agent = Some(request.id.as_str());
+                    thing.kind != Kind::Fact
+                        && store
+                            .find_named(thing.kind, &request.area, title, agent)
+                            .is_some()
+                };
+                if is_new && thing.kind == Kind::Instruction && is_taken(&thing.title) {
+                    // The same agent on another computer has instructions of its own.
+                    thing.title = format!("{} on {computer}", thing.title);
+                }
+                let title = thing.title.clone();
                 let why = if !is_new {
                     Some("It is already in your brain.".to_owned())
-                } else if named && twin.is_some() {
+                } else if is_taken(&title) {
                     Some("There is already something else with this name.".to_owned())
                 } else {
-                    let draft = thing.draft(&request.id, &request.area);
+                    let mut draft = thing.draft(&request.id, &request.area);
+                    draft.ask = draft.dry_run(&who).is_ok_and(|reasons| !reasons.is_empty());
                     match brain.store.save(&who, draft) {
-                        Ok(_) => None,
+                        Ok(saved) => {
+                            result.waiting += usize::from(saved.waiting);
+                            None
+                        }
                         Err(e @ (BrainError::Store(_) | BrainError::NoArea)) => {
                             return Err(e.into());
                         }
@@ -919,28 +1027,34 @@ impl Inner {
         }
     }
 
-    /// All logins that tool connections in the brain need, with the names of these tools.
-    fn needed_secrets(&self) -> Answer<BTreeMap<String, Vec<String>>> {
+    /// All logins that tool connections in the brain need, by their labels.
+    fn needed_secrets(&self) -> Answer<BTreeMap<String, Needed>> {
         self.brain(|brain| {
-            let mut needed: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for view in brain.store.views(&Who::Person) {
-                for label in tool_logins(&view) {
-                    let tools = needed.entry(label).or_default();
-                    tools.push(view.body.name.clone());
+            let mut all: BTreeMap<String, Needed> = BTreeMap::new();
+            let views = brain.store.views(&Who::Person);
+            for tool in views.iter().filter_map(tool_in) {
+                for label in secrets::labels(&tool) {
+                    let needed = all.entry(label).or_default();
+                    needed.tools.push(tool.name.clone());
+                    needed.receivers.insert(receiver(&tool));
                 }
             }
-            Ok(needed)
+            Ok(all)
         })
     }
 
     pub(crate) fn secrets_list(&self) -> Answer<Secrets> {
         let keychain = keychain::open(&self.places.home)?;
         let mut secrets = Vec::new();
-        for (name, tools) in self.needed_secrets()? {
+        for (name, needed) in self.needed_secrets()? {
+            let mut saved = true;
+            for receiver in &needed.receivers {
+                saved &= saved_login(&*keychain, &name, receiver)?.is_some();
+            }
             secrets.push(ShownSecret {
-                saved: keychain.get(&keychain_name(&name))?.is_some(),
                 name,
-                tools,
+                tools: needed.tools,
+                saved,
             });
         }
         Ok(Secrets { secrets })
@@ -950,12 +1064,18 @@ impl Inner {
         if request.value.trim().is_empty() {
             return Err(ApiError::invalid("This field is empty."));
         }
-        if !self.needed_secrets()?.contains_key(&request.name) {
-            return Err(ApiError::not_found());
-        }
+        let needed = self.needed_secrets()?;
+        let needed = needed.get(&request.name).ok_or_else(ApiError::not_found)?;
+        let mut receivers = needed.receivers.iter();
+        let (Some(receiver), None) = (receivers.next(), receivers.next()) else {
+            let message = "Different tool connections have this name.";
+            let hint =
+                "Give each of them its own name first, so that only the right one gets this login.";
+            return Err(ApiError::new(Code::NotAllowed, message).hint(hint));
+        };
+        let saved = Zeroizing::new(format!("{receiver} {}", request.value.trim()));
         let keychain = keychain::open(&self.places.home)?;
-        let name = keychain_name(&request.name);
-        Ok(keychain.set(&name, request.value.trim())?)
+        Ok(keychain.set(&keychain_name(&request.name), &saved)?)
     }
 
     pub(crate) fn secrets_delete(&self, request: NamedSecret) -> Answer<()> {
@@ -1012,8 +1132,9 @@ impl Inner {
                 .ok_or_else(missing)
         })?;
         let keychain = keychain::open(&self.places.home)?;
+        let receiver = receiver(&tool);
         let login = |label: &str| {
-            let login = keychain.get(&keychain_name(label)).ok().flatten();
+            let login = saved_login(&*keychain, label, &receiver).ok().flatten();
             login.map(|login| login.to_string())
         };
         secrets::fill_in(&tool, login).map_err(|label| {

@@ -135,6 +135,18 @@ fn notices(config: &Config, status: &Status, agent_name: impl Fn(&str) -> String
             Some("Choose the place for the encrypted copy again, and connect your agents again."),
         ));
     }
+    for part in &status.broken {
+        let doing = part.doing();
+        list.push(notice(
+            &format!("broken:{doing}"),
+            "problem",
+            format!(
+                "Mytopus made a mistake while {doing}. Everything else goes on, and it tries this \
+                 again by itself."
+            ),
+            Some("If this message stays, please report it to the makers of Mytopus."),
+        ));
+    }
     if let Some(problem) = &status.folder_problem {
         list.push(from_problem("folder", "problem", problem));
     }

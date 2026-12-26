@@ -10,6 +10,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+mod again;
+
+pub use again::{Last, sync_again};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -19,7 +22,7 @@ use crate::body::{Body, FileRef};
 use crate::files;
 use crate::ids::{ItemId, OpId, hex};
 use crate::items::{BrainError, Draft, MAX_FILES, View, Who};
-use crate::names::{check_rel_path, same_file_name, slug};
+use crate::names::{check_rel_path, file_key, same_file_name, slug};
 use crate::op::Kind;
 use crate::spaces::is_space_id;
 use crate::store::{Store, StoreError, lock, now_ms};
@@ -46,6 +49,8 @@ Don't put this folder into a cloud drive. Mytopus makes an encrypted copy for th
 /// More files than this are not a brain folder any more.
 const MAX_SCAN: usize = 50_000;
 const MAX_DEPTH: usize = 12;
+/// So many files may fail before Mytopus gives up until the next time.
+const MAX_FAILED: usize = 30;
 /// A file written so shortly before the last look could have changed again with the same time.
 const TIME_IS_VAGUE_MS: i64 = 3_000;
 
@@ -79,6 +84,8 @@ pub struct Report {
     pub waiting: usize,
     /// Files that were written or removed.
     pub written: usize,
+    /// Something could not be done yet, but nobody has to know that.
+    pub unfinished: bool,
     pub problems: Vec<Problem>,
 }
 
@@ -420,9 +427,10 @@ pub fn sync(store: &mut Store, dir: &Path) -> Result<Report, FolderError> {
     };
     store.refresh()?;
     let mut run = Run::start(store, dir)?;
-    run.take_in()?;
-    run.write_out()?;
-    run.finish()
+    let result = run.take_in().and_then(|()| run.write_out());
+    // Without the notes, everything that was done now would look new the next time.
+    let report = run.finish()?;
+    result.map(|()| report)
 }
 
 struct Run<'a> {
@@ -430,10 +438,12 @@ struct Run<'a> {
     dir: &'a Path,
     checkout: Checkout,
     disk: BTreeMap<String, Stat>,
-    /// Links are never followed, neither for reading nor for writing.
+    /// Links are never followed, neither for reading nor for writing. In the form of [`file_key`].
     links: BTreeSet<String>,
     /// Files that can't be read or can't go into the brain. They are left as they are.
     blocked: BTreeSet<String>,
+    /// How many files could not be written or removed.
+    failed: usize,
     report: Report,
 }
 
@@ -472,6 +482,7 @@ impl<'a> Run<'a> {
             disk: BTreeMap::new(),
             links: BTreeSet::new(),
             blocked: BTreeSet::new(),
+            failed: 0,
             report: Report::default(),
         };
         run.scan("", 0)?;
@@ -513,7 +524,7 @@ impl<'a> Run<'a> {
             };
             let kind = entry.file_type().map_err(at(&full))?;
             if kind.is_symlink() {
-                self.links.insert(path);
+                self.links.insert(file_key(&path));
             } else if kind.is_dir() {
                 if depth < MAX_DEPTH {
                     self.scan(&path, depth + 1)?;
@@ -993,8 +1004,10 @@ impl<'a> Run<'a> {
     /// Write what changed in the brain.
     fn write_out(&mut self) -> Result<(), FolderError> {
         let start = self.dir.join(START);
-        if !start.exists() {
-            files::replace(&start, START_TEXT.as_bytes()).map_err(at(&start))?;
+        if !start.exists()
+            && let Err(e) = files::replace(&start, START_TEXT.as_bytes())
+        {
+            self.not_written(START, &e)?;
         }
         let views = readable(self.store, &Who::Folder);
         let wanted = wanted(&views, &self.checkout.files);
@@ -1013,6 +1026,20 @@ impl<'a> Run<'a> {
         for (path, file) in &wanted {
             self.write_file(path, file)?;
         }
+        Ok(())
+    }
+
+    /// Go on without this file. Only if many of them fail, something bigger is wrong, such as a
+    /// full disk.
+    fn not_written(&mut self, path: &str, error: &io::Error) -> Result<(), FolderError> {
+        self.failed += 1;
+        if self.failed > MAX_FAILED {
+            return Err(FolderError::Io {
+                path: self.full(path),
+                source: io::Error::new(error.kind(), error.to_string()),
+            });
+        }
+        self.problem(path, format!("This file can't be written: {error}"));
         Ok(())
     }
 
@@ -1038,7 +1065,11 @@ impl<'a> Run<'a> {
             && self.is_as_seen(path, stat)
             && !self.is_behind_link(path)
         {
-            files::remove(&full).map_err(at(&full))?;
+            if let Err(e) = files::remove(&full) {
+                // Otherwise it would look like a new file the next time.
+                self.checkout.files.insert(path.to_owned(), note);
+                return self.not_written(path, &e);
+            }
             self.disk.remove(path);
             self.report.written += 1;
             // Folders that are empty now. This fails for all others, which is what we want.
@@ -1059,7 +1090,7 @@ impl<'a> Run<'a> {
     fn is_behind_link(&self, path: &str) -> bool {
         let ends = path.match_indices('/').map(|(i, _)| i).chain([path.len()]);
         ends.into_iter()
-            .any(|end| self.links.contains(&path[..end]))
+            .any(|end| self.links.contains(&file_key(&path[..end])))
     }
 
     fn write_file(&mut self, path: &str, file: &Wanted) -> Result<(), FolderError> {
@@ -1092,22 +1123,36 @@ impl<'a> Run<'a> {
             Source::Blob(blob) => match self.store.file(blob) {
                 Some(data) => data,
                 // It has not arrived from the storage yet.
-                None => return Ok(()),
+                None => {
+                    self.report.unfinished = true;
+                    return Ok(());
+                }
             },
         };
         let new_hash = hash(&data);
         if seen.is_none() || note_hash.as_ref() != Some(&new_hash) {
             if seen.is_some_and(|seen| !self.is_as_seen(path, seen)) {
                 // Somebody is writing it right now. Take that in the next time.
+                self.report.unfinished = true;
                 return Ok(());
             }
             let full = self.full(path);
-            files::replace(&full, &data).map_err(at(&full))?;
+            if full.is_dir() {
+                self.problem(
+                    path,
+                    "This file can't be written, because there is a folder with the same name.",
+                );
+                return Ok(());
+            }
+            if let Err(e) = files::replace(&full, &data) {
+                return self.not_written(path, &e);
+            }
             self.report.written += 1;
         }
-        let full = self.full(path);
-        let Some(stat) = stat(&full).map_err(at(&full))? else {
-            return Ok(());
+        let stat = match stat(&self.full(path)) {
+            Ok(Some(stat)) => stat,
+            Ok(None) => return Ok(()),
+            Err(e) => return self.not_written(path, &e),
         };
         let note = Note {
             item: file.item.clone(),
@@ -1158,14 +1203,16 @@ fn stat(path: &Path) -> io::Result<Option<Stat>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let time = data
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
-    Ok(Some(Stat {
+    Ok(Some(stat_of(&data)))
+}
+
+fn stat_of(data: &fs::Metadata) -> Stat {
+    let time = data.modified().ok();
+    let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    Stat {
         size: data.len(),
-        time,
-    }))
+        time: time.map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)),
+    }
 }
 
 /// Set the content of an agent's own file, which does not have to be text.

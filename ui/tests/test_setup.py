@@ -1,5 +1,7 @@
 """The first start: a new brain, the brain of another computer, and the recovery kit."""
 
+import re
+
 import pytest
 from playwright.sync_api import expect
 
@@ -43,7 +45,7 @@ def test_start_new(open_app):
     app.button("Start new", exact=False).click()
 
     app.title("What is this computer called?")
-    app.has_focus("What is this computer called?")
+    app.has_focus("Name of this computer")
     steps = app.page.get_by_role("list", name="Steps")
     expect(steps.get_by_role("listitem")).to_have_count(6)
     expect(steps.locator("[aria-current=step]")).to_contain_text("This computer")
@@ -72,7 +74,7 @@ def test_start_new(open_app):
     expect(app.page.get_by_alt_text("The same key as a picture for a camera")).to_be_visible()
 
     app.click("I have saved it")
-    app.has_focus("Is it really saved?")
+    app.has_focus("Type the last 6 letters")
     expect(app.page.locator(".kit-sheet")).to_have_count(0)
     typed = app.field("Type the last 6 letters")
     app.click("Check")
@@ -84,12 +86,13 @@ def test_start_new(open_app):
     app.has_focus("Type the last 6 letters")
     app.click("Show the kit again")
     expect(app.page.locator(".kit-sheet")).to_be_visible()
+    app.has_focus("Your recovery kit")
     prove(app)
 
     app.title("Which agents should share the memory?")
     app.is_nowhere(key)
     app.is_nowhere(key.removeprefix(KEY_START)[6:12])
-    app.sees("Not found here: Hermes")
+    expect(app.page.get_by_text("Not found here:")).to_have_text("Not found here: Hermes")
     for agent in ("Claude Code", "Codex"):
         expect(app.field(agent)).to_be_checked()
     app.fold("See what changes in 4 files").first.click()
@@ -353,7 +356,10 @@ def test_the_other_computer_does_not_agree(open_app, answer, text):
     app.click("Next")
     app.title("Look at your other computer")
     app.sees(text, "Show a new code on the other computer and try again.")
-    expect(app.field("Code from the other computer")).to_have_value("")
+    field = app.field("Code from the other computer")
+    expect(field).to_have_value("")
+    expect(field).to_be_focused()
+    expect(field).to_have_accessible_description(re.compile(f"{re.escape(text)} Show a new code on the other computer and try again.$"))
 
 
 def test_wrong_code_and_no_connection(open_app):
@@ -458,6 +464,72 @@ def test_the_key_in_groups(open_app):
     assert app.asked("setup.recover")["key"] == key
 
 
+# ---- type at once, without a click into the field ----
+
+
+def type_and_return(app, text):
+    app.page.keyboard.type(text)
+    app.press("Enter")
+
+
+def test_type_the_name_and_the_letters_at_once(open_app):
+    app = open_app("new")
+    app.button("Start new", exact=False).click()
+    app.title("What is this computer called?")
+    expect(app.field("Name of this computer")).to_have_accessible_description(
+        "What is this computer called? With a name, you can tell your computers apart later."
+    )
+    type_and_return(app, "Kitchen")  # instead of the name that is there
+    app.title("Where should your copy be?")
+    app.tick("Only on this computer")
+    app.press("Enter")
+    app.title("Your recovery kit")
+    app.click("I have saved it")
+    expect(app.field("Type the last 6 letters")).to_have_accessible_description(
+        "Is it really saved? Open the kit that you saved, on paper or in the file, and look there."
+    )
+    type_and_return(app, app.program.next_key[-6:])
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.create") == {"computer_name": "Kitchen"}
+
+
+def test_type_the_code_at_once(open_app):
+    app = open_app("new")
+    join(app)
+    expect(app.field("Code from the other computer")).to_have_accessible_description(re.compile("^Type in the code Open Mytopus on your other computer."))
+    type_and_return(app, "0123")
+    app.sees("The code has 25 letters and digits. Here are 4.")
+    # Now only what is wrong is read out, the rest is known.
+    expect(app.field("Code from the other computer")).to_have_accessible_description("The code has 25 letters and digits. Here are 4.")
+    app.press("Control+a")
+    type_and_return(app, CODE)
+    app.title("Look at your other computer")
+
+
+def test_type_the_key_at_once(open_app):
+    """In the groups and lines of the paper. Return goes on as soon as the key is complete."""
+    app = open_app("new")
+    begin(app, "Use my recovery kit")
+    app.click("Next")
+    app.title("Type in your recovery key")
+    expect(app.field("Recovery key")).to_have_accessible_description(re.compile("^Type in your recovery key It is in the recovery kit that you saved"))
+    groups = app.program.kit(app.program.key)["groups"]
+    for start in range(0, len(groups), 4):
+        assert app.program.called("setup.recover") == []
+        type_and_return(app, " ".join(groups[start : start + 4]))
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.recover")["key"] == app.program.key
+
+
+@pytest.mark.parametrize("options", [{"is_mobile": True, "has_touch": True, "width": 390, "height": 760}, {"width": 720, "height": 200}], ids=["touch", "low"])
+def test_the_title_comes_first_if_the_explanation_would_be_hidden(open_app, options):
+    """By a keyboard on the screen, or because the field is further down than the window reaches."""
+    app = open_app("new", **options)
+    app.button("Start new", exact=False).click()
+    app.has_focus("What is this computer called?")
+    expect(app.page.locator("h1")).to_be_in_viewport()
+
+
 # ---- agents ----
 
 
@@ -499,6 +571,35 @@ def test_an_agent_with_unreadable_files(open_app):
     expect(broken.get_by_role("checkbox")).to_be_disabled()
     app.click("Connect one agent")
     app.title("What your agents already know")
+
+
+def test_the_folder_for_other_agents(open_app):
+    """It is offered when it is there, but only the person knows whether it is of any use."""
+
+    def prepare(app):
+        next(one for one in app.program.agents if one["id"] == "general")["installed"] = True
+
+    app = open_app("new", prepare=prepare)
+    to_agents(app)
+    app.sees("It only helps if they read the folder .agents in your home folder.")
+    expect(app.field("Other agents")).not_to_be_checked()
+    expect(app.button("Connect 2 agents")).to_be_enabled()
+    app.tick("Other agents")
+    app.click("Connect 3 agents")
+    app.title("What your agents already know")
+    assert [request["id"] for request in app.program.called("agents.connect")] == ["claude-code", "codex", "general"]
+
+
+def test_good_to_know_about_the_agents(open_app):
+    """What to do after connecting is said at the end, and only about the agents that were connected."""
+    app = open_app("new")
+    to_agents(app)
+    app.field("Claude Code").uncheck()
+    app.click("Connect one agent")
+    app.click("Skip this")
+    app.title("Your shared memory is ready")
+    app.sees("Codex asks once whether you trust the start note.")
+    expect(app.page.locator(".note.info")).to_have_count(1)
 
 
 def test_no_agents_on_this_computer(open_app):

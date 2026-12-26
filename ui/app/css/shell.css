@@ -75,7 +75,7 @@
   display: none;
 }
 
-.side nav {
+.side ul {
   flex: 1;
   padding: var(--s3);
 }
@@ -86,7 +86,7 @@
   border-block-start: 1px solid var(--line);
 }
 
-.side nav a {
+.side li a {
   position: relative;
   display: flex;
   align-items: center;
@@ -98,18 +98,18 @@
   text-decoration: none;
 }
 
-.side nav a:hover {
+.side li a:hover {
   background: var(--action-soft);
 }
 
-.side nav a[aria-current='page'] {
+.side li a[aria-current='page'] {
   background: var(--here);
   color: var(--action);
   font-weight: 600;
 }
 
 /* A mark beside the open screen, because a colour alone says nothing to some people. */
-.side nav a[aria-current='page']::before {
+.side li a[aria-current='page']::before {
   position: absolute;
   inset-block: 0.5rem;
   inset-inline-start: 0;
@@ -194,7 +194,8 @@
   display: grid;
   align-content: start;
   gap: var(--s5);
-  padding: var(--s5) var(--s4) var(--s7);
+  /* The room at the end is for the news, which are as wide as the window here. */
+  padding: var(--s5) var(--s4) 7rem;
 }
 
 .screen > * {
@@ -254,6 +255,10 @@
   text-align: start;
 }
 
+.stopped .actions {
+  justify-content: center;
+}
+
 @container window (min-width: 43rem) {
   .app {
     display: grid;
@@ -311,11 +316,11 @@
 
 /* A low window still shows the whole list of screens. */
 @media (max-height: 36rem) {
-  .side nav {
+  .side ul {
     padding-block: var(--s1);
   }
 
-  .side nav a {
+  .side li a {
     min-block-size: 2.125rem;
   }
 
@@ -447,6 +452,10 @@
     /* What gets the focus is not hidden behind the bar at the top. */
     scroll-padding-block: 5rem 2rem;
     scrollbar-gutter: stable;
+  }
+
+  :root:has(#news li) :is(.split-list, .split-detail) {
+    scroll-padding-block-end: 9rem;
   }
 
   .split-list > *,
