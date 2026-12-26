@@ -115,7 +115,7 @@ jobs:
           MYTOPUS_TEST_RCLONE: ${{ runner.temp }}/rclone/rclone
           MYTOPUS_TEST_SFTP_SERVER: /usr/lib/openssh/sftp-server
         run: |
-          cargo test --workspace --locked -- --show-output | tee "$RUNNER_TEMP/tests.log"
+          cargo test --workspace --locked --no-fail-fast -- --show-output | tee "$RUNNER_TEMP/tests.log"
           if grep 'skipped, because' "$RUNNER_TEMP/tests.log"; then
             echo '::error::A test was skipped, but here all of them have to run.'
             exit 1
@@ -151,7 +151,7 @@ jobs:
       - *build-tests
       - &tests
         name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - *drop-own-crates
       - *save-libraries
 
