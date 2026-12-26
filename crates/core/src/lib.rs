@@ -6,10 +6,14 @@
 pub mod blobs;
 pub mod body;
 pub mod chat;
+<<<<<<< HEAD
 pub mod files;
 pub mod ids;
 pub mod keys;
 pub mod op;
+=======
+pub mod names;
+>>>>>>> work/guard
 pub mod remote;
 pub mod state;
 pub mod store;

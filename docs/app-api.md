@@ -1,0 +1,208 @@
+# What the screens can ask for
+
+The screens in `ui/app` know nothing about files, keys or agents. They ask the program, and the program answers with
+JSON. There is one function, `call(method, params)`. In the desktop app it is a Tauri command. In the web page that
+`mytopus ui` opens, it is `POST /api/<method>`. Both end in the same function in `crates/app`.
+
+## Rules
+
+- All times are milliseconds since 1970. All ids are text. Lists are never `null`.
+- `?` marks a field that may be left out of a request. Fields of an answer are always there, sometimes as `null`.
+- An error is `{"code": "...", "message": "...", "hint": "..." | null}`. `message` says what happened in plain words,
+  `hint` says what to do next. The screens show both as they are. `code` is for the program, see the last section.
+- **Everything that comes from an agent, a file or another computer is hostile.** Titles, texts, file names, paths and
+  agent names must only be shown as text, never as HTML.
+- The screens ask for `state` every few seconds. When `revision` has changed, they load again what is visible.
+
+## Shapes used in several places
+
+```
+By      {"who": "person" | "agent" | "import" | "folder", "agent": "claude-code" | null,
+         "agent_name": "Claude Code" | null, "session": "..." | null, "computer": "Laptop"}
+Diff    [{"file": "SKILL.md" | null, "lines": [{"t": " " | "+" | "-", "s": "text of the line"}]}]
+        A line with t = "…" stands for lines that were left out because they are the same.
+Kind    "fact" | "instruction" | "skill" | "tool" | "agent-file" | "task" | "handoff"
+Item    {"id", "kind", "area": "personal", "title", "preview": "first 200 letters", "tags": ["..."], "at", "by": By,
+         "waiting": bool, "conflict": bool, "deleted": bool}
+Place   {"type": "folder", "path"} |
+        {"type": "webdav", "url", "user"} |
+        {"type": "s3", "endpoint", "region", "bucket", "prefix", "key_id"} |
+        {"type": "sftp", "host", "port", "user", "path"}
+Kit     {"key": "AGE-SECRET-KEY-PQ-1...", "groups": ["AGE-SECRET-KEY-PQ-1", "ABCDEF", ...], "qr": "<svg ...>",
+         "ask": "Type the last 6 letters", "file_name": "Mytopus recovery kit.txt", "file_text": "..."}
+Options {"text": bool, "skills": bool, "tools": bool, "start_note": bool}
+```
+
+`Place` never has a password. Where one is needed (`webdav`, `s3`), it is sent once as `secret` and goes to the
+keychain of the computer. `sftp` uses the SSH keys that the computer already has.
+
+## Start
+
+| Method | Request | Answer |
+|---|---|---|
+| `state` | `{}` | see below |
+| `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
+| `setup.create` | `{"computer_name"}` | `{"kit": Kit}` |
+| `setup.recover` | `{"key", "place": Place, "secret"?, "computer_name"}` | `{}` |
+| `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name"}` | `{}` |
+| `setup.join_status` | `{}` | `{"state": "waiting" or "ready" or "refused" or "expired"}` |
+
+`state` answers:
+
+```
+{"version": "0.1.0", "os": "windows" | "mac" | "linux",
+ "phase": "new" | "ready" | "removed" | "locked" | "newer",
+ "revision": 12,
+ "computer": {"id", "name"} | null,
+ "waiting": 3,
+ "kit_saved": bool,
+ "copy": {"on": bool, "label": "OneDrive" | null, "last": time | null, "busy": bool,
+          "problem": {"code", "message", "hint"} | null},
+ "notices": [{"id", "level": "info" | "warn" | "problem", "message", "hint": "..." | null}]}
+```
+
+`phase`: `new` nothing is set up yet, `removed` this computer was removed from the brain, `locked` the keychain can't be
+opened right now, `newer` a newer Mytopus is needed. `kit_saved` is false until `recovery.confirm` was successful once.
+
+## Memory
+
+| Method | Request | Answer |
+|---|---|---|
+| `items.list` | `{"area"?, "kind"?, "query"?, "deleted"?: bool, "offset"?, "limit"?}` | `{"items": [Item], "total"}` |
+| `items.get` | `{"id"}` | `{"item": Item, "text", "files": [{"path", "size", "text": "..." or null}], "fields": {}, "heads": ["version"], "versions": [{"version", "at", "by": By, "what": "created" or "changed" or "deleted", "current": bool, "waiting": bool, "rejected": bool}]}` |
+| `items.version` | `{"id", "version"}` | `{"title", "text", "diff": Diff}`, the difference to the version before |
+| `items.save` | `{"id"?, "kind", "area", "title", "text", "tags"?, "files"?: [{"path", "text"}], "heads"?, "even_if_secret"?: bool}` | `{"id"}` |
+| `items.delete` | `{"ids"}` | `{}`, can be undone |
+| `items.restore` | `{"ids"}` | `{}` |
+| `items.move` | `{"ids", "area"}` | `{}` |
+| `items.erase` | `{"id"}` | `{"still_seen": [{"agent_name", "path"}]}`, can't be undone |
+
+`items.save` with `heads` from `items.get` fails with `changed` if somebody else changed the item in the meantime. It
+fails with `secret` if the text looks like it has a password or key in it. The person can then decide to save it anyway
+with `even_if_secret`. For skills, `text` is the content of `SKILL.md` and `files` are the other text files. Files that
+are not named stay as they are.
+
+## Waiting for your OK
+
+| Method | Request | Answer |
+|---|---|---|
+| `waiting.list` | `{}` | `{"items": [Waiting], "choices": [Choice]}` |
+| `waiting.approve` | `{"id", "version", "text"?}` | `{}`. With `text`, the person's own wording is saved instead. |
+| `waiting.reject` | `{"id", "version"}` | `{}` |
+| `waiting.choose` | `{"id", "version"?, "text"?}` | `{}`, one of the two |
+
+```
+Waiting {"id", "version", "kind", "area", "title", "by": By, "at", "is_new": bool, "reasons": ["plain sentence"],
+         "text", "diff": Diff}
+Choice  {"id", "kind", "area", "title", "versions": [{"version", "by": By, "at", "text", "diff": Diff}]}
+```
+
+A `Choice` is an item that was changed in two places at the same time in ways that don't fit together. The newest
+version comes last, and it is the one that is used until the person decides.
+
+## What happened
+
+| Method | Request | Answer |
+|---|---|---|
+| `activity.list` | `{"before"?: time, "limit"?}` | `{"groups": [Group], "more": bool}`, newest first |
+| `activity.undo` | `{"id", "version"}` | `{}` |
+| `activity.undo_chat` | `{"agent", "session"}` | `{"undone": 4, "left": [{"id", "title", "why"}]}` |
+
+```
+Group   {"key", "by": By, "from", "to",
+         "changes": [{"id", "version", "kind", "area", "title", "what": "created" | "changed" | "deleted", "at",
+                      "can_undo": bool}]}
+```
+
+## Areas
+
+| Method | Request | Answer |
+|---|---|---|
+| `areas.list` | `{}` | `{"areas": [{"id", "title", "all_agents": bool, "agents": ["claude-code"], "chats": "nothing" or "summaries" or "full", "folders": ["C:\\code\\site"], "counts": {"fact": 12}, "built_in": bool}]}` |
+| `areas.save` | `{"id"?, "title", "project"?: bool, "all_agents"?, "agents"?, "chats"?, "folders"?}` | `{"id"}` |
+| `areas.delete` | `{"id", "move_to"?}` | `{}`. Without `move_to`, its items are deleted, which can be undone. |
+
+`folders` are folders on this computer. An agent that works in one of them uses this area.
+
+## Agents
+
+| Method | Request | Answer |
+|---|---|---|
+| `agents.list` | `{}` | `{"agents": [{"id", "name", "installed": bool, "connected": bool, "options": Options or null, "last_used": time or null, "outdated": bool, "notes": ["plain sentence"], "problem": {"code", "message", "hint"} or null}]}` |
+| `agents.preview` | `{"id", "options"?: Options, "remove"?: bool}` | `{"changes": [{"path", "why", "what": "new" or "changed" or "removed", "diff": Diff}], "notes": [], "stamp"}` |
+| `agents.connect` | `{"id", "options": Options, "stamp"}` | `{"notes": []}` |
+| `agents.disconnect` | `{"id", "stamp"}` | `{"notes": []}` |
+| `agents.look` | `{"id"}` | `{"found": [{"key", "kind", "title", "preview", "path", "known": bool, "problem": "plain sentence" or null}]}`, what the agent already knows |
+| `agents.bring_in` | `{"id", "area", "keys": []}` | `{"saved": 12, "skipped": [{"title", "why"}]}` |
+
+`stamp` comes from `agents.preview`. If the files changed since then, `agents.connect` changes nothing and fails with
+`changed`, so nothing is ever written that the person did not see.
+
+`text`: the person's rules and most useful facts in the agent's own instruction file. `skills`: copies of approved
+skills. `tools`: connections to tools. `start_note`: open tasks and the last handoff at the start of each chat.
+
+## Tasks
+
+| Method | Request | Answer |
+|---|---|---|
+| `tasks.list` | `{"area"?}` | `{"tasks": [{"id", "area", "title", "text", "state": "open" or "claimed" or "done" or "cancelled", "agent_name": "..." or null, "until": time or null, "branch": "..." or null, "files": [], "at"}], "warnings": ["plain sentence"]}` |
+| `tasks.save` | `{"id"?, "area", "title", "text"}` | `{"id"}` |
+| `tasks.set` | `{"id", "state": "open" or "done" or "cancelled"}` | `{}` |
+
+## Chats
+
+| Method | Request | Answer |
+|---|---|---|
+| `chats.list` | `{"area"?, "agent"?, "query"?, "offset"?, "limit"?}` | `{"chats": [{"id", "agent", "agent_name", "title", "area", "folder": "..." or null, "started", "ended", "messages": 42, "only_summary": bool, "computer", "hit": "text around the word" or null}], "total"}` |
+| `chats.get` | `{"id", "offset"?, "limit"?}` | `{"chat": as above, "messages": [{"role": "person" or "agent" or "tool", "text", "at": time or null, "tool": "..." or null}], "total"}` |
+| `chats.erase` | `{"id"}` | `{}`, can't be undone |
+| `chats.continue` | `{"id"}` | `{"text"}`, a text to paste into any agent to go on from there |
+| `chats.bring_in` | `{}` | `{"added": 12}`, reads older chats of the connected agents, for areas that keep chats |
+
+## Computers and recovery
+
+| Method | Request | Answer |
+|---|---|---|
+| `computers.list` | `{}` | `{"computers": [{"id", "name", "this": bool, "added", "last_seen": time or null, "removed": bool}]}` |
+| `computers.add_start` | `{}` | `{"code": "ABCDE-FGHJK-...", "qr": "<svg ...>", "until"}` |
+| `computers.add_status` | `{}` | `{"state": "waiting" or "asking" or "done" or "expired", "name": "New laptop" or null}` |
+| `computers.add_answer` | `{"yes": bool}` | `{}` |
+| `computers.remove` | `{"id"}` | `{}` |
+| `recovery.new` | `{}` | `{"kit": Kit}`. The old kit works until the new one is confirmed. |
+| `recovery.confirm` | `{"typed"}` | `{}`, or the error `wrong` |
+| `recovery.test` | `{"key"}` | `{"works": bool}` |
+
+## Where the copy is kept
+
+| Method | Request | Answer |
+|---|---|---|
+| `copy.get` | `{}` | `{"place": Place or null, "suggestions": [{"label", "place": Place, "has_brain": bool}]}` |
+| `copy.check` | `{"place": Place, "secret"?}` | `{"ok": bool, "has_brain": bool, "same_brain": bool, "problem": {"code", "message", "hint"} or null}` |
+| `copy.set` | `{"place": Place or null, "secret"?}` | `{}`. `null` turns it off. |
+| `copy.now` | `{}` | `{}`, starts at once, `state` shows how it goes |
+
+## Settings
+
+| Method | Request | Answer |
+|---|---|---|
+| `settings.get` | `{}` | `{"theme": "system" or "light" or "dark", "language": "en", "approve_on_each_computer": bool, "brain_folder", "data_folder"}` |
+| `settings.set` | any of `theme`, `language`, `approve_on_each_computer` | `{}` |
+| `export` | `{"path"}` | `{"files": 120}`, everything as readable files in a new folder |
+| `open` | `{"what": "brain_folder" or "data_folder"}` | `{}`, shows the folder on the screen |
+
+## What only the desktop app can do
+
+These are not part of `call`. The screens check whether they are there.
+
+| Function | Answer |
+|---|---|
+| `pickFolder()` | the path the person picked, or `null` |
+| `saveText(name, text)` | `true` if the person saved it |
+| `startWithComputer(on?)` | whether Mytopus starts with the computer |
+
+## Error codes
+
+`invalid` the request makes no sense, `not_ready` nothing is set up yet, `not_found`, `changed` somebody changed it in the
+meantime, `exists`, `secret`, `too_large`, `wrong` a typed key or code is not right, `busy`, `offline` the storage can't
+be reached, `refused` the storage refused the password, `full`, `other_brain` the storage has a different brain,
+`agent_file` an agent's file is not as expected, `not_allowed`, `newer`, `internal`.

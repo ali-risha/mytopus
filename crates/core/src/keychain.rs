@@ -8,8 +8,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::files;
-use crate::ids::hex;
-use crate::op::hash_name;
+use crate::ids::{Digest, hex};
 
 const SERVICE: &str = "mytopus";
 const MAX_SECRET: u64 = 16 << 10;
@@ -122,7 +121,8 @@ struct FileKeychain {
 
 impl FileKeychain {
     fn path(&self, name: &str) -> PathBuf {
-        self.folder.join(hash_name(name))
+        // A hash, so that any name is a safe file name.
+        self.folder.join(Digest::of(b"mytopus/secret-name", name.as_bytes()).as_str())
     }
 }
 
