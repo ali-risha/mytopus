@@ -469,3 +469,53 @@ def test_texts_are_plain_and_complete(lib):
             assert "'" not in form and '"' not in form and "..." not in form, f"{key}: use ’ “ ” and …"
             assert set(re.findall(r"\{(\w+)\}", form)) | {"n"} == places | {"n"}, key
             assert re.sub(r"\{\w+\}", "", form).count("{") == 0, key
+
+
+def places_in(text):
+    return set(re.findall(r"\{(\w+)\}", text)) - {"n"}
+
+
+def mistakes(english, texts, forms):
+    """Where a translation does not fit the English texts. `forms` are the plural forms that its language has."""
+    found = [f"{key}: only in one of the files" for key in english.keys() ^ texts.keys()]
+    for key in english.keys() & texts.keys():
+        original = {"other": english[key]} if isinstance(english[key], str) else english[key]
+        text = {"other": texts[key]} if isinstance(texts[key], str) else texts[key]
+        # A text about a number that is never one has no forms in English, but other languages can need them there.
+        wanted = {"other"} if isinstance(english[key], str) else set(forms)
+        if set(text) != wanted and not ("{n}" in original["other"] and set(text) == set(forms)):
+            found.append(f"{key}: needs the forms {', '.join(sorted(wanted))}")
+        if any(places_in(form) != places_in(original["other"]) for form in text.values()):
+            found.append(f"{key}: other places for values")
+    return sorted(found)
+
+
+def test_translations_fit(lib):
+    """Nobody has to read a text in another language because it was forgotten, or without its value."""
+    languages = lib(
+        """
+        const { LANGUAGES } = await import('/strings/languages.js');
+        const all = {};
+        for (const [code, { load }] of Object.entries(LANGUAGES)) {
+          all[code] = { texts: (await load()).default, forms: new Intl.PluralRules(code).resolvedOptions().pluralCategories };
+        }
+        return all;
+        """
+    )
+    for code, one in languages.items():
+        assert mistakes(languages["en"]["texts"], one["texts"], one["forms"]) == [], code
+
+
+def test_mistakes_in_a_translation_are_found():
+    english = {"hi": "Hello {name}", "things": {"one": "One", "other": "{n} things"}, "yes": "Yes", "lines": "{n} lines"}
+    forms = ["one", "few", "many", "other"]
+    czech = {"hi": "Ahoj {name}", "things": dict.fromkeys(forms, "{n}"), "yes": "Ano", "lines": dict.fromkeys(forms, "{n}")}
+    assert mistakes(english, czech, forms) == []
+    assert mistakes(english, {**english, "things": "{n} 個"}, ["other"]) == []
+    wrong = {"hi": "Ahoj {jmeno}", "things": {"one": "Jedna", "other": "{n}"}, "lines": "{n}", "no": "Ne"}
+    assert mistakes(english, wrong, forms) == [
+        "hi: other places for values",
+        "no: only in one of the files",
+        "things: needs the forms few, many, one, other",
+        "yes: only in one of the files",
+    ]

@@ -8,11 +8,11 @@ import { focusOn, h, Part } from '../lib/dom.js';
 import { act } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { justArrived, linkTo } from '../lib/router.js';
-import { backLink, head, Screen } from '../lib/screen.js';
+import { backLink, gone, head, Screen } from '../lib/screen.js';
 import { t, visible } from '../lib/text.js';
-import { say, theirs, withBoxes } from '../lib/theirs.js';
-import { button, cardLink, Field, Fold, icon, linkButton, note, nothing, programNote, since, toFirstWrong, trouble } from '../lib/ui.js';
-import { EVERYTHING, Known, leftOut, optionTicks, Plan } from './connect.js';
+import { say, theirs } from '../lib/theirs.js';
+import { asWrong, button, cardLink, Field, Fold, icon, linkButton, note, nothing, programNote, since, toFirstWrong, trouble } from '../lib/ui.js';
+import { EVERYTHING, GENERAL, goodToKnow, Known, leftOut, optionTicks, Plan } from './connect.js';
 import { Secrets } from './secrets.js';
 
 /** Connected by hand. Mytopus does not know the files of such an agent, so there is nothing to choose and to preview. */
@@ -43,7 +43,8 @@ export class Agents extends Screen {
   notes = new Map();
 
   view({ id }) {
-    return h('div', { class: 'screen narrow' }, id ? this.one(id) : this.all());
+    const isOnlyInList = this.agents.data?.agents.some((agent) => agent.id === id && isOther(agent));
+    return h('div', { class: 'screen narrow' }, id && !isOnlyInList ? this.one(id) : this.all());
   }
 
   one(id) {
@@ -51,8 +52,7 @@ export class Agents extends Screen {
       backLink(linkTo('agents'), t('nav.agents')),
       this.agents.show(({ agents }) => {
         const agent = agents.find((one) => one.id === id);
-        if (!agent) return note('problem', t('agents.unknown'));
-        if (isOther(agent)) return h('ul', { class: 'cards', role: 'list' }, this.other(agent));
+        if (!agent) return gone(t('agents.unknown'));
         return h(AgentPage, {
           key: `${id} ${agent.connected}`,
           agent,
@@ -74,11 +74,13 @@ export class Agents extends Screen {
     return [
       head(t('agents.title'), { intro: t('agents.intro') }),
       this.agents.show(({ agents }) => {
-        const missing = agents.filter((agent) => !agent.installed && !agent.connected);
+        const general = agents.find((agent) => agent.id === GENERAL && !agent.connected);
+        const programs = agents.filter((agent) => agent !== general);
+        const missing = programs.filter((agent) => !agent.installed && !agent.connected);
         return [
-          agents.length === missing.length && nothing(t('agents.none'), t('agents.none.text')),
+          programs.length === missing.length && nothing(t('agents.none'), t('agents.none.text')),
           GROUPS.map(({ title, fits }) => {
-            const some = agents.filter(fits);
+            const some = programs.filter(fits);
             return (
               some.length > 0 &&
               h('section', { key: title }, h('h2', null, t(title)), h('ul', { class: 'cards', role: 'list' }, some.map((agent) => (isOther(agent) ? this.other(agent) : this.card(agent)))))
@@ -86,6 +88,7 @@ export class Agents extends Screen {
           }),
           this.missing(missing),
           h(AddOther, { changed: () => this.agents.load() }),
+          general && h('ul', { class: 'cards', role: 'list' }, this.card(general)),
         ];
       }),
       this.secrets.show(({ secrets }) => secrets.length > 0 && h(Secrets, { secrets, changed: () => this.secrets.load() })),
@@ -100,7 +103,7 @@ export class Agents extends Screen {
   }
 
   card(agent) {
-    const { id, name, connected, outdated, problem, notes } = agent;
+    const { id, name, connected, outdated, problem } = agent;
     const href = linkTo('agents', id);
     return h(
       'li',
@@ -108,7 +111,7 @@ export class Agents extends Screen {
       connected ? cardLink(theirs(name, 'span'), href) : h('h3', null, theirs(name)),
       agentState(agent),
       problem ? programNote('problem', problem) : outdated && h('p', { class: 'state' }, icon('warn'), t('agent.outdated')),
-      notes.length > 0 && !problem && theirs(notes[0], 'p', { class: 'row-preview' }),
+      id === GENERAL && h('p', { class: 'hint' }, t('agents.general')),
       !connected && linkButton(t('agent.connect'), href, { label: t('for_one', { action: t('agent.connect'), title: name }) }),
     );
   }
@@ -184,7 +187,7 @@ class AddOther extends Part {
         ({ text } = await act('agents.other', { name }));
         this.name = '';
       } catch (error) {
-        if (error.code === 'exists') this.wrong = [withBoxes(error.message), ' ', error.hint && withBoxes(error.hint)];
+        if (error.code === 'exists') this.wrong = asWrong(error);
         else this.problem = error;
       }
     }
@@ -217,7 +220,8 @@ class AgentPage extends Part {
   }
 
   view({ agent, areas, said }) {
-    const { name, connected, problem, notes } = agent;
+    const { name, connected, problem } = agent;
+    const notes = [...agent.notes, ...said];
     return h(
       'div',
       { class: 'agent-page stack' },
@@ -228,15 +232,15 @@ class AgentPage extends Part {
         connected ? agentState(agent) : h('p', { class: 'intro' }, t('agent.connect.text')),
       ),
       problem && programNote('problem', problem),
-      [...new Set([...notes, ...said])].map((text) => h('div', { key: text }, note('info', withBoxes(text)))),
+      goodToKnow(t('agent.notes'), notes),
       h('section', { class: 'card' }, optionTicks(this.options, (options) => this.choose(options))),
-      this.isChanged && this.change(connected),
+      this.isChanged && this.change(connected, notes),
       connected && this.known(agent, areas),
       connected && h(Fold, { label: t('agent.disconnect'), inside: () => h(Leave, { agent, changed: this.props.changed }) }),
     );
   }
 
-  change(connected) {
+  change(connected, notes) {
     const { plan } = this;
     return h(
       'section',
@@ -244,7 +248,7 @@ class AgentPage extends Part {
       h('h2', null, t(connected ? 'plan.title.again' : 'plan.title')),
       h('p', { class: 'hint' }, t('plan.text')),
       this.error && trouble(this.error),
-      plan.view(),
+      plan.view(notes),
       h('div', { class: 'step-foot' }, button(t(connected ? 'agent.save' : 'agent.connect'), () => this.connect(), { kind: 'main', disabled: !plan.isReady })),
     );
   }
@@ -269,7 +273,7 @@ class AgentPage extends Part {
       return;
     }
     this.error = null;
-    tell(say('agent.connect.done', { agent: agent.name }));
+    tell(agent.connected ? say('saved', { title: agent.name }) : say('agent.connect.done', { agent: agent.name }));
     await changed(notes);
   }
 

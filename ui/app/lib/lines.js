@@ -7,7 +7,7 @@
 import { h, Part } from './dom.js';
 import { countHidden } from './hidden.js';
 import { startOf, t } from './text.js';
-import { theirs, withBoxes } from './theirs.js';
+import { theirs } from './theirs.js';
 import { button, icon, note } from './ui.js';
 
 const FIRST = 200;
@@ -157,7 +157,7 @@ export class Changes extends Part {
       h(
         'p',
         { class: 'change-head' },
-        file !== null && h('strong', { class: 'path' }, withBoxes(file)),
+        file !== null && theirs(file, 'strong', { class: 'path' }),
         h('span', null, allNew ? t('lines.all_new', { n: added }) : t('lines.count', { added, gone })),
       ),
       h(Lines, {

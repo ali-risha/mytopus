@@ -210,6 +210,33 @@ def test_a_new_kit_that_is_not_saved(computers):
     assert computers.program.key == old
 
 
+COLOURS = """() => [document.documentElement, document.body, document.querySelector('.kit-sheet'), document.querySelector('.key li')]
+  .map((node) => getComputedStyle(node))
+  .map(({ backgroundColor, color }) => [backgroundColor, color])"""
+
+
+def test_the_kit_on_paper(open_app):
+    """Only the kit, on one sheet, in black on white. Also when the app is dark."""
+
+    def prepare(app):
+        app.program.settings["theme"] = "dark"
+
+    app = open_app(path="#/computers", prepare=prepare)
+    groups = app.program.kit(new_kit(app))["groups"]
+    screen = app.page.evaluate(COLOURS)
+    app.page.emulate_media(media="print")
+    words = " ".join(app.page.locator("body").inner_text().split())
+    text = "With this key you can open your brain on a new computer. Keep it in a safe place and show it to nobody."
+    key = re.escape(" ".join(groups))
+    assert re.fullmatch(f"Mytopus recovery kit {re.escape(text)} {key} Place of the encrypted copy: OneDrive Made on [^:]+", words)
+    expect(app.page.locator("img.qr")).to_be_visible()
+    paper = app.page.evaluate(COLOURS)
+    assert screen[0] != paper[0]
+    assert {ground for ground, _ in paper} <= {"rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"}
+    assert {ink for _, ink in paper} == {"rgb(0, 0, 0)", "rgb(51, 51, 51)"}  # black, and a dark grey for the start of the key
+    assert len(re.findall(rb"/Type\s*/Page\b", app.page.pdf(format="A5"))) == 1
+
+
 def test_a_kit_that_works(computers):
     key = computers.program.key
     computers.link("Test a recovery kit").click()
