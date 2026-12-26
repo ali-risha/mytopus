@@ -50,8 +50,12 @@ pub fn run(
     start.args(args).envs(env);
     #[cfg(windows)]
     if is_script(&program) {
-        // Such a script starts other programs by their name, and Windows would look for them in
-        // the current folder first. In somebody else's project that can be anything.
+        // The shell that runs such a script takes a line break for the end of the command.
+        if args.iter().any(|arg| arg.contains(['\r', '\n'])) {
+            return Err(not_started(name, &ErrorKind::InvalidInput.into()));
+        }
+        // The script starts other programs by their name, and Windows would look for them in the
+        // current folder first. In somebody else's project that can be anything.
         start.env("NoDefaultCurrentDirectoryInExePath", "1");
     }
     hand_over(start).map_err(|error| not_started(name, &error))
