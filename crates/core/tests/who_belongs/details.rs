@@ -68,19 +68,18 @@ fn a_wrong_change_is_thrown_away_with_all_that_names_it() {
 fn a_kit_can_sign_everything_but_not_everything_does_something() {
     let mut story = Story::new();
     let key = FIRST_KEY + 1;
-    let mut signed = vec![story.adds_with("K0", "A", "N")];
     let new_key = Act::NewKey { key, proof: true };
+    let mut others = Set::EMPTY;
     for act in [Act::Save, Act::Unknown, new_key.clone()] {
-        signed.push(story.signs("K0", "A", act));
+        others = others.with(story.signs("K0", "A", act));
     }
-    signed.push(story.saves("A"));
+    // What comes after them in the same log, or has only seen them, is as good as ever.
+    story.adds_with("K0", "A", "N");
+    story.saves("N");
     story.check("A H K0 N X", "");
-    assert!(
-        signed
-            .into_iter()
-            .collect::<Set>()
-            .is_part_of(story.brain().counting())
-    );
+    let all = story.history.all();
+    assert_eq!(story.brain().here(), all);
+    assert_eq!(story.brain().counting(), all.without(others));
     assert!(!story.brain().is_key(key));
     story.signs("A", "A", new_key);
     assert!(story.brain().is_key(key));
@@ -145,16 +144,74 @@ fn a_key_needs_the_right_proof() {
     }
 }
 
-/// Rule 9: A removes X and makes a new key. H has not heard of the removal, and has not got that key
-/// either, so its proof is wrong.
+/// Rule 9: "If several announcements of a key count, all of them have to pass, also those with a wrong
+/// proof." A removes X and makes a new key. H has not heard of the removal, and has not got that key
+/// either, so its proof is wrong. "That costs one more key and nothing else."
 #[test]
-fn a_wrong_proof_does_not_spoil_a_key() {
+fn a_wrong_proof_makes_a_key_unclean() {
     let mut story = Story::new();
     story.removes("A", "X");
     let key = story.makes_key("A");
-    story.signs("H", "H", Act::NewKey { key, proof: false });
-    assert!(story.brain().is_clean(key));
+    let announcement = Act::NewKey { key, proof: false };
+    let mut other = story.clone();
+    story.signs("H", "H", announcement.clone());
+    assert!(story.brain().is_key(key));
+    assert!(!story.brain().is_clean(key));
     story.check("A H K0", "");
+    story.hears_everything("A");
+    let next = story.makes_key("A");
+    assert_eq!(story.brain().clean_keys(), Set::one(next));
+    // The announcement of somebody who has seen the removal does nothing.
+    other.hears_everything("H");
+    other.signs("H", "H", announcement);
+    assert!(other.brain().is_clean(key));
+}
+
+/// Rule 9: "Only the five newest announcements that count can pass", and "the genesis record is the
+/// oldest one."
+#[test]
+fn only_the_five_newest_keys_can_be_clean() {
+    let mut story = Story::new();
+    for newest in FIRST_KEY..8 {
+        let oldest = (newest + 1).saturating_sub(5);
+        let expected: Set = (oldest..=newest).collect();
+        assert_eq!(story.brain().clean_keys(), expected, "{newest}");
+        story.check("A H K0 X", "");
+        story.makes_key("A");
+    }
+    // An old one does not get any younger if somebody announces it again, but it takes a place.
+    assert_eq!(story.brain().clean_keys(), (4..=8).collect());
+    let again = Act::NewKey {
+        key: 1,
+        proof: true,
+    };
+    story.signs("A", "A", again);
+    assert_eq!(story.brain().clean_keys(), (5..=8).collect());
+    story.check("A H K0 X", "");
+}
+
+/// Rule 9: "The one that has seen more announcements that count is newer, or else the one with the
+/// later time." The clock of X is far ahead, but X does not know the keys of A.
+#[test]
+fn a_key_is_newer_if_its_maker_knew_more_keys() {
+    let mut story = Story::new();
+    let old = story.makes_key("A");
+    let new = story.makes_key("A");
+    let (x, both_were_added) = (story.signer("X"), Set::below(2));
+    for other in 3..8 {
+        let announcement = Act::NewKey {
+            key: other,
+            proof: true,
+        };
+        let history = &mut story.history;
+        let mut change = history.as_the_program_signs(x, both_were_added, announcement);
+        change.at = 1_000_000 + other as i64;
+        history.push(change);
+        let clean = story.brain().clean_keys();
+        assert!(clean.contains(new) && clean.contains(other));
+        assert_eq!(clean.contains(old), other < 6, "{other}");
+        story.check("A H K0 X", "");
+    }
 }
 
 /// Rule 9: "If several announcements of a key count, all of them have to pass." A gave this key to

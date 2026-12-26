@@ -13,7 +13,7 @@ use mytopus_core::op::Action;
 use mytopus_core::pack::Pack;
 use mytopus_core::remote::{Remote, RemoteError, RemoteFile};
 use mytopus_core::ring::parse_wrapped_name;
-use mytopus_core::setup::{self, Recovery, SetupError, remove_computer, replace_kit};
+use mytopus_core::setup::{self, Answers, Recovery, SetupError, remove_computer, replace_kit};
 use mytopus_core::state::Entry;
 use mytopus_core::store::Store;
 use mytopus_core::sync::{Report, SyncError, sync};
@@ -167,6 +167,7 @@ impl Truth {
         };
         let place = self.history.push(change);
         assert!(!self.history.is_refused(place));
+        self.history.is_written(place, op.at, id.as_str());
         self.places.insert(id.clone(), place);
     }
 
@@ -486,7 +487,8 @@ impl Office {
         self.sync(self.computers.len() - 1).map(|_| ())
     }
 
-    /// Restore the brain on a new computer, and say that some of the others are lost.
+    /// Restore the brain on a new computer. The person says that some of the others are lost, and that
+    /// some were shut out by mistake.
     fn restore(&mut self, dice: &mut Dice) -> Check {
         let name = self.name("R");
         let kit = &self.kits[dice.below(self.kits.len())];
@@ -501,15 +503,53 @@ impl Office {
             }
             Err(e) => return Err(format!("opening the brain with a kit: {e}")),
         };
-        let gone = self.active(recovery.store().ok_or("no store")?).into_iter();
-        let gone: BTreeSet<DeviceId> = gone.filter(|_| dice.chance(25)).collect();
-        match recovery.finish(&*keychain, &self.storage, &name, &gone) {
-            Ok(_) => {}
-            // Somebody would be in whom the person has not seen.
-            Err(SetupError::Changed) => return Ok(()),
-            Err(e) => return Err(format!("restoring without {}: {e}", gone.len())),
+        let before = self.truth.brain_of(recovery.store().ok_or("no store")?);
+        let (known, members) = (before.here(), before.members());
+        let counting = before.counting();
+        let mut answers = self.answers(&recovery, members, &name, dice);
+        if dice.chance(25) {
+            self.storage.memory.fail_after(1 + dice.below(25) as u64);
+            let first_try = recovery.finish(&*keychain, &self.storage, &answers);
+            let has_failed = matches!(first_try, Err(SetupError::Sync(_)));
+            self.storage.memory.fail_after(0);
+            if has_failed {
+                self.count("restore that fails at first");
+                if dice.chance(50) {
+                    answers = self.answers(&recovery, members, &name, dice);
+                }
+            }
         }
+        let preview = recovery.preview(&answers);
+        let result = recovery.finish(&*keychain, &self.storage, &answers);
+        let result = result.map(|_| ());
         drop(recovery);
+        let signers = |ids: &BTreeSet<DeviceId>| -> Set {
+            let signers = ids.iter().map(|id| self.truth.signers[id]);
+            signers.collect()
+        };
+        let back = signers(&answers.back);
+        let wanted = members.without(signers(&answers.gone)).or(back);
+        match result {
+            Ok(()) => {}
+            Err(SetupError::Contradiction) => {
+                let preview = preview.ok_or("a contradiction without a preview")?;
+                let is_as_wanted = |(id, signer): (&DeviceId, &Signer)| {
+                    self.truth.history.is_kit(*signer)
+                        || preview.belongs(id) == wanted.contains(*signer)
+                };
+                let is_possible = self.truth.signers.iter().all(is_as_wanted);
+                self.count("answers that contradict each other");
+                return same("the answers contradict each other", is_possible, false);
+            }
+            // Somebody would be in whom the person has not seen, for example the new computer from
+            // the first try.
+            Err(SetupError::Changed) => {
+                self.count("restore after which the person has to look again");
+                self.storage.written.lock().unwrap().clear();
+                return Ok(());
+            }
+            Err(e) => return Err(format!("restoring with {answers:?}: {e}")),
+        }
         let opened = setup::open(dir.path(), &*keychain).map_err(|e| e.to_string())?;
         self.computers.push(Computer {
             opened,
@@ -517,10 +557,65 @@ impl Office {
             dir,
         });
         self.count("restored brain");
+        if !back.is_empty() {
+            self.count("restored brain with somebody who was out");
+        }
         let new = self.computers.len() - 1;
         self.check(new)?;
-        same("the new computer belongs", self.is_in(new), true)?;
+
+        // "In the end exactly these belong: the devices that belonged and are not lost, those that
+        // the person has brought back, and the new one." And "of all who don't stay, nothing begins
+        // to count that did not count when the person looked".
+        let (history, after) = (&self.truth.history, self.truth.brain_of(self.store(new)));
+        let is_device = |signer: &usize| !history.is_kit(*signer);
+        let devices = |all: Set| all.iter().filter(is_device).collect::<Set>();
+        let expected = devices(wanted).with(self.signer(new));
+        same("who belongs now", devices(after.members()), expected)?;
+        let more = after.counting().and(known).without(counting);
+        let whose: Set = more
+            .iter()
+            .map(|change| history.change(change).by)
+            .collect();
+        same("of whom more counts", whose.without(wanted), Set::EMPTY)?;
+        if let Some(preview) = preview {
+            for (id, signer) in &self.truth.signers {
+                let what = format!("the preview of {}", history.signer_name(*signer));
+                let is_new = *signer == self.signer(new);
+                same(what, is_new || preview.belongs(id), after.belongs(*signer))?;
+            }
+            for (id, change) in self
+                .truth
+                .places
+                .iter()
+                .filter(|(_, c)| known.contains(**c))
+            {
+                let what = format!("the preview of {}", history.name(*change));
+                same(what, preview.counts(id), after.counting().contains(*change))?;
+            }
+        }
         self.sync(new).map(|_| ())
+    }
+
+    /// What the person says in a recovery about those that are shown there. The ids are new each
+    /// time, so ask in the order of the signers.
+    fn answers(&self, shown: &Recovery, members: Set, name: &str, dice: &mut Dice) -> Answers {
+        let mut answers = Answers {
+            computer: name.to_owned(),
+            ..Answers::default()
+        };
+        let asked = shown.computers().iter().chain(shown.removed());
+        let mut asked: Vec<&DeviceId> = asked.collect();
+        asked.sort_by_key(|id| self.truth.signers[*id]);
+        for id in asked {
+            if members.contains(self.truth.signers[id]) {
+                if dice.chance(25) {
+                    answers.gone.insert(id.clone());
+                }
+            } else if dice.chance(30) {
+                answers.back.insert(id.clone());
+            }
+        }
+        answers
     }
 
     fn step(&mut self, dice: &mut Dice) -> Check {

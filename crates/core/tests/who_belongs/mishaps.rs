@@ -149,12 +149,12 @@ fn removing_the_computer_that_made_the_kit_leaves_no_kit() {
     story.check("A X", "K0");
 }
 
-/// A and H remove each other. The person sits at A and ends it with the kit: H has to go. Without a
-/// choice, everything counts that has arrived from H, and so does its removal of A. "If that device
-/// had itself shut out the one who signs now, then `last` ends before that." But here the kit signs,
-/// and H has done nothing to the kit.
+/// A and H remove each other. The person sits at A and ends it with the kit: H has to go. If
+/// everything counts that has arrived from H, then so does its removal of A. So `last` "ends before
+/// the first cut of that device that is against the one who signs now, against this computer, or
+/// against somebody whom the person keeps". H has done nothing to the kit, but to this computer.
 #[test]
-fn without_a_choice_the_kit_does_not_bring_this_computer_back() {
+fn without_a_choice_the_kit_brings_this_computer_back() {
     let mut story = Story::new();
     story.removes("A", "H");
     story.removes("H", "A");
@@ -163,9 +163,11 @@ fn without_a_choice_the_kit_does_not_bring_this_computer_back() {
     let mut other = story.clone();
     let last = story.without_choice("K0", "A", "H");
     story.removes_until("K0", "A", "H", last);
-    story.check("K0 X", "A");
-    other.removes_with("K0", "A", "H");
-    other.check("A K0 X", "");
+    story.check("A K0 X", "");
+    let everything = other.history.log(other.signer("H"));
+    let everything = other.history.log_ends(everything);
+    other.removes_until("K0", "A", "H", everything);
+    other.check("K0 X", "A");
 }
 
 /// H was removed by mistake. The person takes the kit and undoes that, by removing A from before

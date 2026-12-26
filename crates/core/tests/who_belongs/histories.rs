@@ -204,7 +204,10 @@ impl World {
         let view = self.computers[computer].view;
         let log = view.and(self.history.log(who));
         match last {
-            Last::WithoutChoice => self.history.last_without_choice(view, who, by),
+            Last::WithoutChoice => {
+                let me = self.computers[computer].signer;
+                self.history.last_without_choice(view, who, &[by, me])
+            }
             Last::BeforeTheTheft => self.history.last_before(log, self.evil),
             Last::Any => {
                 let first_bad = dice.one_of(log).into_iter().collect();
@@ -231,11 +234,13 @@ impl World {
         let storage = self.history.taken_in(storage);
         let kit_belongs = Brain::of(&self.history, storage).belongs(kit);
         kit_belongs.then_some(())?;
+        let members = Brain::of(&self.history, storage).members();
+        let keep: Vec<Signer> = members.without(lost).iter().collect();
         let new = self.new_device();
         let computer = self.put_into_service(new, storage, kit);
         for who in lost.iter() {
             let view = self.computers[computer].view;
-            let last = self.history.last_without_choice(view, who, kit);
+            let last = self.history.last_without_choice(view, who, &keep);
             self.sign_as(computer, kit, Act::Remove { who, last });
         }
         self.sign_as(computer, kit, Act::Add(new));
@@ -370,11 +375,9 @@ impl World {
     /// Something that a thief signed, with an invented past.
     pub fn evil_change(&mut self, dice: &mut Dice) -> Option<usize> {
         let by = dice.one_of(self.thieves)?;
+        let past = self.any_past(by, dice);
         let history = &self.history;
         let real = history.taken_in(history.all());
-        let grounds = real.iter().filter(|c| history.brings_in(*c, by));
-        let ground = dice.one_of(grounds.collect()).into_iter().collect();
-        let past = history.with_past(dice.some_of(real).or(ground));
         let log = history.log(by).and(past);
         let prev = match dice.chance(70) {
             true => history.log_ends(log),
@@ -396,6 +399,15 @@ impl World {
         let place = self.history.push(change);
         self.evil = self.evil.with(place);
         Some(place)
+    }
+
+    /// Anything that this signer can claim to have seen. It always knows who has brought it in.
+    fn any_past(&self, by: Signer, dice: &mut Dice) -> Set {
+        let history = &self.history;
+        let real = history.taken_in(history.all());
+        let grounds = real.iter().filter(|c| history.brings_in(*c, by));
+        let ground = dice.one_of(grounds.collect()).into_iter().collect();
+        history.with_past(dice.some_of(real).or(ground))
     }
 
     fn evil_act(&mut self, real: Set, dice: &mut Dice) -> Act {
@@ -512,6 +524,35 @@ impl World {
             } else {
                 world.the_person_does_something(dice, plan);
             }
+        }
+        world
+    }
+
+    /// A brain in which nobody is honest. First, everybody adds somebody who adds somebody else, in
+    /// long rows and often in several ways, and many announce a vault key. Then they quarrel.
+    pub fn quarrel(dice: &mut Dice) -> Self {
+        let mut world = Self::new();
+        world.steal(FIRST_DEVICE);
+        world.steal(FIRST_KIT);
+        let mut devices = vec![FIRST_DEVICE];
+        for _ in 0..8 + dice.below(16) {
+            // Mostly one of the last ones, because that makes the rows long.
+            let by = devices[devices.len() - 1 - dice.below(devices.len().min(3))];
+            let act = match dice.below(10) {
+                0..3 => world.evil_key(dice),
+                3..7 if world.has_room() => {
+                    let new = world.new_device();
+                    world.thieves = world.thieves.with(new);
+                    devices.push(new);
+                    Act::Add(new)
+                }
+                _ => Act::Add(devices[dice.below(devices.len())]),
+            };
+            let past = world.any_past(by, dice);
+            world.sign_as_a_thief(by, past, act);
+        }
+        for _ in 0..5 + dice.below(15) {
+            world.evil_change(dice);
         }
         world
     }

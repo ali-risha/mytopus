@@ -2,14 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use mytopus_core::op::Signed;
+use mytopus_core::op::{Action, Signed};
 use mytopus_core::store::{Incoming, Store};
 use tempfile::TempDir;
 
-use super::compare::{
-    Check, last_to_count, read_as, same, same_members, same_members_without_reasons, same_result,
-    same_store,
-};
+use super::compare::{Check, last_to_count, read_as, same, same_members, same_result, same_store};
 use super::histories::{Dice, EVERYTHING, World};
 use super::real::{Real, start};
 use super::reference::{Act, Brain, History, Signer};
@@ -42,6 +39,35 @@ fn it_works_out_the_same() {
             }
         }
     }
+}
+
+/// Long rows of additions, and more vault keys than those that can be clean.
+#[test]
+fn it_works_out_the_same_for_long_quarrels() {
+    let (mut longest, mut most_keys, mut old_keys) = (0, 0, 0);
+    for seed in seeds() {
+        let mut dice = Dice::new(seed as u64);
+        let world = World::quarrel(&mut dice);
+        let real = Real::new(&world.history, dice.chance(50));
+        let mut views = vec![world.history.all()];
+        views.extend((0..4).map(|_| world.history.with_past(dice.some_of(world.history.all()))));
+        for view in views {
+            if let Err(problem) = same_result(&real, view) {
+                panic!("seed {seed}: {problem}\nview {view:?}\n{world}");
+            }
+        }
+        let brain = Brain::of(&real.history, real.history.all());
+        let grounds = brain.counting().iter();
+        let grounds = grounds.map(|c| real.history.ground_of(c, brain.here()).len());
+        longest = longest.max(grounds.max().unwrap_or(0));
+        let keys = brain.announcements_by_age().len();
+        most_keys = most_keys.max(keys);
+        old_keys += usize::from(keys > 5);
+    }
+    println!(
+        "up to {longest} additions behind a change, up to {most_keys} keys, {old_keys} times more than 5"
+    );
+    assert!(old_keys > 0, "nothing to check");
 }
 
 #[test]
@@ -82,6 +108,9 @@ struct Machine {
     /// What has arrived with a wrong signature.
     forged: Set,
     left: Vec<Signed>,
+    /// How often a computer was removed here, how often somebody had to be shut out once more for
+    /// that, and how often more counts then of somebody who was out and stays out.
+    removals: [usize; 3],
 }
 
 impl Machine {
@@ -97,6 +126,7 @@ impl Machine {
             arrived: Set::EMPTY,
             forged: Set::EMPTY,
             left: Vec::new(),
+            removals: [0; 3],
         }
     }
 
@@ -193,6 +223,88 @@ impl Machine {
         Ok(())
     }
 
+    /// "A removal can undo others. Whoever would come in again by that without a word of the person is
+    /// shut out once more in the same step. Then `last` only has what counted before."
+    fn remove(&mut self, real: &mut Real, dice: &mut Dice) -> Check {
+        let brain = Brain::of(&real.history, self.arrived);
+        let (here, members, counting) = (brain.here(), brain.members(), brain.counting());
+        let is_kit = |signer: &Signer| real.history.is_kit(*signer);
+        let kits: Set = members.iter().filter(is_kit).collect();
+        let known = self.known(real);
+        let devices = known.without(known.iter().filter(is_kit).collect());
+        let kit = dice.one_of(kits).filter(|_| dice.chance(50));
+        let by = kit.unwrap_or(self.owner);
+        if !members.contains(by) {
+            return Ok(());
+        }
+        let who = dice.one_of(devices).expect("the first one");
+        let back = match dice.chance(30) {
+            true => dice.some_of(devices),
+            false => Set::EMPTY,
+        };
+        let first = Action::DeviceRemove {
+            device: real.id(who).clone(),
+            last: real.heads(any_last(&real.history, here, who, dice)),
+        };
+        let ids = back.iter().map(|one| real.id(one).clone()).collect();
+        let actions = self.store.removals(real.id(by), first, &ids);
+
+        let (mut next, mut view) = (real.clone(), here);
+        for action in &actions {
+            let Action::DeviceRemove { device, last } = action else {
+                return Err(format!("{action:?} is no removal"));
+            };
+            let act = Act::Remove {
+                who: real.signer(device).ok_or("nobody is removed")?,
+                last: real.places(last),
+            };
+            view = view.with(next.sign(by, view, act, NOW));
+        }
+        let after = Brain::of(&next.history, view);
+        let preview = self.store.preview_all(real.id(by), &actions);
+        let name = |signer| real.history.signer_name(signer);
+        let what = format!("{} removes {}, back {back:?}", name(by), name(who));
+        same_members(&next, &after, &preview).map_err(|e| format!("{what}, preview: {e}"))?;
+
+        // "It refuses to sign if the one who signs, or this computer, would be out afterwards."
+        if !after.belongs(by) || !after.belongs(self.owner) {
+            return Ok(());
+        }
+        let expected = back.with(by).with(self.owner);
+        let came_in = after.members().and(devices).without(members.or(expected));
+        same(format!("came in, {what}"), came_in, Set::EMPTY)?;
+        let more = after.counting().and(here).without(counting).iter();
+        let whose: Set = more.map(|change| real.history.change(change).by).collect();
+        let once_more = actions[1..].iter().filter_map(|action| match action {
+            Action::DeviceRemove { device, .. } => real.signer(device),
+            _ => None,
+        });
+        let once_more: Set = once_more.collect();
+        same(format!("counts, {what}"), whose.and(once_more), Set::EMPTY)?;
+        // Somebody else can have shut them out as well, but have let more of it count. Then they
+        // stay out without another change, and more counts than before. The person has said what
+        // counts of the first one, and that those in `back` are welcome.
+        let others = whose.and(devices).without(once_more);
+        let others = others.without(after.members().or(back).with(who));
+
+        let secret = &real.holder(by).secret;
+        let count = actions.len();
+        let signed = self.store.write(|w| {
+            let mut actions = actions.into_iter();
+            actions.try_for_each(|action| match kit {
+                Some(_) => w.add_as(secret, action).map(|_| ()),
+                None => w.add(action).map(|_| ()),
+            })
+        });
+        signed.map_err(|e| format!("{what}: {e}"))?;
+        self.removals[0] += 1;
+        self.removals[1] += usize::from(count > 1);
+        self.removals[2] += usize::from(!others.is_empty());
+        *real = next;
+        self.arrived = self.arrived.or(view);
+        same_store(real, self.arrived, &self.store).map_err(|e| format!("{what}: {e}"))
+    }
+
     /// What the program shows to a person who chooses which changes of somebody count.
     fn choose(&self, real: &Real, dice: &mut Dice) -> Check {
         let known = self.known(real);
@@ -247,9 +359,7 @@ impl Machine {
         let given = given.map(|(who, last)| (real.id(*who).clone(), real.heads(*last)));
         self.store.read_as(real.id(signer), given.collect());
         let brain = read_as(real, here, signer, &ends);
-        // The reasons are not the same. `read_as` also gives cuts that hit an addition which does
-        // not exist in this view.
-        same_members_without_reasons(real, &brain, &self.store.state().membership)
+        same_members(real, &brain, &self.store.state().membership)
             .map_err(|e| format!("read_as {signer} with the ends {ends:?}: {e}"))
     }
 }
@@ -295,7 +405,7 @@ fn anything(history: &mut History, here: Set, dice: &mut Dice) -> Act {
     }
 }
 
-fn compare_stores(dice: &mut Dice, real: &mut Real) -> Check {
+fn compare_stores(dice: &mut Dice, real: &mut Real, removals: &mut [usize; 3]) -> Check {
     let devices = real.history.signers().filter(|s| !real.history.is_kit(*s));
     let devices: Set = devices.collect();
     for _ in 0..2 {
@@ -318,10 +428,14 @@ fn compare_stores(dice: &mut Dice, real: &mut Real) -> Check {
         for _ in 0..4 {
             machine.sign(real, dice)?;
             machine.choose(real, dice)?;
+            machine.remove(real, dice)?;
         }
         machine.open_again(real)?;
         for _ in 0..4 {
             machine.look_back(real, dice)?;
+        }
+        for (all, new) in removals.iter_mut().zip(machine.removals) {
+            *all += new;
         }
     }
     Ok(())
@@ -329,16 +443,21 @@ fn compare_stores(dice: &mut Dice, real: &mut Real) -> Check {
 
 #[test]
 fn stores_say_the_same_whatever_arrives_first() {
+    let mut removals = [0; 3];
     // Files take much longer than everything else here.
     for seed in seeds().step_by(5) {
         let mut dice = Dice::new(seed as u64);
-        let mut world = World::random(&mut dice, &EVERYTHING);
+        let mut world = match dice.chance(25) {
+            true => World::quarrel(&mut dice),
+            false => World::random(&mut dice, &EVERYTHING),
+        };
         for _ in 0..dice.below(6) {
             world.evil_change(&mut dice);
         }
         let mut real = Real::new(&world.history, dice.chance(50));
-        if let Err(problem) = compare_stores(&mut dice, &mut real) {
+        if let Err(problem) = compare_stores(&mut dice, &mut real, &mut removals) {
             panic!("seed {seed}: {problem}\n{}", real.history);
         }
     }
+    println!("removals, with more of them in one step, and with more that counts: {removals:?}");
 }

@@ -10,7 +10,7 @@ use mytopus_core::op::Action;
 use mytopus_core::store::Store;
 
 use super::real::{Real, key_with, start, vault_key};
-use super::reference::{Act, Brain, FIRST_DEVICE, FIRST_KEY, FIRST_KIT, Signer};
+use super::reference::{Brain, FIRST_DEVICE, FIRST_KEY, FIRST_KIT, Signer};
 use super::set::Set;
 
 pub type Check = Result<(), String>;
@@ -32,20 +32,13 @@ pub fn same_result(real: &Real, arrived: Set) -> Check {
 
 /// Compare who belongs and why not, what counts, and which vault keys are clean.
 pub fn same_members(real: &Real, brain: &Brain, membership: &Membership) -> Check {
-    for signer in real.history.signers() {
-        let name = real.history.signer_name(signer);
-        same_reasons(real, brain, membership, signer).map_err(|e| format!("{name}: {e}"))?;
-    }
-    same_members_without_reasons(real, brain, membership)
-}
-
-pub fn same_members_without_reasons(real: &Real, brain: &Brain, membership: &Membership) -> Check {
     let history = &real.history;
     let known = history.signers().filter(|s| brain.knows(*s)).count();
     let listed = membership.members.len() + membership.kits.len();
     same("how many are known", listed, known)?;
     for signer in history.signers() {
         same_signer(real, brain, membership, signer)
+            .and_then(|()| same_reasons(real, brain, membership, signer))
             .map_err(|problem| format!("{}: {problem}", history.signer_name(signer)))?;
     }
     let counts = |change: &usize| membership.counts(&real.op_id(*change));
@@ -119,7 +112,7 @@ fn same_reasons(real: &Real, brain: &Brain, membership: &Membership, signer: Sig
     same("reasons to be out", reasons, expected)?;
     let mut ways = Set::one(signer);
     for change in brain.that_bring_in(signer).iter() {
-        let all = history.ground_of(change).with(change).iter();
+        let all = history.ground_of(change, brain.here()).with(change).iter();
         ways = ways.or(all.map(|change| history.change(change).by).collect());
     }
     for (out, cut) in out.iter().zip(&cuts) {
@@ -141,16 +134,14 @@ fn same_reasons(real: &Real, brain: &Brain, membership: &Membership, signer: Sig
 }
 
 fn same_keys(real: &Real, brain: &Brain, membership: &Membership) -> Check {
-    let history = &real.history;
     let (first, others) = membership.epochs.split_first().ok_or("no vault key")?;
     let is_first = first.key == start().genesis.key && first.proof.is_none();
     same("the first key comes first", is_first, true)?;
-    let is_announcement = |c: &usize| matches!(real.op(*c).action, Action::Epoch { .. });
-    let expected: Set = brain.counting().iter().filter(is_announcement).collect();
+    let by_age = brain.announcements_by_age();
     let mut announcements = Vec::new();
     for epoch in others {
-        let is_it = |change: &usize| {
-            let op = real.op(*change);
+        let is_it = |change: &&usize| {
+            let op = real.op(**change);
             let (key, proof) = match &op.action {
                 Action::Epoch { key, proof } => (key, proof),
                 _ => return false,
@@ -158,56 +149,35 @@ fn same_keys(real: &Real, brain: &Brain, membership: &Membership) -> Check {
             (op.at, &op.dev, key, Some(proof))
                 == (epoch.at, &epoch.by, &epoch.key, epoch.proof.as_ref())
         };
-        let found = expected.iter().find(is_it);
-        announcements.push(found.ok_or("a key that nobody announced")?);
+        let found = by_age.iter().find(is_it);
+        announcements.push(*found.ok_or("a key that nobody announced")?);
     }
-    same("how many keys", announcements.len(), expected.len())?;
-    // "The newest last. A key is newer than all others that its maker knew."
-    let newest_last = announcements.iter().enumerate().all(|(place, change)| {
-        let mut later = announcements[place..].iter();
-        !later.any(|later| history.has_seen(*change, *later))
-    });
-    same("the newest key is the last one", newest_last, true)?;
+    same("the keys by their age", announcements, by_age)?;
 
     // `Ring::known` says that only a key with the right proof is a key of the brain.
-    let clean = membership.epochs.iter().filter(|epoch| epoch.is_clean);
-    let mut clean_keys = Set::EMPTY;
-    for epoch in clean {
+    let mut keys = Set::EMPTY;
+    for epoch in &membership.epochs {
         let key = key_with(&epoch.key).ok_or("an unknown key")?;
         let right = vault_key(key).proof(&epoch.by);
         if epoch.proof.is_none() && key == FIRST_KEY || epoch.proof == Some(right) {
-            clean_keys = clean_keys.with(key);
+            keys = keys.with(key);
         }
     }
-    // The real code also looks at announcements with a wrong proof. So it can take a key for doubtful
-    // that is clean by rule 9, but not the other way round.
-    let expected = brain.clean_keys();
-    let too_many = clean_keys.without(expected);
-    same("keys that are not clean", too_many, Set::EMPTY)?;
-    let has_wrong_proof = |change| match history.change(change).act {
-        Act::NewKey { key, proof: false } => Some(key),
-        _ => None,
-    };
-    let unsure = brain.counting().iter().filter_map(has_wrong_proof);
-    let missing = expected.without(clean_keys).without(unsure.collect());
-    same("clean keys that are missing", missing, Set::EMPTY)
-}
-
-/// "The cuts that shut somebody out: they name them, or hit a change through which they were
-/// brought in. That is one that brings them in, one that brings in its author, and so on."
-fn cuts_against(brain: &Brain, real: &Real, signer: Signer) -> Set {
-    let history = &real.history;
-    let mut ways = Set::EMPTY;
-    if signer != FIRST_DEVICE && signer != FIRST_KIT {
-        for change in brain.that_bring_in(signer).iter() {
-            ways = ways.or(history.ground_of(change)).with(change);
+    for epoch in &membership.epochs {
+        let key = key_with(&epoch.key).ok_or("an unknown key")?;
+        same(
+            "is a key of the brain",
+            keys.contains(key),
+            brain.is_key(key),
+        )?;
+        // All announcements of a key say the same about it. If none of them has the right proof, then
+        // nobody asks whether it is clean.
+        if brain.is_key(key) {
+            let what = format!("the vault key {key} is clean");
+            same(what, epoch.is_clean, brain.is_clean(key))?;
         }
     }
-    let cuts = brain.here().iter().filter(|c| history.is_cut(*c));
-    cuts.filter(|cut| {
-        history.names_signer(*cut, signer) || ways.iter().any(|way| history.hits(*cut, way))
-    })
-    .collect()
+    Ok(())
 }
 
 /// A slow copy of `Store::last_to_count`: "those up to a time [...], or all that have arrived. In
@@ -220,18 +190,19 @@ pub fn last_to_count(
     until: Option<i64>,
     keep: &[Signer],
 ) -> Set {
-    let brain = Brain::of(&real.history, arrived);
-    let log = real.history.log(signer).and(brain.here());
-    let against = keep.iter().map(|one| cuts_against(&brain, real, *one));
-    let against = against.fold(Set::EMPTY, Set::or);
-    let is_late = |change: &usize| until.is_some_and(|time| real.time(*change) > time);
-    let late: Set = log.iter().filter(is_late).collect();
-    real.history.last_before(log, log.and(against.or(late)))
+    let history = &real.history;
+    let here = history.taken_in(arrived);
+    let is_bad = |change: &usize| {
+        let is_against = |one: &Signer| history.is_against(*change, *one, here);
+        until.is_some_and(|time| real.time(*change) > time)
+            || history.is_cut(*change) && keep.iter().any(is_against)
+    };
+    let log = history.log(signer).and(here);
+    history.last_before(log, log.iter().filter(is_bad).collect())
 }
 
-/// A slow copy of `Store::read_as`: "as if nobody had shut out this device or recovery kit, or
-/// somebody through whom it was brought in, and as if the logs in `ends` stopped at the given
-/// changes."
+/// A slow copy of `Store::read_as`: "the brain without the cuts that are against this signer, in the
+/// sense that is explained above. The logs of the signers in `ends` stop at the given changes."
 pub fn read_as<'a>(
     real: &'a Real,
     arrived: Set,
@@ -240,7 +211,9 @@ pub fn read_as<'a>(
 ) -> Brain<'a> {
     let history = &real.history;
     let brain = Brain::of(history, arrived);
-    let mut gone = cuts_against(&brain, real, signer);
+    let cuts = brain.here().iter().filter(|c| history.is_cut(*c));
+    let against = cuts.filter(|cut| history.is_against(*cut, signer, brain.here()));
+    let mut gone: Set = against.collect();
     for (signer, last) in ends {
         let log = history.log(*signer).and(brain.here());
         gone = gone.or(log.without(history.with_all_before(*last)));

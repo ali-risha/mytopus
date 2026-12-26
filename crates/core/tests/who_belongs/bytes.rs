@@ -366,11 +366,11 @@ fn a_thousand_loose_ends_are_the_limit() {
 }
 
 #[test]
-fn five_thousand_changes_about_members_are_the_limit() {
+fn two_thousand_changes_about_members_are_the_limit() {
     let flood = Flood::new();
     let first = flood.real.id(0).clone();
     // The addition of H is one of them, too.
-    let row = flood.row((0..5000).map(|number| match number % 2 {
+    let row = flood.row((0..2000).map(|number| match number % 2 {
         0 => Action::DeviceRemove {
             device: first.clone(),
             last: Heads::new(),
@@ -380,5 +380,39 @@ fn five_thousand_changes_about_members_are_the_limit() {
             proof: String::new(),
         },
     }));
-    check_limit(&flood, &row[..4999], &row[4999]);
+    check_limit(&flood, &row[..1999], &row[1999]);
+}
+
+/// "A MB is 1,048,576 bytes here, and only the payloads and signatures are counted."
+#[test]
+fn sixteen_megabytes_about_members_are_the_limit() {
+    let flood = Flood::new();
+    let size = |signed: &Signed| signed.op.len() + signed.sig.len();
+    let announces = |length| Action::Epoch {
+        key: vault_key(1).id().clone(),
+        proof: "0".repeat(length),
+    };
+    let mut row: Vec<Signed> = Vec::new();
+    let mut left = 16 * 1_048_576 - size(&flood.ground);
+    while left > 0 {
+        let prev: Vec<OpId> = row.last().map(Signed::id).into_iter().collect();
+        let sign = |length| flood.sign(row.len() as u64 + 1, &prev, 0, announces(length));
+        let short = size(&sign(0));
+        // The last two share what is left, because one alone could be too small.
+        let wanted = match left {
+            0..=1_000_000 => left,
+            1_000_001..=2_000_000 => left / 2,
+            _ => 1_000_000,
+        };
+        row.push(sign(wanted - short));
+        left -= wanted;
+    }
+    let ends = [row.last().expect("there are many").id()];
+    let number = row.len() as u64 + 1;
+    check_limit(&flood, &row, &flood.sign(number, &ends, 0, announces(0)));
+
+    // There is still room for everything else.
+    let (_dir, mut store) = flood.store();
+    row.push(flood.sign(number, &ends, 0, Action::Unknown));
+    assert_eq!(ingest(&mut store, row).unwrap().added, number as usize);
 }

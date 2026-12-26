@@ -1,6 +1,6 @@
 //! What an honest computer signs: "What the program does" in `docs/design.md`.
 
-use super::reference::{Act, Change, History, Signer};
+use super::reference::{Act, Change, FIRST_DEVICE, FIRST_KIT, History, Signer};
 use super::set::Set;
 
 impl History {
@@ -38,13 +38,30 @@ impl History {
         highest.unwrap_or(0) + 1
     }
 
-    /// "Without another choice of the person, `last` is everything that has arrived from the
-    /// removed device. If that device had itself shut out the one who signs now, then `last` ends
-    /// before that."
-    pub fn last_without_choice(&self, on_this_computer: Set, who: Signer, by: Signer) -> Set {
+    /// "A cut is *against* somebody if it names them, or if it leaves nothing on which they or one of
+    /// their own changes rest, even if no other cut is applied. It is not enough that it hits one of
+    /// several changes that bring them in."
+    pub fn is_against(&self, cut: usize, signer: Signer, on_this_computer: Set) -> bool {
+        let brings_them_in = |change: &usize| self.brings_in(*change, signer);
+        let stands = |change: &usize| self.stands(*change, on_this_computer, Set::one(cut));
+        let left = on_this_computer.iter().filter(brings_them_in);
+        let left: Set = left.filter(stands).collect();
+        let mut own = self.log(signer).and(on_this_computer).iter();
+        let is_first = signer == FIRST_DEVICE || signer == FIRST_KIT;
+        let rests = !left.is_empty() && own.all(|c| !self.past(c).and(left).is_empty());
+        self.names_signer(cut, signer) || !is_first && !rests
+    }
+
+    /// "Without another choice of the person, `last` is everything that has arrived from the removed
+    /// device. But it ends before the first cut of that device that is against the one who signs
+    /// now, against this computer, or against somebody whom the person keeps."
+    pub fn last_without_choice(&self, on_this_computer: Set, who: Signer, keep: &[Signer]) -> Set {
         let log = on_this_computer.and(self.log(who));
-        let shuts_me_out = |change: usize| self.is_cut(change) && self.names_signer(change, by);
-        self.last_before(log, log.iter().filter(|c| shuts_me_out(*c)).collect())
+        let is_bad = |change: &usize| {
+            let mut keep = keep.iter();
+            self.is_cut(*change) && keep.any(|one| self.is_against(*change, *one, on_this_computer))
+        };
+        self.last_before(log, log.iter().filter(is_bad).collect())
     }
 
     /// The ends of a log if these changes and all after them are taken away.
@@ -56,11 +73,12 @@ impl History {
         self.log_ends(log.iter().filter(is_good).collect())
     }
 
-    /// "A new kit names in `old` all kits that are known, also those that are out already."
+    /// "A new kit names in `old` all kits that are known, also those that are out already or
+    /// contested."
     pub fn all_kits(&self, on_this_computer: Set) -> Vec<(Signer, Set)> {
         let is_known = |kit: &Signer| {
             let brings_it_in = |change| self.brings_in(change, *kit);
-            *kit == super::reference::FIRST_KIT || on_this_computer.iter().any(brings_it_in)
+            *kit == FIRST_KIT || on_this_computer.iter().any(brings_it_in)
         };
         self.signers()
             .filter(|signer| self.is_kit(*signer))

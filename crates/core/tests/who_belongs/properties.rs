@@ -67,7 +67,7 @@ fn removes(world: &World, cut: usize, thief: Signer) -> bool {
 /// through which its author was brought in. For that, they have to have seen it, or use a kit.
 fn was_undone(world: &World, here: Set, cut: usize) -> bool {
     let history = &world.history;
-    let hit = history.ground_of(cut).with(cut);
+    let hit = history.ground_of(cut, here).with(cut);
     let honest = here.without(world.evil).iter();
     honest.filter(|other| history.is_cut(*other)).any(|other| {
         let can = history.has_seen(other, cut) || history.is_kit(history.change(other).by);
@@ -174,13 +174,13 @@ pub fn a_quarrel_can_be_ended(world: &World) -> Check {
     let all = history.all();
     let active = active_thieves(world, all);
     let nobody_is_against = |history: &History, signer: Signer| {
-        let ground = history
-            .all()
-            .iter()
-            .filter(|c| history.brings_in(*c, signer));
-        let ground = ground.fold(Set::EMPTY, |all, c| all.with(c).or(history.ground_of(c)));
+        let all = history.all();
+        let ground = all.iter().filter(|c| history.brings_in(*c, signer));
+        let ground = ground.fold(Set::EMPTY, |ground, c| {
+            ground.with(c).or(history.ground_of(c, all))
+        });
         let hits = |cut| ground.iter().any(|change| history.hits(cut, change));
-        let mut cuts = history.all().iter().filter(|c| history.is_cut(*c));
+        let mut cuts = all.iter().filter(|c| history.is_cut(*c));
         !cuts.any(|cut| history.names_signer(cut, signer) || hits(cut))
     };
     let before_the_theft = |who| history.last_before(history.log(who), world.evil);

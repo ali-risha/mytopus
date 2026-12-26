@@ -13,11 +13,6 @@ use mytopus_core::state::{Entry, Logs};
 use super::reference::{Act, Change, FIRST_DEVICE, FIRST_KEY, FIRST_KIT, History, Key, Signer};
 use super::set::Set;
 
-/// Whether the program takes in every change that is signed with a kit, as rule 3 wants it now. As
-/// long as it does not, a kit signs something unknown here instead of contents and vault keys. That
-/// does nothing either, and has always been taken in.
-const KITS_CAN_SIGN_EVERYTHING: bool = false;
-
 /// A key pair, and what is often needed of it.
 pub struct Holder {
     pub secret: SecretKey,
@@ -160,14 +155,11 @@ impl Real {
         let id = OpId::of(op.to_text().as_bytes());
         let is_new = self.places.insert(id.clone(), place).is_none();
         assert!(is_new, "two changes are the same");
+        self.history.is_written(place, op.at, id.as_str());
         self.entries.push(Entry { id, op });
     }
 
     fn action(&self, place: usize, change: &Change) -> Action {
-        let is_for_devices = matches!(change.act, Act::Save | Act::NewKey { .. });
-        if is_for_devices && self.history.is_kit(change.by) && !KITS_CAN_SIGN_EVERYTHING {
-            return Action::Unknown;
-        }
         match &change.act {
             Act::Save => something_else(place),
             Act::Add(who) => Action::DeviceAdd {

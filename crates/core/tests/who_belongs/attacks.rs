@@ -92,6 +92,39 @@ fn a_thief_can_still_take_the_kit_away_after_it_ended_the_quarrel() {
     story.check("A H K0", "");
 }
 
+/// "Only the five newest announcements that count can pass." Nothing counts any more that X signs
+/// after it was shut out, so it can't announce any newer ones. But A's key is only so new because it
+/// has seen the one that X announced before. If X says that it was shut out before that, then H's
+/// keys are newer, and X has got all of these. So A needs a new key, although nobody new is out.
+///
+/// That works only once. The next key has seen the others, and stays newer than them.
+#[test]
+fn whoever_is_out_can_make_a_key_too_old_once() {
+    let mut story = Story::new();
+    story.makes_key("X");
+    story.hears_everything("A");
+    for _ in 0..6 {
+        story.makes_key("H");
+    }
+    let everything = story.without_choice("A", "A", "X");
+    story.removes_until("A", "A", "X", everything);
+    let key = story.makes_key("A");
+    story.check("A H K0", "");
+    assert_eq!(story.brain().clean_keys(), Set::one(key));
+
+    story.removes_until("X", "X", "X", Set::EMPTY);
+    story.check("A H K0", "");
+    assert_eq!(story.brain().clean_keys(), Set::EMPTY);
+
+    story.hears_everything("A");
+    let next = story.makes_key("A");
+    for _ in 0..3 {
+        story.removes_until("X", "X", "X", Set::EMPTY);
+        story.check("A H K0", "");
+        assert_eq!(story.brain().clean_keys(), Set::one(next));
+    }
+}
+
 /// "Whoever is out can only shut out." This is true for members, but not for contents. X has written
 /// something bad, and A has deleted it. Then A removes X, and does not choose what still counts,
 /// because nothing bad is left. Now the thief says that A was shut out before that. So the deletion

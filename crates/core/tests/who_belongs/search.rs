@@ -184,10 +184,14 @@ impl Search<'_> {
                 world.sign_as(computer, by, act);
             }));
         };
-        let kits = world.papers.iter().filter(|kit| brain.belongs(*kit));
+        // If somebody uses a kit on a computer that is out, then this computer is in again, or the
+        // program refuses to sign. Those who make mistakes only do it on one that belongs.
+        let has_kits = i_belong || self.setting.no_mistakes;
+        let kits = world.papers.iter().filter(|_| has_kits);
+        let kits = kits.filter(|kit| brain.belongs(*kit));
         for by in kits.chain(i_belong.then_some(me)) {
             for who in devices(&brain, history).without(Set::one(me)).iter() {
-                for last in self.ends_for_person(world, view, who, by) {
+                for last in self.ends_for_person(world, view, who, &[by, me]) {
                     sign(by, Act::Remove { who, last });
                 }
             }
@@ -219,15 +223,16 @@ impl Search<'_> {
         }
     }
 
-    /// Which changes of somebody the person can choose as the last ones that count.
-    fn ends_for_person(&self, world: &World, view: Set, who: Signer, by: Signer) -> Vec<Set> {
+    /// Which changes of somebody the person can choose as the last ones that count. The program does
+    /// not let anything count that is against those to `keep`.
+    fn ends_for_person(&self, world: &World, view: Set, who: Signer, keep: &[Signer]) -> Vec<Set> {
         let history = &world.history;
         let mut ends = Vec::new();
         if world.thieves.contains(who) {
             ends.push(history.last_before(view.and(history.log(who)), world.evil));
         }
         if !self.setting.no_mistakes {
-            ends.push(history.last_without_choice(view, who, by));
+            ends.push(history.last_without_choice(view, who, keep));
         }
         ends.dedup();
         ends

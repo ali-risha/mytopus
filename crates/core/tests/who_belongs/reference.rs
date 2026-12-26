@@ -1,8 +1,9 @@
 //! Rules 1 to 9 of "Who belongs to the brain" in `docs/design.md`, word by word.
 //!
 //! This was written from the text of the rules alone, without a look at the real code. So the two
-//! can be compared, and a mistake only stays hidden if two people made it. There is one function
-//! for each rule, in the order of the text. Nothing here tries to be fast or clever.
+//! can be compared, and a mistake only stays hidden if two people made it. If the text changes, this
+//! follows the text and not the code. There is one function for each rule, in the order of the text.
+//! Nothing here tries to be fast or clever.
 
 use std::fmt;
 
@@ -31,7 +32,7 @@ pub enum Act {
         kit: Signer,
         old: Vec<(Signer, Set)>,
     },
-    /// `epoch`. Without the right proof, it does not announce anything.
+    /// `epoch`. Without the right proof, it does not make the key one of the brain.
     NewKey { key: Key, proof: bool },
     /// An action that only a newer Mytopus knows.
     Unknown,
@@ -47,7 +48,7 @@ pub struct Change {
     /// change is enough.
     pub seen: Set,
     pub act: Act,
-    /// The date that the author claims. No rule looks at it.
+    /// The date that the author claims. Only rule 9 looks at it.
     pub at: i64,
     /// Something that can be told from the change alone is wrong: the text, the size, the
     /// signature, the proof of a new kit, a key that can't be one, or a wrong id next to a hash.
@@ -59,6 +60,8 @@ pub struct Change {
 pub struct History {
     signers: Vec<(String, bool)>,
     changes: Vec<Change>,
+    /// Empty as long as nobody has really written the change.
+    hashes: Vec<String>,
     /// Rule 2, remembered for every change.
     pasts: Vec<Set>,
     /// Rule 3: what nobody ever takes in.
@@ -93,8 +96,15 @@ impl History {
             self.refused = self.refused.with(place);
         }
         self.changes.push(change);
+        self.hashes.push(String::new());
         self.pasts.push(past);
         place
+    }
+
+    /// Somebody has written this change, so its real time and hash are known now.
+    pub fn is_written(&mut self, place: usize, at: i64, hash: &str) {
+        self.changes[place].at = at;
+        self.hashes[place] = hash.to_owned();
     }
 
     pub fn len(&self) -> usize {
@@ -260,13 +270,13 @@ impl History {
 
     /// The changes through which the author of a change was brought in, those through which their
     /// authors were brought in, and so on. Somebody signs only after they were brought in, so this
-    /// looks only at what each change has seen.
-    pub fn ground_of(&self, change: usize) -> Set {
+    /// looks only at what each change has seen. All of them have to be among those that are `here`.
+    pub fn ground_of(&self, change: usize, here: Set) -> Set {
         let mut ground = Set::EMPTY;
         let mut open = vec![change];
         while let Some(change) = open.pop() {
             let author = self.changes[change].by;
-            for other in self.pasts[change].without(ground).iter() {
+            for other in self.pasts[change].and(here).without(ground).iter() {
                 if !Self::is_from_genesis(author) && self.brings_in(other, author) {
                     ground = ground.with(other);
                     open.push(other);
@@ -274,6 +284,19 @@ impl History {
             }
         }
         ground
+    }
+
+    // Rule 5. What stands.
+
+    /// Whether a change stands if there are only these changes `here`, and these cuts are applied.
+    pub fn stands(&self, change: usize, here: Set, applied: Set) -> bool {
+        let author = self.changes[change].by;
+        let mut past = self.pasts[change].and(here).iter();
+        !applied.iter().any(|cut| self.hits(cut, change))
+            && (Self::is_from_genesis(author)
+                || past.any(|other| {
+                    self.brings_in(other, author) && self.stands(other, here, applied)
+                }))
     }
 
     /// A short name that never changes, for example `A3` for the third change that A signed.
@@ -358,19 +381,6 @@ impl<'a> Brain<'a> {
         changes.filter(|c| self.history.is_cut(*c)).collect()
     }
 
-    // Rule 5. What stands.
-
-    /// Whether a change stands if these cuts are applied.
-    fn stands(&self, change: usize, applied: Set) -> bool {
-        let history = self.history;
-        let author = history.change(change).by;
-        let mut past = history.past(change).and(self.here).iter();
-        !applied.iter().any(|cut| history.hits(cut, change))
-            && (History::is_from_genesis(author)
-                || past
-                    .any(|other| history.brings_in(other, author) && self.stands(other, applied)))
-    }
-
     // Rule 6. What is taken back.
 
     fn is_taken_back(&self, cut: usize) -> bool {
@@ -378,7 +388,7 @@ impl<'a> Brain<'a> {
         let applied = self.cuts().and(self.counting).iter().filter(|other| {
             history.has_seen(*other, cut) || history.is_kit(history.change(*other).by)
         });
-        !self.stands(cut, applied.collect())
+        !history.stands(cut, self.here, applied.collect())
     }
 
     /// The cuts that hold, "even if they do not count themselves".
@@ -388,16 +398,23 @@ impl<'a> Brain<'a> {
 
     // Rule 7. What counts.
 
+    /// "If it is signed with a kit, it also has to be a `device-add`, a `device-remove` or a
+    /// `recovery-set`. Nothing else that a kit signs ever counts."
     fn has_to_count(&self, change: usize) -> bool {
         let history = self.history;
         let author = history.change(change).by;
+        let is_for_kits = matches!(
+            history.change(change).act,
+            Act::Add(_) | Act::Remove { .. } | Act::NewKit { .. }
+        );
         let author_is_in = History::is_from_genesis(author)
             || history
                 .past(change)
                 .and(self.counting)
                 .iter()
                 .any(|other| history.brings_in(other, author));
-        author_is_in
+        (is_for_kits || !history.is_kit(author))
+            && author_is_in
             && !self
                 .holding()
                 .without(self.ignored)
@@ -462,7 +479,7 @@ impl<'a> Brain<'a> {
         let first = self.that_bring_in(signer);
         let ground = first
             .iter()
-            .fold(first, |all, change| all.or(history.ground_of(change)));
+            .fold(first, |all, c| all.or(history.ground_of(c, self.here)));
         let cuts = self.holding().iter();
         let hit = cuts.filter(|cut| ground.iter().any(|change| history.hits(*cut, change)));
         named.or(hit.collect())
@@ -484,30 +501,64 @@ impl<'a> Brain<'a> {
 
     // Rule 9. Vault keys.
 
-    /// The changes that count and announce this key with the right proof. A kit only adds and removes
-    /// computers and makes a new kit. Whatever else it signs does nothing.
+    fn announced(&self, change: usize) -> Option<Key> {
+        match self.history.change(change).act {
+            Act::NewKey { key, .. } => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The changes that count and announce this key, "also those with a wrong proof".
     pub fn announcements(&self, key: Key) -> Set {
-        let announces = |place: &usize| {
-            let change = self.history.change(*place);
-            change.act == Act::NewKey { key, proof: true } && !self.history.is_kit(change.by)
-        };
-        self.counting.iter().filter(announces).collect()
+        let all = self.counting.iter();
+        all.filter(|c| self.announced(*c) == Some(key)).collect()
     }
 
-    /// Whether this is a vault key of the brain.
+    /// All announcements that count, the oldest first. "Of two others, the one that has seen more
+    /// announcements that count is newer, or else the one with the later time, or else the one with
+    /// the higher hash."
+    pub fn announcements_by_age(&self) -> Vec<usize> {
+        let history = self.history;
+        let all = self.counting.iter();
+        let all: Set = all.filter(|c| self.announced(*c).is_some()).collect();
+        let mut by_age: Vec<usize> = all.iter().collect();
+        by_age.sort_by_key(|place| {
+            let seen = history.past(*place).and(all).len();
+            // Without a hash, the place has to do.
+            (seen, history.change(*place).at, &history.hashes[*place])
+        });
+        by_age
+    }
+
+    /// "A vault key is one of the brain if the genesis record names it, or if an `epoch` that counts
+    /// announces it with the right proof."
     pub fn is_key(&self, key: Key) -> bool {
-        key == FIRST_KEY || !self.announcements(key).is_empty()
+        let right = Act::NewKey { key, proof: true };
+        let mut announcements = self.announcements(key).iter();
+        key == FIRST_KEY || announcements.any(|place| self.history.change(place).act == right)
     }
 
-    /// Whether nobody who is out can have got this key from one of the others.
+    /// Whether nobody who is out can have got this key from one of the others. "If several
+    /// announcements of a key count, all of them have to pass."
     pub fn is_clean(&self, key: Key) -> bool {
-        let genesis_has_seen = (key == FIRST_KEY).then_some(Set::EMPTY);
         let announcements = self.announcements(key).iter();
         self.is_key(key)
-            && announcements
-                .map(|announcement| self.history.past(announcement))
-                .chain(genesis_has_seen)
-                .all(|seen| self.nobody_else_can_have_it(seen))
+            && (key != FIRST_KEY || self.genesis_passes())
+            && announcements.into_iter().all(|place| self.passes(place))
+    }
+
+    /// "Only the five newest announcements that count can pass."
+    fn passes(&self, announcement: usize) -> bool {
+        let mut newest_first = self.announcements_by_age().into_iter().rev();
+        newest_first
+            .position(|place| place == announcement)
+            .is_some_and(|newer| newer < 5)
+            && self.nobody_else_can_have_it(self.history.past(announcement))
+    }
+
+    /// "The genesis record is the oldest one", and it "has seen none" of the cuts.
+    fn genesis_passes(&self) -> bool {
+        self.announcements_by_age().len() < 5 && self.nobody_else_can_have_it(Set::EMPTY)
     }
 
     fn nobody_else_can_have_it(&self, seen: Set) -> bool {
@@ -518,13 +569,7 @@ impl<'a> Brain<'a> {
 
     /// The keys that new files may be encrypted with.
     pub fn clean_keys(&self) -> Set {
-        let announced =
-            self.counting
-                .iter()
-                .filter_map(|change| match self.history.change(change).act {
-                    Act::NewKey { key, .. } => Some(key),
-                    _ => None,
-                });
+        let announced = self.counting.iter().filter_map(|c| self.announced(c));
         let keys = announced.chain([FIRST_KEY]).collect::<Set>();
         keys.iter().filter(|key| self.is_clean(*key)).collect()
     }

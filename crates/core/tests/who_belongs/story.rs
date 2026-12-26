@@ -115,8 +115,13 @@ impl Story {
 
     /// What the program takes as the last changes that count, if the person does not choose.
     pub fn without_choice(&self, by: &str, on: &str, other: &str) -> Set {
-        let (by, other) = (self.signer(by), self.signer(other));
-        self.history.last_without_choice(self.knows[on], other, by)
+        // A computer that was only bought so far is no signer.
+        let keep = [by, on]
+            .into_iter()
+            .filter_map(|name| self.signers.get(name));
+        let keep: Vec<Signer> = keep.copied().collect();
+        self.history
+            .last_without_choice(self.knows[on], self.signer(other), &keep)
     }
 
     /// Make a kit in place of all that the computer knows, as the program does.
