@@ -171,6 +171,10 @@ A connection never holds a password itself. It only names one, and each computer
 | `secrets.set` | `{"name", "value"}` | `{}` |
 | `secrets.delete` | `{"name"}` | `{}` |
 
+A password only goes to the address or the program for which it was typed in. When a connection leads somewhere else,
+`saved` is false again. `secrets.set` fails with `not_allowed` while different connections have the same name, for
+example in two areas, because nobody can say which of them the password is for.
+
 ## Tasks
 
 | Method | Request | Answer |

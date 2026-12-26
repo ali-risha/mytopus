@@ -9,19 +9,20 @@ use std::time::Duration;
 
 use mytopus_agents::connectors::apply;
 use mytopus_agents::connectors::secrets::{self, Ready};
-use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Wanted};
+use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Transport, Wanted};
 use mytopus_core::chats::Chats;
 use mytopus_core::files;
 use mytopus_core::folder;
 use mytopus_core::guard::clean;
 use mytopus_core::ids::hex;
 use mytopus_core::items::{BrainError, Draft, View, Who};
-use mytopus_core::keychain;
+use mytopus_core::keychain::{self, Keychain};
 use mytopus_core::names::slug;
 use mytopus_core::op::Kind;
 use mytopus_core::screen::redact;
 use mytopus_core::store::{Lock, lock, now_ms};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -390,13 +391,28 @@ fn known_senses(brain: &Brain) -> BTreeSet<String> {
         .collect()
 }
 
+fn tool_in(view: &View) -> Option<Tool> {
+    let is_tool = view.kind == Kind::Tool;
+    let mut tool: Tool = serde_json::from_str(is_tool.then_some(&view.body.text)?).ok()?;
+    tool.name.clone_from(&view.body.name);
+    Some(tool)
+}
+
 /// The logins that something needs. Only tool connections need any.
 pub(crate) fn tool_logins(view: &View) -> BTreeSet<String> {
-    if view.kind != Kind::Tool {
-        return BTreeSet::new();
-    }
-    let tool = serde_json::from_str::<Tool>(&view.body.text);
+    let tool = tool_in(view);
     tool.map(|tool| secrets::labels(&tool)).unwrap_or_default()
+}
+
+/// What gets the logins of a tool connection: an address, or a program with everything that decides
+/// what it does. The name is not a part of it, because a login stays when only the name changes.
+fn receiver(tool: &Tool) -> String {
+    let receiver = match secrets::rename(tool, "").transport {
+        // More headers for the same address change nothing.
+        Transport::Http { url, .. } => json!(url),
+        program => json!(program),
+    };
+    hex(&Sha256::digest(receiver.to_string())[..16])
 }
 
 /// Agents that the person has not connected get nothing.
@@ -412,6 +428,27 @@ pub(crate) fn check_connected(config: &Config, agent: &str) -> Answer<()> {
 /// The name of a login in the keychain. Keychains have different ideas of what a name may be.
 fn keychain_name(label: &str) -> String {
     format!("tool-{}", hex(&Sha256::digest(label.as_bytes())[..16]))
+}
+
+/// A login that tool connections in the brain need.
+#[derive(Default)]
+struct Needed {
+    /// The names of these tools.
+    tools: Vec<String>,
+    /// There are only several if different tools have the same name, for example in two areas.
+    receivers: BTreeSet<String>,
+}
+
+/// Logins are saved together with their [`receiver`], and nothing else ever gets them.
+fn saved_login(
+    keychain: &dyn Keychain,
+    label: &str,
+    receiver: &str,
+) -> Answer<Option<Zeroizing<String>>> {
+    let saved = keychain.get(&keychain_name(label))?;
+    let saved = saved.as_ref().and_then(|saved| saved.split_once(' '));
+    let login = saved.filter(|(saved_for, _)| *saved_for == receiver);
+    Ok(login.map(|(_, login)| Zeroizing::new(login.to_owned())))
 }
 
 impl Inner {
@@ -942,28 +979,34 @@ impl Inner {
         }
     }
 
-    /// All logins that tool connections in the brain need, with the names of these tools.
-    fn needed_secrets(&self) -> Answer<BTreeMap<String, Vec<String>>> {
+    /// All logins that tool connections in the brain need, by their labels.
+    fn needed_secrets(&self) -> Answer<BTreeMap<String, Needed>> {
         self.brain(|brain| {
-            let mut needed: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for view in brain.store.views(&Who::Person) {
-                for label in tool_logins(&view) {
-                    let tools = needed.entry(label).or_default();
-                    tools.push(view.body.name.clone());
+            let mut all: BTreeMap<String, Needed> = BTreeMap::new();
+            let views = brain.store.views(&Who::Person);
+            for tool in views.iter().filter_map(tool_in) {
+                for label in secrets::labels(&tool) {
+                    let needed = all.entry(label).or_default();
+                    needed.tools.push(tool.name.clone());
+                    needed.receivers.insert(receiver(&tool));
                 }
             }
-            Ok(needed)
+            Ok(all)
         })
     }
 
     pub(crate) fn secrets_list(&self) -> Answer<Secrets> {
         let keychain = keychain::open(&self.places.home)?;
         let mut secrets = Vec::new();
-        for (name, tools) in self.needed_secrets()? {
+        for (name, needed) in self.needed_secrets()? {
+            let mut saved = true;
+            for receiver in &needed.receivers {
+                saved &= saved_login(&*keychain, &name, receiver)?.is_some();
+            }
             secrets.push(ShownSecret {
-                saved: keychain.get(&keychain_name(&name))?.is_some(),
                 name,
-                tools,
+                tools: needed.tools,
+                saved,
             });
         }
         Ok(Secrets { secrets })
@@ -973,12 +1016,18 @@ impl Inner {
         if request.value.trim().is_empty() {
             return Err(ApiError::invalid("This field is empty."));
         }
-        if !self.needed_secrets()?.contains_key(&request.name) {
-            return Err(ApiError::not_found());
-        }
+        let needed = self.needed_secrets()?;
+        let needed = needed.get(&request.name).ok_or_else(ApiError::not_found)?;
+        let mut receivers = needed.receivers.iter();
+        let (Some(receiver), None) = (receivers.next(), receivers.next()) else {
+            let message = "Different tool connections have this name.";
+            let hint =
+                "Give each of them its own name first, so that only the right one gets this login.";
+            return Err(ApiError::new(Code::NotAllowed, message).hint(hint));
+        };
+        let saved = Zeroizing::new(format!("{receiver} {}", request.value.trim()));
         let keychain = keychain::open(&self.places.home)?;
-        let name = keychain_name(&request.name);
-        Ok(keychain.set(&name, request.value.trim())?)
+        Ok(keychain.set(&keychain_name(&request.name), &saved)?)
     }
 
     pub(crate) fn secrets_delete(&self, request: NamedSecret) -> Answer<()> {
@@ -1035,8 +1084,9 @@ impl Inner {
                 .ok_or_else(missing)
         })?;
         let keychain = keychain::open(&self.places.home)?;
+        let receiver = receiver(&tool);
         let login = |label: &str| {
-            let login = keychain.get(&keychain_name(label)).ok().flatten();
+            let login = saved_login(&*keychain, label, &receiver).ok().flatten();
             login.map(|login| login.to_string())
         };
         secrets::fill_in(&tool, login).map_err(|label| {
