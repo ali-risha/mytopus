@@ -413,7 +413,8 @@ one is not.
   that.
 - A removal can undo others. Whoever would come in again by that without a word of the person is shut out once more in
   the same step. The same goes for somebody who stays out, if more would count of what they did. In both cases, `last`
-  only has what counted before.
+  only has what counted before. For the device that is removed, the person has said since when nothing counts. So more
+  can count of what it did before that, for example if a thief has signed on it that it is out from its first change on.
 - In each of `prev`, `seen`, `last` and `old`, a new change names at most 1,000 others. There are only more if somebody
   floods the brain.
 - Normal use stays far away from the limits in rule 10. Fifty saves a day need about 100 MB in ten years, and replacing

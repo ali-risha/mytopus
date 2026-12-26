@@ -229,7 +229,8 @@ impl Machine {
     }
 
     /// "A removal can undo others. Whoever would come in again by that without a word of the person is
-    /// shut out once more in the same step. Then `last` only has what counted before."
+    /// shut out once more in the same step. The same goes for somebody who stays out, if more would
+    /// count of what they did. In both cases, `last` only has what counted before."
     fn remove(&mut self, real: &mut Real, dice: &mut Dice) -> Check {
         let brain = Brain::of(&real.history, self.arrived);
         let (here, members, counting) = (brain.here(), brain.members(), brain.counting());
@@ -280,17 +281,10 @@ impl Machine {
         same(format!("came in, {what}"), came_in, Set::EMPTY)?;
         let more = after.counting().and(here).without(counting).iter();
         let whose: Set = more.map(|change| real.history.change(change).by).collect();
-        let once_more = actions[1..].iter().filter_map(|action| match action {
-            Action::DeviceRemove { device, .. } => real.signer(device),
-            _ => None,
-        });
-        let once_more: Set = once_more.collect();
-        same(format!("counts, {what}"), whose.and(once_more), Set::EMPTY)?;
-        // Somebody else can have shut them out as well, but have let more of it count. Then they
-        // stay out without another change, and more counts than before. The person has said what
-        // counts of the first one, and that those in `back` are welcome.
-        let others = whose.and(devices).without(once_more);
-        let others = others.without(after.members().or(back).with(who));
+        // The person has said what counts of the first one, and that those in `back` are welcome.
+        let named = after.members().or(back).with(who);
+        let others = whose.and(devices).without(named);
+        same(format!("of whom more counts, {what}"), others, Set::EMPTY)?;
 
         let secret = &real.holder(by).secret;
         let count = actions.len();
@@ -304,7 +298,7 @@ impl Machine {
         signed.map_err(|e| format!("{what}: {e}"))?;
         self.removals[0] += 1;
         self.removals[1] += usize::from(count > 1);
-        self.removals[2] += usize::from(!others.is_empty());
+        self.removals[2] += usize::from(whose.contains(who));
         *real = next;
         self.arrived = self.arrived.or(view);
         same_store(real, self.arrived, &self.store).map_err(|e| format!("{what}: {e}"))
@@ -480,5 +474,8 @@ fn stores_say_the_same_whatever_arrives_first() {
             panic!("seed {seed}: {problem}\n{}", real.history);
         }
     }
-    println!("removals, with more of them in one step, and with more that counts: {removals:?}");
+    println!(
+        "removals, with more of them in one step, and with more that counts of the first one: \
+         {removals:?}"
+    );
 }

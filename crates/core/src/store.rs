@@ -423,8 +423,9 @@ impl Store {
     /// Everything that has to be signed to remove a computer with `first`. That can undo removals
     /// that this computer has signed itself. Then somebody could come in again whom the person has
     /// not named in `back`, or more could count of what somebody did who stays out. So they are shut
-    /// out once more, and nothing counts then that did not count before. Sign all of it in one step,
-    /// because a copy that is made in between would give them the new keys.
+    /// out once more, and nothing counts then that did not count before. Only of the one in `first`,
+    /// more can count, because the person has said how much. Sign all of it in one step, because a
+    /// copy that is made in between would give them the new keys.
     pub fn removals(
         &self,
         signer: &DeviceId,
@@ -433,6 +434,7 @@ impl Store {
     ) -> Vec<Action> {
         let before = &self.state.membership;
         let keep: Vec<&DeviceId> = back.iter().chain([&self.me, signer]).collect();
+        let named: BTreeSet<DeviceId> = first.shuts_out().map(|(id, _)| id.clone()).collect();
         let mut trial = self.trial();
         trial.add(signer, first.clone());
         let mut actions = vec![first];
@@ -442,7 +444,8 @@ impl Store {
             let after = trial.membership();
             let has_more = |id: &DeviceId| {
                 let mut log = self.logs.get(id).into_iter().flatten();
-                log.any(|entry| after.counts(&entry.id) && !before.counts(&entry.id))
+                !named.contains(id)
+                    && log.any(|entry| after.counts(&entry.id) && !before.counts(&entry.id))
             };
             let is_wrong = |id: &&DeviceId| after.belongs(id) || has_more(id);
             let (wrong, right): (Vec<_>, Vec<_>) = out.into_iter().partition(is_wrong);

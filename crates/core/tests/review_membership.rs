@@ -295,6 +295,39 @@ fn a_removal_that_is_undone_does_not_let_more_count_of_somebody_who_stays_out() 
     }
 }
 
+/// The thief says on the stolen computer that it is out from the very beginning. So nothing counts
+/// any more that the person had saved there. But they say since when it is in wrong hands. Then
+/// everything from before that counts again.
+#[test]
+fn a_thief_cannot_make_void_what_was_saved_before_the_theft() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut stolen = desk.invite(&remote, "Stolen");
+    stolen.save("from before the theft");
+    stolen.sync(&remote);
+    let last = stolen.last(&stolen);
+    let device = stolen.opened.store.me().clone();
+    stolen.write(Action::DeviceRemove {
+        device: device.clone(),
+        last: Heads::new(),
+    });
+    sync_all(&remote, &mut [&mut stolen, &mut desk]);
+    assert_eq!(
+        (desk.names(), desk.texts()),
+        (vec!["Desk".into()], set(&[]))
+    );
+
+    let store = &mut desk.opened.store;
+    let first = Action::DeviceRemove { device, last };
+    let actions = store.removals(&store.me().clone(), first.clone(), &BTreeSet::new());
+    assert_eq!(actions, std::slice::from_ref(&first));
+    desk.write(first);
+    desk.sync(&remote);
+    assert_eq!(desk.names(), ["Desk"]);
+    assert_eq!(desk.texts(), set(&["from before the theft"]));
+}
+
 /// X was removed and has not heard of that. It removes somebody itself, so it makes a new vault key.
 /// Nobody who is added later ever gets this key. So the files with it have to go, or these computers
 /// would always say that something is missing. But a text that is nowhere else stays there: perhaps
