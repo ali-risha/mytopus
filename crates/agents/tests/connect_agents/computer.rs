@@ -10,6 +10,7 @@ use mytopus_agents::{
     AgentError, Connector, Found, FoundItem, Machine, Os, Plan, Record, Setting, Skill, Tool,
     Transport, Wanted,
 };
+use mytopus_core::guard::clean;
 use tempfile::TempDir;
 
 /// Files by their name in the home folder.
@@ -172,19 +173,19 @@ impl Computer {
     }
 
     /// What the app wants for an agent after the person brought everything in that it knows. The
-    /// brain keeps texts with the same line ends everywhere, and tools as text.
+    /// brain cleans the texts, and keeps tools as text and the other files of a skill as they are.
     fn brought_in(&self, id: &str) -> Wanted {
         let kept = |data: Vec<u8>| match String::from_utf8(data) {
-            Ok(text) => text.replace("\r\n", "\n").into_bytes(),
+            Ok(text) => clean(&text).into_bytes(),
             Err(error) => error.into_bytes(),
         };
         let mut wanted = nothing();
         for found in self.find(id) {
             match found.what {
-                FoundItem::Skill(Skill { name, files }) => {
-                    let files = files.into_iter().map(|(name, data)| (name, kept(data)));
-                    let files = files.collect();
-                    wanted.skills.push(Skill { name, files });
+                FoundItem::Skill(mut skill) => {
+                    let text = skill.files.get_mut("SKILL.md").unwrap();
+                    *text = kept(std::mem::take(text));
+                    wanted.skills.push(skill);
                 }
                 FoundItem::Tool(tool) => {
                     let text = serde_json::to_string(&tool).unwrap();

@@ -240,43 +240,48 @@ fn a_skill_that_is_already_there_is_not_claimed() {
     }
 }
 
-/// The brain keeps every text in one form. On Windows, many files of people have other line ends.
+/// The brain keeps every text in one form. On Windows, many files of people have other line ends,
+/// and texts from web pages can have marks where a long word may be divided.
 #[test]
 fn a_skill_that_only_looks_different_is_the_same() {
     let ours = skill("tea-time", "Make tea.");
     let text = String::from_utf8(ours.files["SKILL.md"].clone()).unwrap();
     let mut wanted = nothing();
     wanted.skills.push(ours);
+    let same = [
+        windows(&text),
+        format!("\u{feff}{text}"),
+        format!("{text} \r\n\n"),
+        text.trim_end().to_owned(),
+        windows(&text.replace("Make", "Ma\u{ad}ke")),
+    ];
+    // One word is a difference, and so is a space in the middle, or something that nobody sees but
+    // the agent.
+    let different = [
+        text.replace("Make", "Drink"),
+        text.replace("Make tea", "Make  tea"),
+        text.replace("Make tea", "Make\u{200b} tea"),
+    ];
+    let same = same.iter().map(|theirs| (theirs, 0));
+    let all: Vec<_> = same
+        .chain(different.iter().map(|theirs| (theirs, 1)))
+        .collect();
     for (id, folder) in [
         ("claude-code", ".claude/skills/tea-time"),
         ("codex", ".agents/skills/tea-time"),
         // Not the folder for our copies, but the agent reads it as well.
         ("copilot", ".copilot/skills/tea-time"),
     ] {
-        for theirs in [
-            windows(&text),
-            format!("\u{feff}{text}"),
-            format!("{text} \r\n\n"),
-            text.trim_end().to_owned(),
-        ] {
+        for (theirs, notes) in &all {
             let mut computer = Computer::new();
-            computer.write(&format!("{folder}/SKILL.md"), &theirs);
+            computer.write(&format!("{folder}/SKILL.md"), theirs);
             computer.write(&format!("{folder}/scripts/run it.py"), "print('hi')\r\n");
             let before = computer.tree();
-            assert_eq!(computer.connect(id, &wanted), [""; 0], "{id}: {theirs:?}");
+            let now = computer.connect(id, &wanted);
+            assert_eq!(now.len(), *notes, "{id}: {theirs:?}: {now:?}");
             assert!(computer.record(id).files.is_empty());
             computer.disconnect(id);
             check_same(&computer.tree(), &before);
-        }
-        // One word is a difference, and so is a space in the middle.
-        for theirs in [
-            text.replace("Make", "Drink"),
-            text.replace("Make tea", "Make  tea"),
-        ] {
-            let mut computer = Computer::new();
-            computer.write(&format!("{folder}/SKILL.md"), &theirs);
-            assert_eq!(computer.connect(id, &wanted).len(), 1, "{id}: {theirs:?}");
-            assert_eq!(computer.read(&format!("{folder}/SKILL.md")), theirs);
         }
     }
 }

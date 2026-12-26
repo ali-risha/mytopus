@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use mytopus_core::guard::clean;
 use mytopus_core::names::{check_rel_path, same_file_name};
+use mytopus_core::screen::screen;
 
 use super::draft::{Draft, shown};
 use super::edit::decode;
@@ -164,7 +166,9 @@ fn settle(draft: &mut Draft, group: &Group) -> Result<Outcome, AgentError> {
 }
 
 /// Whether two files say the same. The brain keeps texts in one form, but a file of the person can
-/// have the line ends of Windows, a mark at its start, or empty lines at its end.
+/// have the line ends of Windows, a mark at its start, empty lines at its end, or invisible
+/// characters that came along when somebody copied a text. If they seem to be hidden on purpose,
+/// the files are different, because the agent reads them.
 fn says_the_same(one: &[u8], other: &[u8]) -> bool {
     if one == other {
         return true;
@@ -172,7 +176,9 @@ fn says_the_same(one: &[u8], other: &[u8]) -> bool {
     let (Ok((_, one)), Ok((_, other))) = (decode(one), decode(other)) else {
         return false;
     };
+    let is_open = |text: &str| !screen(text).hidden;
     one.trim_end().lines().eq(other.trim_end().lines())
+        || clean(one).trim_end() == clean(other).trim_end() && is_open(one) && is_open(other)
 }
 
 /// Keeps the record of a group, and tells the person if it was left alone.
