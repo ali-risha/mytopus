@@ -104,7 +104,7 @@ fn several_computers_share_a_brain() {
     assert_eq!(no_copy.code, Code::NoCopy);
 
     let check = |pc: &Computer| pc.ask("copy.check", json!({"place": place}));
-    let empty = json!({"ok": true, "has_brain": false, "same_brain": false, "problem": null});
+    let empty = json!({"ok": true, "has_brain": false, "same_brain": false, "server_keys": [], "problem": null});
     assert_eq!(check(&desk), empty);
     desk.ask("copy.set", json!({"place": place}));
     let copy = desk.state()["copy"].clone();
@@ -116,7 +116,7 @@ fn several_computers_share_a_brain() {
         (&json!(false), &Value::Null)
     );
     assert!(copy["last"].is_i64());
-    let ours = json!({"ok": true, "has_brain": true, "same_brain": true, "problem": null});
+    let ours = json!({"ok": true, "has_brain": true, "same_brain": true, "server_keys": [], "problem": null});
     assert_eq!(check(&desk), ours);
 
     let laptop = desk.invite("Laptop", &place);

@@ -257,7 +257,12 @@ fn skills(store: &Store, views: &[View], notes: &mut Vec<String>) -> Vec<Skill> 
     list
 }
 
-pub(crate) fn tools(views: &[View], notes: &mut Vec<String>) -> Vec<Tool> {
+/// The tool connections of an agent.
+pub(crate) fn tools_for(store: &Store, agent: &str) -> Vec<Tool> {
+    tools(&visible(store, agent), &mut Vec::new())
+}
+
+fn tools(views: &[View], notes: &mut Vec<String>) -> Vec<Tool> {
     let mut list: Vec<Tool> = Vec::new();
     for view in views.iter().filter(|v| v.kind == Kind::Tool) {
         let body = &view.body;

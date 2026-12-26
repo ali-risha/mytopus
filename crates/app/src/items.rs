@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mytopus_agents::Tool;
+use mytopus_agents::connectors::secrets;
 use mytopus_core::ids::{ItemId, OpId};
 use mytopus_core::items::{Draft, View, Who};
 use mytopus_core::op::Kind;
@@ -10,6 +11,7 @@ use mytopus_core::search::{Document, rank};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agents::tool_logins;
 use crate::error::{Answer, ApiError};
 use crate::show::{By, FileDiff, Item, MAX_SHOWN, kind_name, shown_text, what_name};
 use crate::{Brain, Inner, Move};
@@ -152,10 +154,12 @@ pub(crate) fn plain_words(text: &str) -> String {
     words.join(" ")
 }
 
-/// Tool connections are JSON. Say so before an agent stumbles over it, and keep the name right.
+/// Tool connections are JSON. Say so before an agent stumbles over it, and keep the name right,
+/// also in the labels of its logins.
 pub(crate) fn tool_text(title: &str, text: &str) -> Answer<String> {
+    let title = title.trim();
     let mut fields: BTreeMap<String, Value> = serde_json::from_str(text).unwrap_or_default();
-    fields.insert("name".into(), title.trim().into());
+    fields.entry("name".into()).or_insert_with(|| title.into());
     let tool: Tool = serde_json::to_value(fields)
         .and_then(serde_json::from_value)
         .map_err(|_| {
@@ -163,6 +167,12 @@ pub(crate) fn tool_text(title: &str, text: &str) -> Answer<String> {
                 "It needs a \"type\". For \"stdio\" it also needs a \"command\", for \"http\" a \"url\".",
             )
         })?;
+    let tool = secrets::rename(&tool, title);
+    if let Some(label) = secrets::foreign_label(&tool) {
+        let message = format!("The login “{label}” belongs to another tool connection.");
+        let hint = format!("The names of its own logins start with “{title}/”.");
+        return Err(ApiError::invalid(message).hint(hint));
+    }
     Ok(serde_json::to_string_pretty(&tool).expect("a tool is valid JSON"))
 }
 
@@ -312,19 +322,21 @@ impl Inner {
             even_if_secret: request.even_if_secret,
             ..Draft::new(kind, &request.area, title, &text)
         };
-        self.change(|brain| {
-            if let Some(id) = &draft.item
-                && draft.heads.is_some()
-                && brain.store.view(&Who::Person, id).is_none()
-            {
+        let (id, old) = self.change(|brain| {
+            let id = draft.item.as_ref();
+            let old = id.and_then(|id| brain.store.view(&Who::Person, id));
+            if old.is_none() {
                 // It was deleted or still waits. The versions are only checked against current ones.
                 draft.heads = None;
             }
             let saved = brain.store.save(&Who::Person, draft)?;
-            Ok(NewId {
-                id: saved.id.to_string(),
-            })
-        })
+            Ok((saved.id.to_string(), old))
+        })?;
+        if let Some(old) = old.filter(|old| old.kind == Kind::Tool && old.body.name != title) {
+            // Otherwise the person enters them once more, as on every new computer.
+            let _ = self.rename_secrets(&old.body.name, title);
+        }
+        Ok(NewId { id })
     }
 
     pub(crate) fn items_delete(&self, ids: &[String]) -> Answer<()> {
@@ -349,8 +361,12 @@ impl Inner {
     /// and say where else on this computer the text still is.
     pub(crate) fn items_erase(&self, id: &str) -> Answer<Erased> {
         let id = item_id(id)?;
-        let texts = self.change(|brain| {
+        let (texts, logins) = self.change(|brain| {
             not_areas(brain, std::slice::from_ref(&id))?;
+            let logins = brain
+                .store
+                .view(&Who::Person, &id)
+                .map(|view| tool_logins(&view));
             let history = brain.store.history(&id);
             let texts: BTreeSet<String> = history
                 .iter()
@@ -359,8 +375,9 @@ impl Inner {
                 .filter(|text| !text.is_empty())
                 .collect();
             brain.store.forget(&Who::Person, &id)?;
-            Ok(texts)
+            Ok((texts, logins.unwrap_or_default()))
         })?;
+        self.drop_secrets(&logins)?;
         self.clean_after_erasing();
         Ok(Erased {
             still_seen: self.where_seen(&texts),

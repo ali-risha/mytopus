@@ -30,6 +30,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
+use mytopus_agents::connectors::secrets::Ready;
 use mytopus_agents::{ChatReader, Connector, Machine};
 use mytopus_core::ring::Ring;
 use mytopus_core::setup::Opened;
@@ -83,7 +84,7 @@ pub struct Known {
 impl Default for Known {
     fn default() -> Self {
         Self {
-            connectors: Vec::new(),
+            connectors: mytopus_agents::connectors::all(),
             readers: mytopus_agents::chats::all(),
         }
     }
@@ -201,6 +202,11 @@ impl App {
     /// uninstalled. Returns the names of agents for which that did not work, and why.
     pub fn disconnect_all(&self) -> Answer<Vec<(String, ApiError)>> {
         self.inner.disconnect_all()
+    }
+
+    /// A tool connection with its logins filled in, for the program that starts it for an agent.
+    pub fn ready_tool(&self, agent: &str, name: &str) -> Answer<Ready> {
+        self.inner.ready_tool(agent, name)
     }
 
     /// Ends the background work soon. Nothing is lost when the program ends before that.

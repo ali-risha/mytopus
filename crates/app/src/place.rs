@@ -41,6 +41,13 @@ pub(crate) enum Shown {
         prefix: String,
         key_id: String,
     },
+    Sftp {
+        host: String,
+        port: u16,
+        user: String,
+        #[serde(default)]
+        path: String,
+    },
 }
 
 impl From<&Place> for Shown {
@@ -72,6 +79,18 @@ impl From<&Place> for Shown {
                 prefix,
                 key_id: access_key_id,
             },
+            Place::Sftp {
+                host,
+                port,
+                user,
+                path,
+                ..
+            } => Self::Sftp {
+                host,
+                port,
+                user,
+                path,
+            },
         }
     }
 }
@@ -101,6 +120,18 @@ impl From<Shown> for Place {
                 prefix: clean(prefix),
                 access_key_id: clean(key_id),
                 path_style: false,
+            },
+            Shown::Sftp {
+                host,
+                port,
+                user,
+                path,
+            } => Self::Sftp {
+                host: clean(host),
+                port,
+                user: clean(user),
+                path: clean(path),
+                identity_file: None,
             },
         }
     }
@@ -145,6 +176,7 @@ pub(crate) fn label(place: &Place, machine: &Machine) -> String {
         Place::S3 {
             endpoint, bucket, ..
         } => format!("{bucket} ({})", host(endpoint)),
+        Place::Sftp { host, .. } => host.clone(),
     }
 }
 
@@ -268,12 +300,17 @@ pub(crate) fn same_login(a: &Place, b: &Place) -> bool {
     }
 }
 
+/// Where the storage keeps files of its own, for example the keys of servers.
+pub(crate) fn state_folder(home: &Path) -> PathBuf {
+    home.join("storage")
+}
+
 pub(crate) fn open(
     place: &Place,
     secret: Option<Zeroizing<String>>,
     home: &Path,
 ) -> Answer<Box<dyn Remote>> {
-    Ok(mytopus_storage::open(place, secret, &home.join("storage"))?)
+    Ok(mytopus_storage::open(place, secret, &state_folder(home))?)
 }
 
 #[cfg(test)]
@@ -367,6 +404,10 @@ mod tests {
         assert_eq!(Shown::from(&Place::from(shown.clone())), shown);
         let text = r#"{"type":"s3","endpoint":"https://s3.example","region":"","bucket":"b","prefix":"","key_id":"k"}"#;
         let shown: Shown = serde_json::from_str(text).unwrap();
+        assert_eq!(Shown::from(&Place::from(shown.clone())), shown);
+        let text = r#"{"type":"sftp","host":"nas.example","port":22,"user":"sam","path":"brain"}"#;
+        let shown: Shown = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_string(&shown).unwrap(), text);
         assert_eq!(Shown::from(&Place::from(shown.clone())), shown);
     }
 }

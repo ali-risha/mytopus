@@ -8,12 +8,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use mytopus_agents::connectors::apply;
-use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Setting, Tool, Transport, Wanted};
+use mytopus_agents::connectors::secrets::{self, Ready};
+use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Wanted};
 use mytopus_core::chats::Chats;
 use mytopus_core::files;
 use mytopus_core::folder;
 use mytopus_core::ids::hex;
-use mytopus_core::items::{BrainError, Draft, Who};
+use mytopus_core::items::{BrainError, Draft, View, Who};
 use mytopus_core::keychain;
 use mytopus_core::names::slug;
 use mytopus_core::op::Kind;
@@ -24,7 +25,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::areas::keeps_chats;
-use crate::brief::{Brief, SKILL_FILE, brief, extra_data};
+use crate::brief::{Brief, SKILL_FILE, brief, extra_data, tools_for};
 use crate::config::{Config, Options, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{StillSeen, plain_words};
@@ -374,17 +375,23 @@ fn known_senses(brain: &Brain) -> BTreeSet<String> {
         .collect()
 }
 
-/// The logins that a tool connection needs.
-fn labels(tool: &Tool) -> BTreeSet<String> {
-    let settings = match &tool.transport {
-        Transport::Stdio { env, .. } => env,
-        Transport::Http { headers, .. } => headers,
-    };
-    let labels = settings.values().filter_map(|setting| match setting {
-        Setting::Secret(label) => Some(label.clone()),
-        Setting::Plain(_) => None,
-    });
-    labels.collect()
+/// The logins that something needs. Only tool connections need any.
+pub(crate) fn tool_logins(view: &View) -> BTreeSet<String> {
+    if view.kind != Kind::Tool {
+        return BTreeSet::new();
+    }
+    let tool = serde_json::from_str::<Tool>(&view.body.text);
+    tool.map(|tool| secrets::labels(&tool)).unwrap_or_default()
+}
+
+/// Agents that the person has not connected get nothing.
+pub(crate) fn check_connected(config: &Config, agent: &str) -> Answer<()> {
+    if config.agents.contains_key(agent) || config.other_agents.contains_key(agent) {
+        return Ok(());
+    }
+    let message = "This agent is not connected to Mytopus.";
+    Err(ApiError::new(Code::NotAllowed, message)
+        .hint("The person can connect it in the Mytopus app."))
 }
 
 /// The name of a login in the keychain. Keychains have different ideas of what a name may be.
@@ -889,13 +896,9 @@ impl Inner {
         self.brain(|brain| {
             let mut needed: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for view in brain.store.views(&Who::Person) {
-                if view.kind == Kind::Tool
-                    && let Ok(tool) = serde_json::from_str::<Tool>(&view.body.text)
-                {
-                    for label in labels(&tool) {
-                        let tools = needed.entry(label).or_default();
-                        tools.push(view.body.name.clone());
-                    }
+                for label in tool_logins(&view) {
+                    let tools = needed.entry(label).or_default();
+                    tools.push(view.body.name.clone());
                 }
             }
             Ok(needed)
@@ -930,6 +933,66 @@ impl Inner {
     pub(crate) fn secrets_delete(&self, request: NamedSecret) -> Answer<()> {
         let keychain = keychain::open(&self.places.home)?;
         Ok(keychain.delete(&keychain_name(&request.name))?)
+    }
+
+    /// A tool connection got a new name, so its logins on this computer get it too.
+    pub(crate) fn rename_secrets(&self, old: &str, new: &str) -> Answer<()> {
+        let needed = self.needed_secrets()?;
+        let keychain = keychain::open(&self.places.home)?;
+        for label in needed.keys() {
+            let Some(rest) = label.strip_prefix(new).and_then(|r| r.strip_prefix('/')) else {
+                continue;
+            };
+            let (from, to) = (format!("{old}/{rest}"), keychain_name(label));
+            if keychain.get(&to)?.is_none()
+                && let Some(login) = keychain.get(&keychain_name(&from))?
+            {
+                keychain.set(&to, &login)?;
+                if !needed.contains_key(&from) {
+                    keychain.delete(&keychain_name(&from))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete logins from the keychain that no tool connection needs any more.
+    pub(crate) fn drop_secrets(&self, labels: &BTreeSet<String>) -> Answer<()> {
+        if labels.is_empty() {
+            return Ok(());
+        }
+        let needed = self.needed_secrets()?;
+        let keychain = keychain::open(&self.places.home)?;
+        for label in labels.iter().filter(|l| !needed.contains_key(*l)) {
+            keychain.delete(&keychain_name(label))?;
+        }
+        Ok(())
+    }
+
+    /// A tool connection of an agent with its logins filled in.
+    pub(crate) fn ready_tool(&self, agent: &str, name: &str) -> Answer<Ready> {
+        let tool = self.brain(|brain| {
+            check_connected(&brain.config, agent)?;
+            let tools = tools_for(brain.store, agent).into_iter();
+            let missing = || {
+                let message = format!("The tool connection “{name}” is not there for this agent.");
+                ApiError::new(Code::NotFound, message)
+            };
+            tools
+                .into_iter()
+                .find(|t| t.name == name)
+                .ok_or_else(missing)
+        })?;
+        let keychain = keychain::open(&self.places.home)?;
+        let login = |label: &str| {
+            let login = keychain.get(&keychain_name(label)).ok().flatten();
+            login.map(|login| login.to_string())
+        };
+        secrets::fill_in(&tool, login).map_err(|label| {
+            let message = format!("The login “{label}” is not saved on this computer.");
+            ApiError::new(Code::NotFound, message)
+                .hint("The person can enter it in the Mytopus app.")
+        })
     }
 
     /// Bring the brain folder and the agents' files up to date at once, so that an erased text
