@@ -126,6 +126,11 @@ mark {
   color: var(--ink);
 }
 
+::selection {
+  background: var(--action);
+  color: var(--on-action);
+}
+
 code,
 .mono,
 .path {

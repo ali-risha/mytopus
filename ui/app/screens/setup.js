@@ -4,7 +4,7 @@ import { call, can, startWithComputer } from '../bridge.js';
 import { focusOn, h, Part } from '../lib/dom.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { Answer, asWrong, brand, button, drawing, Field, Fold, icon, loading, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, Answer, asWrong, brand, button, drawing, Field, Fold, icon, loading, note, startInField, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { EVERYTHING, GENERAL, goodToKnow, Known, leftOut, Plan } from './connect.js';
 import { KeyField, KitSteps } from './kit.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
@@ -34,10 +34,13 @@ const CODE_LETTERS = 25;
 const CODE_LOOKS_LIKE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
 const ASK_AGAIN = 2_000;
 
-/** The title of a step. It takes the focus when the step opens, so that a screen reader starts there. */
-const stepHead = (title, text) => [
-  h('h1', { tabindex: -1, focus: true, key: 'title' }, title),
-  text && h('p', { class: 'intro', key: 'intro' }, text),
+/**
+ * The title of a step. It takes the focus when the step opens, so that a screen reader starts there. A step with only one
+ * field does that itself, see startInField().
+ */
+const stepHead = (title, text, focus = true) => [
+  h('h1', { tabindex: -1, id: 'page-title', focus, key: 'title' }, title),
+  text && h('p', { class: 'intro', id: 'page-intro', key: 'intro' }, text),
 ];
 const foot = (...buttons) => h('div', { class: 'step-foot' }, buttons);
 
@@ -205,11 +208,13 @@ class ComputerStep extends Part {
         onsubmit: () => this.go(),
         ref: (node) => {
           this.node = node;
+          startInField(node);
         },
       },
-      stepHead(t('setup.computer'), t('setup.computer.text')),
+      stepHead(t('setup.computer'), t('setup.computer.text'), false),
       h(Field, {
         label: t('setup.computer.name'),
+        about: ABOUT_PAGE,
         value: this.name,
         wrong: this.wrong,
         maxlength: LONGEST_NAME,
@@ -322,12 +327,14 @@ class CodeStep extends Part {
         onsubmit: () => this.go(),
         ref: (node) => {
           this.node = node;
+          startInField(node);
         },
       },
-      stepHead(t('setup.code'), t('setup.code.text')),
-      this.ended && note('warn', t(this.ended === 'refused' ? 'setup.code.refused' : 'setup.code.expired'), t('setup.code.again')),
+      stepHead(t('setup.code'), t('setup.code.text'), false),
+      this.ended && h('div', { id: 'code-ended' }, note('warn', t(this.ended === 'refused' ? 'setup.code.refused' : 'setup.code.expired'), t('setup.code.again'))),
       h(Field, {
         label: t('setup.code.label'),
+        about: this.ended ? 'code-ended' : ABOUT_PAGE,
         className: 'code',
         value: this.code,
         wrong: this.wrong,
@@ -404,9 +411,10 @@ class KeyStep extends Part {
   view({ back }) {
     return h(
       'form',
-      { onsubmit: () => this.go() },
-      stepHead(t('setup.key'), t('setup.key.text')),
+      { onsubmit: () => this.go(), ref: startInField },
+      stepHead(t('setup.key'), t('setup.key.text'), false),
       h(KeyField, {
+        about: ABOUT_PAGE,
         ref: (field) => {
           this.field = field;
         },

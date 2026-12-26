@@ -241,11 +241,13 @@ def test_a_kit_that_works(computers):
     key = computers.program.key
     computers.link("Test a recovery kit").click()
     computers.title("Test a recovery kit")
+    computers.has_focus("Recovery key")
+    expect(computers.field("Recovery key")).to_have_accessible_description(re.compile("^Test a recovery kit Find out whether a kit that you have still works."))
     computers.click("Test it")
     computers.sees("This is still empty.")
     computers.has_focus("Recovery key")
-    computers.field("Recovery key").fill(" ".join(computers.program.kit(key)["groups"]).lower())
-    computers.click("Test it")
+    computers.page.keyboard.type(" ".join(computers.program.kit(key)["groups"]).lower())
+    computers.press("Enter")
     computers.sees("This kit works.", "Put it back in its safe place.")
     assert computers.asked("recovery.test") == {"key": key}
     computers.is_nowhere(key)

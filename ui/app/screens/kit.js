@@ -10,7 +10,7 @@ import { live } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { date, t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { asWrong, button, Field, toFirstWrong, trouble } from '../lib/ui.js';
+import { asWrong, button, Field, startInField, toFirstWrong, trouble } from '../lib/ui.js';
 
 const LONGEST_FILE = 100_000;
 const KEY = /AGE-SECRET-KEY-PQ-1[02-9AC-HJ-NP-Z]{58}/;
@@ -75,11 +75,12 @@ export class KitSteps extends Part {
   check(kit) {
     return h(
       'form',
-      { key: 'check', onsubmit: () => this.prove() },
-      h('h2', { tabindex: -1, focus: true }, t('kit.check')),
-      h('p', null, t('kit.check.text')),
+      { key: 'check', onsubmit: () => this.prove(), ref: startInField },
+      h('h2', { tabindex: -1, id: 'check-title' }, t('kit.check')),
+      h('p', { id: 'check-text' }, t('kit.check.text')),
       h(Field, {
         label: theirs(kit.ask),
+        about: 'check-title check-text',
         className: 'short',
         value: this.typed,
         wrong: this.wrong,
@@ -101,6 +102,7 @@ export class KitSteps extends Part {
     this.typed = '';
     this.wrong = null;
     this.problem = null;
+    window.scrollTo(0, 0);
     this.update();
   }
 
@@ -133,12 +135,12 @@ function keyIn(text) {
   return KEY.exec(letters)?.[0] ?? letters;
 }
 
-/** A field for the key of a kit, by hand or from the saved file. Ask take() for it. */
+/** A field for the key of a kit, by hand or from the saved file. Ask take() for it. `about` see Field. */
 export class KeyField extends Part {
   text = '';
   wrong = null;
 
-  view() {
+  view({ about }) {
     return h(
       'div',
       {
@@ -150,6 +152,7 @@ export class KeyField extends Part {
       h(Field, {
         label: t('kit.key'),
         hint: t('kit.key.hint'),
+        about,
         tag: 'textarea',
         rows: 4,
         class: 'mono',
@@ -160,6 +163,12 @@ export class KeyField extends Part {
         autocapitalize: 'characters',
         spellcheck: 'false',
         oninput: (event) => this.set(event.target.value),
+        // Return ends a line of the key, as on the paper. After the last one it goes on, as in every other field.
+        onkeydown: (event) => {
+          if (event.key !== 'Enter' || !KEY.test(keyIn(this.text))) return;
+          event.preventDefault();
+          event.target.form.requestSubmit();
+        },
       }),
       h(Field, { label: t('kit.open'), type: 'file', accept: '.txt,text/plain', className: 'file', onchange: (event) => this.open(event.target.files[0]) }),
     );

@@ -130,6 +130,17 @@ def test_change_what_it_gets(agents):
     assert agents.asked("agents.connect")["options"] == {**ALL, "extras": False}
 
 
+def test_good_to_know(agents):
+    """What the program says about an agent and about this connection stands there once, not in the preview again."""
+    open_agent(agents, "Hermes")
+    expect(agents.page.locator(".plan > li")).to_have_count(4)
+    notes = agents.page.locator(".note.info")
+    expect(notes).to_have_count(1)
+    expect(notes).to_contain_text("Good to know")
+    expect(notes).to_contain_text("After connecting, close Hermes and start it again.")
+    expect(notes.get_by_text("Test shop was left out: its password is not saved on this computer.")).to_have_count(1)
+
+
 def test_files_that_are_not_up_to_date(agents):
     open_agent(agents, "Hermes")
     expect(agents.page.locator(".plan > li")).to_have_count(4)
