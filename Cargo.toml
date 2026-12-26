@@ -32,7 +32,8 @@ regex = "1.13"
 rpassword = "8.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 ruzstd = "0.9"
-serde = { version = "1", features = ["derive"] }
+saphyr-parser = "0.4.1"
+serde ={ version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.11"
 sha2 = "0.11"
@@ -44,7 +45,8 @@ tiny_http = { version = "0.12", default-features = false }
 toml_edit = { version = "0.25", features = ["serde"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 walkdir = "3.1"
-zeroize = { version = "1.9", features = ["derive"] }
+winsafe = { version = "0.0.29", features = ["kernel"] }
+zeroize ={ version = "1.9", features = ["derive"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -15,6 +15,7 @@ mytopus-core.workspace = true
 jsonc-parser.workspace = true
 rusqlite.workspace = true
 ruzstd.workspace = true
+saphyr-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -24,5 +25,9 @@ time.workspace = true
 toml_edit.workspace = true
 walkdir.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+winsafe.workspace = true
+
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true
