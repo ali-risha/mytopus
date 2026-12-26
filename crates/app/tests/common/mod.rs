@@ -58,6 +58,15 @@ impl Computer {
         }
     }
 
+    /// Close Mytopus and start it again.
+    pub fn restart(&mut self) {
+        let known = Known {
+            connectors: vec![Box::new(Testy)],
+            readers: vec![Box::new(Testy)],
+        };
+        self.app = App::with_agents(self.app.places().clone(), known);
+    }
+
     /// A computer with a new brain.
     pub fn ready(name: &str) -> Self {
         let computer = Self::new();

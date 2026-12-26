@@ -269,11 +269,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     cache-mode: none
-    env:
-      # The Rust that is already there can read the lists of libraries just as well.
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - *code
+
+      # An older Rust can't read all settings of the desktop app.
+      - name: Get Rust
+        run: |
+          version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$version" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
 
       - name: Get cargo-deny
         env:

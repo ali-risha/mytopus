@@ -554,3 +554,60 @@ fn names_that_only_differ_in_case_and_strange_names() {
     assert!(files.contains("personal/facts/same.md") && files.contains("personal/facts/same-2.md"));
     assert!(files.iter().all(|f| f.starts_with("personal/")));
 }
+
+/// The program looks at the folder every few seconds. That should cost next to nothing, but no
+/// change may be missed.
+#[test]
+fn looks_closely_only_after_a_change() {
+    let mut brain = Brain::new();
+    brain.add(Kind::Fact, "Tea", "Green.");
+    let tea = "personal/facts/tea.md";
+    let mut last = folder::Last::default();
+    let mut look = |brain: &mut Brain| {
+        let Brain { store, dir, .. } = brain;
+        folder::sync_again(store, dir, &mut last).unwrap()
+    };
+    let make_old = |brain: &Brain| {
+        for path in brain
+            .files()
+            .iter()
+            .map(String::as_str)
+            .chain(["START-HERE.md"])
+        {
+            let file = fs::File::options().write(true).open(brain.dir.join(path));
+            let hour = std::time::Duration::from_secs(3600);
+            let time = std::time::SystemTime::now() - hour;
+            file.unwrap().set_modified(time).unwrap();
+        }
+    };
+    assert_eq!(look(&mut brain).unwrap().written, 1);
+    // A file that is so new could change once more without looking different.
+    assert_eq!(look(&mut brain), Some(Report::default()));
+    assert_eq!(look(&mut brain), Some(Report::default()));
+    make_old(&brain);
+    assert_eq!(look(&mut brain), Some(Report::default()));
+    assert_eq!(look(&mut brain), None);
+    assert_eq!(look(&mut brain), None);
+
+    brain.write(tea, &brain.read(tea).replace("Green", "Black"));
+    assert_eq!(look(&mut brain).unwrap().taken, 1);
+    assert_eq!(brain.facts()["Tea"], "Black.");
+    make_old(&brain);
+    assert!(look(&mut brain).is_some());
+    assert_eq!(look(&mut brain), None);
+    // Something new in the brain, a new file, a file that is gone.
+    brain.add(Kind::Fact, "Cake", "Lemon.");
+    assert_eq!(look(&mut brain).unwrap().written, 1);
+    make_old(&brain);
+    assert!(look(&mut brain).is_some());
+    assert_eq!(look(&mut brain), None);
+    brain.write("personal/facts/jam.md", "Apricot.");
+    assert_eq!(look(&mut brain).unwrap().taken, 1);
+    look(&mut brain);
+    make_old(&brain);
+    assert!(look(&mut brain).is_some());
+    assert_eq!(look(&mut brain), None);
+    brain.remove("personal/facts/cake.md");
+    assert_eq!(look(&mut brain).unwrap().taken, 1);
+    assert_eq!(brain.facts().len(), 2);
+}

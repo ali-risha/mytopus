@@ -243,7 +243,9 @@ impl Inner {
             status.copied = None;
             status.copy_problem = None;
             status.missing.clear();
+            status.twice.clear();
             status.refused = 0;
+            status.alarms.clear();
             status.no_key = false;
         })?;
         if let Some(old) = config.place_secret {
@@ -295,8 +297,7 @@ impl Inner {
                 status.copied = Some(status.copy_tried);
             }
             status.missing = names(&report.missing);
-            status.twice = names(&report.forked);
-            status.refused = report.refused;
+            status.found(names(&report.forked), report.refused);
             status.no_key = report.no_key;
         })?;
         Ok(true)

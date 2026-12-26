@@ -501,3 +501,48 @@ fn a_removed_computer_can_still_clean_up() {
     assert!(desk.all_of_testy().is_empty());
     assert_eq!(listed(&desk)["connected"], false);
 }
+
+/// The computer goes off after one of two files was written.
+#[test]
+fn a_break_while_files_are_written() {
+    let pc = Computer::ready("Desk");
+    pc.save("fact", "Tea", "Milk first.");
+    pc.write_testy("RULES.md", "My own rule: be kind.\n");
+    let before = pc.all_of_testy();
+    pc.connect(&Computer::all_options());
+    let first_rules = pc.read_testy("RULES.md").unwrap();
+    let record = pc.dir.path().join("home/connections/testy.json");
+
+    // Mytopus notes what it is about to write, before it writes anything.
+    pc.save("fact", "Coffee", "No sugar.");
+    pc.save("skill", "pdf", "---\nname: pdf\n---\nReads PDF files.");
+    let rules = pc.testy("RULES.md");
+    let set_readonly = |on: bool| {
+        let mut permissions = fs::metadata(&rules).unwrap().permissions();
+        permissions.set_readonly(on);
+        fs::set_permissions(&rules, permissions).unwrap();
+    };
+    set_readonly(true);
+    pc.app.work_once();
+    set_readonly(false);
+    assert!(!listed(&pc)["problem"].is_null());
+    assert_eq!(pc.read_testy("skills/pdf/SKILL.md"), None);
+    let noted = fs::read(&record).unwrap();
+
+    pc.save("fact", "Water", "Still.");
+    pc.app.work_once();
+    assert!(pc.read_testy("skills/pdf/SKILL.md").is_some());
+    assert!(pc.read_testy("RULES.md").unwrap().contains("Still."));
+    assert!(!fs::read_to_string(&record).unwrap().contains("doing"));
+
+    // This is how it looks if it only got to the skill.
+    fs::write(&record, noted).unwrap();
+    pc.write_testy("RULES.md", &first_rules);
+    pc.app.work_once();
+    let agent = listed(&pc);
+    assert_eq!(agent["notes"], json!([]), "the skill still counts as ours");
+    assert_eq!(agent["outdated"], false);
+    assert!(pc.read_testy("RULES.md").unwrap().contains("Still."));
+    pc.disconnect_agent(AGENT);
+    assert_eq!(pc.all_of_testy(), before);
+}

@@ -3,7 +3,7 @@
 //! Several Mytopus programs run at the same time, so both files are read again for each use and
 //! only changed while holding a lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Answer, ApiError};
+use crate::worker::Part;
 
 const MAX_FILE: u64 = 16 << 20;
 
@@ -102,6 +103,26 @@ pub struct FileProblem {
     pub message: String,
 }
 
+/// Something in the storage that the person has to know, even if it is gone a minute later.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alarm {
+    /// The computer with this name exists twice.
+    Twice(String),
+    /// There were records that are not from the person's computers.
+    Refused,
+}
+
+impl Alarm {
+    /// The id of its notice.
+    pub fn id(&self) -> String {
+        match self {
+            Self::Twice(name) => format!("twice:{name}"),
+            Self::Refused => "refused".into(),
+        }
+    }
+}
+
 /// `status.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -113,10 +134,12 @@ pub struct Status {
     pub copy_problem: Option<ApiError>,
     /// Names of computers whose changes have not arrived completely.
     pub missing: Vec<String>,
-    /// Names of computers that exist twice.
+    /// Names of computers that existed twice when the storage was last looked at.
     pub twice: Vec<String>,
-    /// Foreign records in the storage, which were ignored.
+    /// Foreign records that were ignored then.
     pub refused: usize,
+    /// Warnings about both. They stay until the person has seen them.
+    pub alarms: BTreeSet<Alarm>,
     /// This computer can't read the newest changes.
     pub no_key: bool,
     pub folder_problem: Option<ApiError>,
@@ -133,6 +156,8 @@ pub struct Status {
     pub history_until: i64,
     /// So many erased things are certainly not in the history.
     pub history_erased: usize,
+    /// Parts of the work in the background in which Mytopus itself made a mistake.
+    pub(crate) broken: BTreeSet<Part>,
 }
 
 trait Kept: Default + PartialEq + Serialize + DeserializeOwned {
@@ -230,6 +255,18 @@ fn starts_with_any_case(folder: &Path, known: &Path) -> bool {
 }
 
 impl Status {
+    /// What was found in the storage. Only what is worse than the last time gives a warning, so
+    /// that one the person has closed does not come back at once.
+    pub fn found(&mut self, twice: Vec<String>, refused: usize) {
+        let new = twice.iter().filter(|name| !self.twice.contains(name));
+        self.alarms.extend(new.cloned().map(Alarm::Twice));
+        if refused > self.refused {
+            self.alarms.insert(Alarm::Refused);
+        }
+        self.twice = twice;
+        self.refused = refused;
+    }
+
     pub fn load(home: &Path) -> Answer<Self> {
         load(home)
     }
@@ -269,6 +306,23 @@ mod tests {
         assert!(config.was_reset && config.language == "ar");
         let aside = std::fs::read_to_string(dir.path().join("config.damaged.json")).unwrap();
         assert_eq!(aside, "{\"theme\": \"dar");
+    }
+
+    #[test]
+    fn warnings_stay_until_they_are_closed() {
+        let mut status = Status::default();
+        status.found(vec!["Desk".into()], 2);
+        status.found(vec![], 0);
+        let ids: Vec<String> = status.alarms.iter().map(Alarm::id).collect();
+        assert_eq!(ids, ["twice:Desk", "refused"]);
+        status.found(vec![], 2);
+        status.alarms.clear();
+        status.found(vec![], 2);
+        assert!(status.alarms.is_empty(), "the person knows that already");
+        status.found(vec![], 3);
+        assert_eq!(status.alarms.len(), 1);
+        let text = serde_json::to_string(&status).unwrap();
+        assert_eq!(serde_json::from_str::<Status>(&text).unwrap(), status);
     }
 
     #[test]

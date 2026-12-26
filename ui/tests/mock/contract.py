@@ -99,7 +99,7 @@ THEME = OneOf("system", "light", "dark")
 STATE = {
     "version": TEXT,
     "os": OneOf("windows", "mac", "linux"),
-    "phase": OneOf("new", "ready", "removed", "locked", "newer"),
+    "phase": OneOf("new", "ready", "removed", "locked", "damaged", "newer"),
     "revision": NUMBER,
     "computer": Maybe({"id": TEXT, "name": TEXT}),
     "waiting": NUMBER,
@@ -111,7 +111,15 @@ STATE = {
         "busy": YES_NO,
         "problem": Maybe(PROBLEM),
     },
-    "notices": [{"id": TEXT, "level": OneOf("info", "warn", "problem"), "message": TEXT, "hint": Maybe(TEXT)}],
+    "notices": [
+        {
+            "id": TEXT,
+            "level": OneOf("info", "warn", "problem"),
+            "message": TEXT,
+            "hint": Maybe(TEXT),
+            "can_close": YES_NO,
+        }
+    ],
 }
 
 VERSION = {
@@ -206,6 +214,7 @@ COMPUTER = {
 # method: (request, answer)
 METHODS = {
     "state": ({}, STATE),
+    "notices.close": ({"id": TEXT}, {}),
     "setup.look": (
         {},
         {
@@ -216,9 +225,15 @@ METHODS = {
             "places": [SUGGESTION],
         },
     ),
-    "setup.create": ({"computer_name": TEXT}, {"kit": KIT}),
-    "setup.recover": ({"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT}, {}),
-    "setup.join_start": ({"code": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT}, {}),
+    "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO)}, {"kit": KIT}),
+    "setup.recover": (
+        {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},
+        {},
+    ),
+    "setup.join_start": (
+        {"code": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},
+        {},
+    ),
     "setup.join_status": ({}, {"state": OneOf("waiting", "ready", "refused", "expired")}),
     "items.list": (
         {
@@ -309,13 +324,15 @@ METHODS = {
                     "path": TEXT,
                     "known": YES_NO,
                     "problem": Maybe(TEXT),
+                    "reasons": [TEXT],
+                    "files": [TEXT],
                 }
             ]
         },
     ),
     "agents.bring_in": (
         {"id": TEXT, "area": TEXT, "keys": [TEXT]},
-        {"saved": NUMBER, "skipped": [{"title": TEXT, "why": TEXT}]},
+        {"saved": NUMBER, "waiting": NUMBER, "skipped": [{"title": TEXT, "why": TEXT}]},
     ),
     "agents.other": ({"name": TEXT}, {"id": TEXT, "text": TEXT}),
     "agents.forget": ({"id": TEXT}, {}),

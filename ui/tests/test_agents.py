@@ -213,7 +213,7 @@ def test_what_was_left_out(agents):
     agents.program.known["codex"] = [
         {"key": "a", "kind": "fact", "title": "Shop", "preview": "Text", "path": "C:\\notes.md", "known": False, "problem": None},
     ]
-    agents.program.do_agents_bring_in = lambda id, area, keys: {"saved": 0, "skipped": [{"title": "Shop", "why": "There is a password in it."}]}
+    agents.program.do_agents_bring_in = lambda id, area, keys: {"saved": 0, "waiting": 0, "skipped": [{"title": "Shop", "why": "There is a password in it."}]}
     open_agent(agents, "Codex")
     agents.click("Look for it")
     agents.click("Bring in one entry")

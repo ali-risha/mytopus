@@ -350,8 +350,8 @@ def hostile():
     program.add_chat("agent-0", "Agent", "Two thousand messages", [("person", f"Message {n}") for n in range(2000)] + [("agent", TEN_THOUSAND_LINES)], started=ago(30 * MINUTE))
 
     program.notices = [
-        {"id": "n1", "level": "warn", "message": PICTURE, "hint": SCRIPT},
-        {"id": "n2", "level": "info", "message": LONG_WORD, "hint": None},
+        {"id": "n1", "level": "warn", "message": PICTURE, "hint": SCRIPT, "can_close": False},
+        {"id": "n2", "level": "info", "message": LONG_WORD, "hint": None, "can_close": False},
     ]
     program.suggestions = [{"label": title, "place": {"type": "folder", "path": f"C:\\{title}"}, "has_brain": n % 2 == 0} for n, title in enumerate(TITLES)]
     program.place, program.place_label = program.suggestions[0]["place"], PICTURE
