@@ -161,6 +161,7 @@ export function note(level, message, hint, actions) {
 export function wordsFor(error) {
   if (error?.code === 'gone') return { message: t('error.gone'), hint: t('error.gone.hint') };
   if (error?.code === 'closed') return { message: t('error.closed'), hint: t('error.closed.hint') };
+  if (error?.code === 'over') return { message: t('error.over'), hint: t('error.over.hint') };
   if (error?.code && error.message) return { message: theirs(error.message), hint: error.hint && theirs(error.hint) };
   return { message: t('error.unknown'), hint: t('error.unknown.hint') };
 }

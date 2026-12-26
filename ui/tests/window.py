@@ -240,8 +240,8 @@ class App:
     # ---- what the program got ----
 
     def expects(self, *methods):
-        """Errors of these methods are part of the test. Two more words: "refused" for requests without the right password,
-        and "places" for foreign texts that look like a text of ours without its value.
+        """Errors of these methods are part of the test. Two more words: "refused" for requests without the right proof, and
+        "places" for foreign texts that look like a text of ours without its value.
         """
         self.expected.update(methods)
 

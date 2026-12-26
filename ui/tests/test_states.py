@@ -35,6 +35,7 @@ def test_the_program_is_closed_for_a_while(app):
 
 
 def test_an_action_without_an_answer(app):
+    expect(app.button("Undo: Short answers")).to_be_visible()
     app.silence()
     app.click("Undo: Short answers")
     app.news("Mytopus does not answer.")
@@ -87,6 +88,7 @@ def test_it_is_locked_while_somebody_uses_it(app):
     app.look()
     app.title("Mytopus can’t open your brain right now")
     expect(app.dialog).to_have_count(0)
+    app.has_focus("Mytopus can’t open your brain right now")  # so a screen reader reads it
     app.program.phase = "ready"
     app.look()
     app.title("Computers and recovery")

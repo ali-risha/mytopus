@@ -15,20 +15,13 @@ SCREENS = ["home", "memory", "waiting", "tasks", "chats", "agents", "areas", "co
 SKILL = "---\nname: tidy\ndescription: Tidies up.\n---\nSort by date.\n"
 
 
-class Address:
-    def __init__(self, computer):
-        self.origin = computer.page.rstrip("/")
-        self.address = f"{computer.page}#token={computer.headers['X-Mytopus-Token']}"
-
-
 class Screens(App):
     """A browser window on a real program that has a home of its own. `files` are there before the first start."""
 
     def __init__(self, browser, folder, files):
-        self.computer = Computer(folder)
+        self.computer = self.server = Computer(folder)
         for name, text in files.items():
             self.computer.write(name, text)
-        self.server = Address(self.computer)
         self.console, self.errors, self.outside, self.questions = [], [], [], []
         self.context = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-GB")
         self.context.set_default_timeout(30_000)
@@ -41,8 +34,7 @@ class Screens(App):
 
     def close(self):
         self.context.close()
-        self.computer.process.kill()
-        self.computer.process.wait()
+        self.computer.stop()
 
     def check(self):
         assert self.errors == []

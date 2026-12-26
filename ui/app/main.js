@@ -16,6 +16,8 @@ import { Stopped } from './screens/stopped.js';
 class App extends Part {
   /** The set-up goes on until its last step, also after the program says that it is ready. */
   settingUp = null;
+  /** This page has shown the finished app. */
+  wasReady = false;
   known = '';
 
   opened() {
@@ -23,7 +25,7 @@ class App extends Part {
     whenLanguageChanges(() => this.update());
     startRouter(() => {
       closeAllDialogs();
-      // Maybe it works again. An address with a new password comes this way too.
+      // Maybe it works again. A new address that is opened in this page comes this way too.
       if (live.error) look();
       if (this.shell?.isOpen) this.shell.arrived();
     });
@@ -31,12 +33,14 @@ class App extends Part {
   }
 
   async changed() {
+    if (live.state?.phase === 'ready' && !this.settingUp) this.wasReady = true;
     const now = JSON.stringify([live.state, live.error?.code]);
     if (now === this.known) return;
     this.known = now;
     // What a dialog asks makes no sense any more when the brain behind it can't be opened.
-    if (live.state && live.state.phase !== 'ready') closeAllDialogs();
-    if (live.state?.phase === 'new') this.settingUp ??= 'start';
+    if (live.error?.code === 'over' || (live.state && live.state.phase !== 'ready')) closeAllDialogs();
+    // A page that was ready never asks for the recovery key all of a sudden. That is what a trick would look like.
+    if (live.state?.phase === 'new' && !this.wasReady) this.settingUp ??= 'start';
     // Before the set-up, the program can't know the language of the person. The browser does.
     if (live.state && live.state.phase !== 'new' && !this.hasSettings && !this.settingUp) await this.takeSettings();
     this.update();
@@ -53,6 +57,7 @@ class App extends Part {
 
   view() {
     const { state, error } = live;
+    if (error?.code === 'over') return h(Stopped, { key: 'over', error });
     if (!state) return error ? h(Stopped, { error }) : h(Starting);
     if (this.settingUp) return h(Setup, { first: this.settingUp, done: () => this.finish() });
     if (state.phase !== 'ready') return h(Stopped, { key: state.phase, phase: state.phase, addAgain: () => this.addAgain() });

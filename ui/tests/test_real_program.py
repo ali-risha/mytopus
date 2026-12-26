@@ -11,14 +11,13 @@ import random
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from mock.contract import ERROR_CODES, METHODS, check_answer, check_request
+from mock.proof import Caller
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "try_the_screens.exe" if os.name == "nt" else "try_the_screens"
@@ -38,25 +37,32 @@ class Refused(Exception):
 class Computer:
     """One running program with a home of its own."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, **variables):
         self.folder = folder
-        self.process = subprocess.Popen([PROGRAM, folder], stdout=subprocess.PIPE, text=True)
-        self.page, password = self.process.stdout.readline().strip().split("#token=")
-        self.headers = {"Content-Type": "application/json", "X-Mytopus-Token": password}
+        pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True}
+        self.process = subprocess.Popen([PROGRAM, folder], env={**os.environ, **variables}, **pipes)
+        self.caller = Caller(self.process.stdout.readline().strip())
+        self.origin = self.caller.origin
+
+    @property
+    def address(self):
+        """What a browser can open. A new one each time, and it works once."""
+        self.process.stdin.write("\n")
+        self.process.stdin.flush()
+        return self.process.stdout.readline().strip()
+
+    def stop(self):
+        self.process.kill()
+        self.process.communicate()
 
     def ask(self, method, **params):
         assert check_request(method, params) == []
         used.add(method)
-        body = json.dumps(params).encode()
-        request = urllib.request.Request(f"{self.page}api/{method}", body, self.headers)
-        try:
-            with urllib.request.urlopen(request, timeout=60) as reply:
-                answer = json.load(reply)
-        except urllib.error.HTTPError as error:
-            problem = json.load(error)
-            assert set(problem) == {"code", "message", "hint"}
-            assert problem["code"] in ERROR_CODES
-            raise Refused(problem) from None
+        works, answer = self.caller.call(method, params)
+        if not works:
+            assert set(answer) == {"code", "message", "hint"}
+            assert answer["code"] in ERROR_CODES
+            raise Refused(answer)
         assert check_answer(method, answer) == []
         return answer
 
@@ -89,8 +95,7 @@ def start(tmp_path):
 
     yield one
     for computer in started:
-        computer.process.kill()
-        computer.process.wait()
+        computer.stop()
 
 
 def test_everyday_things(start):
@@ -304,8 +309,7 @@ def test_chats(start):
     assert desk.refused("chats.get", id=one) == "not_found"
     assert desk.ask("chats.bring_in") == {"added": 0}  # what was erased never comes back
     assert (desk.folder / "user" / ".claude" / "projects" / "bakery" / f"{chat}.jsonl").is_file()
-    desk.process.kill()  # it keeps some of its files locked
-    desk.process.wait()
+    desk.stop()  # it keeps some of its files locked
     for file in (desk.folder / "home").rglob("*"):
         assert not file.is_file() or token.encode() not in file.read_bytes()
 
@@ -379,8 +383,7 @@ def test_two_programs_with_the_same_brain(start):
     facts = one.folder / "user" / "Mytopus" / "personal" / "facts"
     one.until(lambda: len(list(facts.glob("*.md"))) == 50, "every fact has its file")
     # The one that does the work in the background ends. The other one goes on with it.
-    one.process.kill()
-    one.process.wait()
+    one.stop()
     two.ask("items.save", kind="fact", area="personal", title="Later", text="Something.")
     two.until(lambda: (facts / "later.md").is_file(), "the other program goes on")
 

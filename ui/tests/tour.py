@@ -94,6 +94,26 @@ def is_closed(app):
     app.sees("Mytopus does not answer.")
 
 
+def is_over(app):
+    """The program has ended, and something else answers in its place."""
+    app.expects("refused")
+    app.server.keys.clear()
+    app.look()
+    app.title("Mytopus is not running any more.")
+
+
+def is_not_connected(app):
+    app.page.evaluate("sessionStorage.clear()")
+    app.page.goto(app.server.origin)
+    app.title("This page is not connected to Mytopus.")
+
+
+def has_lost_its_folder(app):
+    app.program.phase = "new"
+    app.look()
+    app.title("Please open Mytopus again")
+
+
 @dataclass(frozen=True)
 class Stop:
     name: str
@@ -199,4 +219,7 @@ TOUR = [
     Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),
     Stop("newer", prepare=phase("newer")),
     Stop("closed", "#/memory", (sees("20 entries"), is_closed)),
+    Stop("closed for good", steps=(is_over,)),
+    Stop("not connected", steps=(is_not_connected,)),
+    Stop("no memory any more", steps=(title("4 things wait for your OK"), has_lost_its_folder)),
 ]

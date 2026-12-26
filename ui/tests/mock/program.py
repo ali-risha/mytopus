@@ -125,7 +125,6 @@ class Program:
     def __init__(self):
         self.lock = threading.RLock()
         self.dice = random.Random()
-        self.token = base64.urlsafe_b64encode(self.dice.randbytes(24)).decode().rstrip("=")
         self.calls = []  # every request: (method, params)
         self.complaints = []  # what was not as in the contract
         self.problems = []  # every error that was answered: (method, code)

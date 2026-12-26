@@ -153,8 +153,11 @@ export default {
   // ---- when something does not work ----
   'error.gone': 'Mytopus does not answer.',
   'error.gone.hint': 'It may be closed, or it is just starting again. Nothing is lost.',
-  'error.closed': 'This page is not connected to Mytopus any more.',
-  'error.closed.hint': 'Close this page and open Mytopus again. Nothing is lost.',
+  'error.closed': 'This page is not connected to Mytopus.',
+  'error.closed.hint':
+    'Its address works only once, and only for two minutes. Press Enter in the window where you started Mytopus, and you get a new one. Nothing is lost.',
+  'error.over': 'Mytopus is not running any more.',
+  'error.over.hint': 'Close this page and open Mytopus again. What you saved is still there.',
   'error.unknown': 'That did not work.',
   'error.unknown.hint': 'Try it again. If it happens again, close Mytopus and open it again.',
   'broken': 'This page has stopped working',
@@ -177,6 +180,9 @@ export default {
   'stopped.newer': 'This computer needs a newer Mytopus',
   'stopped.newer.text': 'Another one of your computers already has it, and this one can’t read everything from there. Nothing is lost.',
   'stopped.newer.hint': 'Install the newest version here, then try again.',
+  'stopped.new': 'Please open Mytopus again',
+  'stopped.new.text': 'Right now, Mytopus can’t find your memory on this computer. Maybe its folder was moved or deleted.',
+  'stopped.new.hint': 'Put the folder back if you can. Then close Mytopus and open it again.',
 
   // ---- the state of the copy, below the list of screens ----
   'water.fine': 'Up to date',

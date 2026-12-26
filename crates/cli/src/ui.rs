@@ -2,16 +2,16 @@
 
 use std::ffi::OsStr;
 use std::io::{self, IsTerminal};
-use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use mytopus_app::{Answer, ApiError, App, Code};
 use mytopus_core::files;
 
-use crate::page::Page;
+use crate::page::{Browser, Page};
 
 /// What agents set for the commands that they run. Terminals of people don't have them.
 const AGENTS: [&str; 6] = [
@@ -42,28 +42,62 @@ pub fn run(app: App, open_browser: bool) -> Answer<ExitCode> {
             "Agents can't do that for you, because this is where you decide what they may do.",
         ));
     }
-    let failed = |_| ApiError::new(Code::Internal, "The page can't be opened on this computer.");
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(failed)?;
-    let port = listener.local_addr().map_err(failed)?.port();
-    let home = app.places().home.clone();
-    let page = Arc::new(Page::new(app));
-    page.app().start_working();
-    let address = page.address(port);
-    if open_browser && open(&address, &home).is_ok() {
-        println!("Mytopus opens in your browser. If it doesn't, open this address:");
+    // From inside of WSL, the browser is the one of Windows.
+    let is_here = open_browser && std::env::var_os("WSL_DISTRO_NAME").is_none();
+    let browser = if is_here {
+        Browser::Here
     } else {
-        println!("Open this address in your browser:");
-    }
-    println!("\n  {address}\n");
-    println!("Whoever has this address can see and change everything, so don't share it.");
+        Browser::Elsewhere
+    };
+    let home = app.places().home.clone();
+    let failed = |_| ApiError::new(Code::Internal, "The page can't be opened on this computer.");
+    let page = Arc::new(Page::open(app, browser).map_err(failed)?);
+    page.app().start_working();
+    let server = page.clone();
+    let serving = thread::spawn(move || server.serve());
     if !open_browser {
-        println!(
-            "From another computer, first run there: ssh -L {port}:127.0.0.1:{port} <this computer>"
-        );
+        let port = page.port;
+        println!("To open Mytopus from another computer, first run this there:");
+        // Somebody else could listen at this port there. Then it is better that nothing works.
+        let careful = "-o ExitOnForwardFailure=yes";
+        println!("\n  ssh {careful} -L {port}:127.0.0.1:{port} <this computer>\n");
     }
-    println!("Leave this window open while you use Mytopus. Ctrl+C ends it.");
-    page.serve(&listener);
+    let open_browser = open_browser && knows_names_below_localhost();
+    loop {
+        let address = page.address();
+        if open_browser && open(&address, &home).is_ok() {
+            println!("Mytopus opens in your browser. If it doesn't, open this address:");
+        } else {
+            println!("Open this address in your browser. Safari needs macOS 26 or newer for it:");
+        }
+        println!("\n  {address}\n");
+        println!("It works once, and only for two minutes. Press Enter here for a new one.");
+        println!("Leave this window open while you use Mytopus. Ctrl+C ends it.");
+        if !matches!(io::stdin().read_line(&mut String::new()), Ok(1..)) {
+            break;
+        }
+    }
+    // Nobody can press a key here any more, but the page still works.
+    let _ = serving.join();
     Ok(ExitCode::SUCCESS)
+}
+
+/// Before macOS 26, Safari asks the network for names below `localhost`. Mostly it finds nothing.
+/// But somebody there could answer with a page of their own, and that would get the code in the
+/// address. So the person has to choose another browser, all others know these names by themselves.
+fn knows_names_below_localhost() -> bool {
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
+    let version = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output();
+    version.is_ok_and(|output| is_new_enough(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn is_new_enough(macos: &str) -> bool {
+    let first = macos.trim().split('.').next().unwrap_or_default();
+    first.parse::<u32>().is_ok_and(|number| number >= 26)
 }
 
 fn start(program: &str, args: &[&OsStr]) -> io::Result<()> {
@@ -88,8 +122,8 @@ fn open(address: &str, home: &Path) -> io::Result<()> {
         "xdg-open"
     };
     let started = start(program, &[file.as_os_str()]);
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(60));
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(60));
         let _ = files::remove(&file);
     });
     started
@@ -118,7 +152,22 @@ mod tests {
 
     #[test]
     fn the_file_for_the_browser_leads_to_the_address() {
-        let text = redirect("http://127.0.0.1:1/#token=ab12");
-        assert_eq!(text.matches("http://127.0.0.1:1/#token=ab12").count(), 2);
+        let text = redirect("http://127.4.5.6:1/#code=ab12");
+        assert_eq!(text.matches("http://127.4.5.6:1/#code=ab12").count(), 2);
+    }
+
+    #[test]
+    fn safari_needs_a_new_macos() {
+        for (version, is_fine) in [
+            ("26.0\n", true),
+            ("27.2.1\n", true),
+            ("26\n", true),
+            ("15.7.1\n", false),
+            ("10.16\n", false),
+            ("", false),
+            ("x.y\n", false),
+        ] {
+            assert_eq!(is_new_enough(version), is_fine, "{version}");
+        }
     }
 }

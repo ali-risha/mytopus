@@ -1710,11 +1710,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
+ "hmac 0.13.0",
  "mytopus-agents",
  "mytopus-app",
  "mytopus-core",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "ureq",
  "win32job",
