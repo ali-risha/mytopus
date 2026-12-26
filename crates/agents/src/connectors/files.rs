@@ -33,6 +33,13 @@ pub(crate) fn hash(data: &[u8]) -> String {
         .collect()
 }
 
+/// The path of a file inside of a folder. `name` is a checked name with forward slashes.
+pub(crate) fn below(folder: &Path, name: &str) -> PathBuf {
+    let mut path = folder.to_owned();
+    path.extend(name.split('/'));
+    path
+}
+
 /// What is at `path`, without following a link. `None` if nothing is there.
 pub(crate) fn look(path: &Path) -> Result<Option<Metadata>, AgentError> {
     match fs::symlink_metadata(path) {

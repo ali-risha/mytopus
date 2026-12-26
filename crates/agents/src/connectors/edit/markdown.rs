@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use super::{Edit, append_block, line_end, splice, take_block};
 
-const START: &str = "<!-- mytopus:start";
+/// How our part starts, whatever comes after it in the same line.
+pub(crate) const START: &str = "<!-- mytopus:start";
 const START_LINE: &str = "<!-- mytopus:start (Mytopus keeps this part up to date. Changes in here \
                           are replaced, changes outside stay.) -->";
 const END_LINE: &str = "<!-- mytopus:end -->";
