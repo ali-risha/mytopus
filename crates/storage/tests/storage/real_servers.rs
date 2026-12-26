@@ -139,7 +139,7 @@ fn s3_of_rclone() {
     assert!(error.to_string().contains("no bucket called"), "{error}");
 }
 
-/// A server of rclone that lets in whoever has the key file `my key`.
+/// A server of rclone that lets in whoever has the key file `my key`, or can open `locked key`.
 struct Ssh {
     rclone: Rclone,
 }
@@ -148,10 +148,14 @@ impl Ssh {
     fn serve() -> Option<Ssh> {
         let rclone = Rclone::serve("sftp", |dir, command| {
             for name in ["server's key", "my key", "other key"] {
-                make_key(&dir.join(name));
+                make_key(&dir.join(name), "");
             }
+            make_key(&dir.join("locked key"), &password());
+            let public = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+            let let_in = public("my key.pub") + &public("locked key.pub");
+            fs::write(dir.join("let in"), let_in).unwrap();
             command.arg("--key").arg(dir.join("server's key"));
-            command.arg("--authorized-keys").arg(dir.join("my key.pub"));
+            command.arg("--authorized-keys").arg(dir.join("let in"));
         })?;
         Some(Ssh { rclone })
     }
@@ -183,10 +187,11 @@ impl Ssh {
     }
 }
 
-/// A new key without a password. Its public half gets the ending `.pub`.
-fn make_key(path: &Path) {
+/// A new key. Its public half gets the ending `.pub`. An empty password means none.
+fn make_key(path: &Path, password: &str) {
     let status = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-C", "invented", "-f"])
+        .args(["-q", "-t", "ed25519", "-C", "invented", "-N", password])
+        .arg("-f")
         .arg(path)
         .stdin(Stdio::null())
         .status()
@@ -216,6 +221,8 @@ fn sftp_of_rclone() {
     for (key, words) in [
         ("other key", "did not accept the key"),
         ("my key.pub", "without .pub"),
+        // Nobody would see the question for its password.
+        ("locked key", "ssh-add"),
     ] {
         let error = check(&*server.open(port, key)).unwrap_err();
         assert!(matches!(error, RemoteError::Denied(_)), "{error}");
@@ -242,15 +249,20 @@ fn relay(server: u16, cuts: Arc<Mutex<Vec<u64>>>) -> u16 {
         for client in listener.incoming() {
             let client = client.unwrap();
             let server = TcpStream::connect(("127.0.0.1", server)).unwrap();
-            let max = cuts.lock().unwrap().pop().unwrap_or(u64::MAX);
             let (mut answers, mut back) =
                 (server.try_clone().unwrap(), client.try_clone().unwrap());
             thread::spawn(move || {
                 let _ = io::copy(&mut answers, &mut back);
                 let _ = back.shutdown(Shutdown::Both);
             });
+            let cuts = cuts.clone();
             thread::spawn(move || {
-                let _ = io::copy(&mut (&client).take(max), &mut &server);
+                // Somebody who only looks whether the server is there sends nothing, and does not
+                // count.
+                if client.peek(&mut [0]).is_ok_and(|count| count > 0) {
+                    let max = cuts.lock().unwrap().pop().unwrap_or(u64::MAX);
+                    let _ = io::copy(&mut (&client).take(max), &mut &server);
+                }
                 let _ = client.shutdown(Shutdown::Both);
                 let _ = server.shutdown(Shutdown::Both);
             });

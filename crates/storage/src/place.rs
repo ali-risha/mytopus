@@ -71,7 +71,7 @@ fn usual_ssh_port() -> u16 {
 }
 
 /// Get a place ready for use. Only checks the settings and does not connect yet; use
-/// [`check`](crate::check) to try the connection.
+/// [`check`](crate::check()) to try the connection.
 ///
 /// `secret` is the password or secret key. `state_dir` is a private folder of this computer in
 /// which Mytopus may keep files of its own. Only SFTP needs it: for the confirmed keys of servers,

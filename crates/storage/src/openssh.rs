@@ -155,7 +155,8 @@ impl HostKey {
                 let no_ssh = || {
                     Trouble::passing(RemoteError::Other(format!(
                         "{} answers, but not like an SSH server. Please check the address and \
-                         the port",
+                         the port. If they are right, the SSH programs of this computer may be \
+                         too old, so please install its updates",
                         server.name()
                     )))
                 };

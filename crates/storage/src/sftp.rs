@@ -1,10 +1,10 @@
 //! The copy on a server that is reached through SFTP, the file access of SSH. Nearly every Linux
 //! server, most network drives and many hosting providers offer it.
 //!
-//! The work is done by the program `sftp`, see [`openssh`](crate::openssh). Every step is one
-//! call with a short list of commands. The program talks to people, not to other programs, so as
-//! little as possible is read from its words: the lists of files, which command was the last one,
-//! and a few well-known words that help to explain an error.
+//! The work is done by the program `sftp`, see [`openssh`]. Every step is one call with a short
+//! list of commands. The program talks to people, not to other programs, so as little as possible
+//! is read from its words: the lists of files, which command was the last one, and a few
+//! well-known words that help to explain an error.
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
