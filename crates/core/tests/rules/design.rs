@@ -97,6 +97,32 @@ fn a_removal_that_somebody_had_not_heard_of() {
     example.expect("H K0 X", "");
 }
 
+/// H has added F, and F has added G. X shuts out H, and so the others, but is out itself. Nobody may
+/// be out without a reason, or the person would see somebody who seems to belong and gets nothing.
+#[test]
+fn whoever_is_out_has_a_reason_over_several_steps() {
+    let mut example = Example::new();
+    let f = example.somebody("F", false);
+    example.act(H, What::Add(f));
+    let g = example.somebody("G", false);
+    example.act(f, What::Add(g));
+    example.act(A, example.removal(X));
+    let cut = example.act_blindly(X, What::Remove(H, 0));
+    example.expect("A K0", "F G H");
+    let real = example.membership();
+    let id = |number: usize| &example.history.signers[number].id;
+    for who in [H, f, g] {
+        let [reason] = &real.members[id(who)].out[..] else {
+            panic!("there is one reason");
+        };
+        assert_eq!(&reason.who, id(H));
+        assert_eq!(reason.by.by, *id(X));
+        let change = &example.history.changes[cut].entry.id;
+        assert_eq!(reason.by.change.as_ref(), Some(change));
+        assert!(!reason.by.counts && reason.by_is_out);
+    }
+}
+
 #[test]
 fn a_removal_with_a_kit_takes_back_what_it_hits() {
     let mut example = Example::new();
