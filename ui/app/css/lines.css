@@ -70,7 +70,7 @@
   background: none;
 }
 
-.lines .skip,
+.lines .same-rest,
 .lines .gap {
   padding-block: var(--s1);
   color: var(--muted);
@@ -78,7 +78,7 @@
   font-size: var(--text-s);
 }
 
-.lines.has-signs .skip {
+.lines.has-signs .same-rest {
   display: block;
   padding-inline: 1.75rem var(--s3);
 }

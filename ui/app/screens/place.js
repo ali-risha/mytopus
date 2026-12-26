@@ -97,12 +97,7 @@ export class PlacePicker extends Part {
         },
       },
       h('legend', null, legend),
-      places.map((one, index) =>
-        this.option(index, theirs(one.label), [
-          theirs(one.place.type === FOLDER ? one.place.path : one.label, 'span', { class: 'path' }),
-          one.has_brain && h('span', { class: 'flag calm' }, t('place.has_brain')),
-        ]),
-      ),
+      places.map((one, index) => this.option(index, theirs(one.label), this.found(one))),
       wants !== 'brain' && this.option(NOWHERE, t('place.nowhere'), t('place.nowhere.hint')),
       this.option(FOLDER, t('place.folder'), t(wants === 'brain' ? 'place.folder.brain' : 'place.folder.hint'), this.chosen === FOLDER && this.folder()),
       h(Fold, {
@@ -116,6 +111,16 @@ export class PlacePicker extends Part {
             [...SERVERS].map(([type, server]) => this.option(type, t(server.label), t(server.hint), this.chosen === type && this.server(type, server))),
           ),
       }),
+    );
+  }
+
+  /** What is known about a drive that was found. */
+  found({ label, place, has_brain: hasBrain }) {
+    return h(
+      'span',
+      { class: 'meta' },
+      theirs(place.type === FOLDER ? place.path : label, 'span', { class: 'path' }),
+      hasBrain && h('span', { class: 'flag calm' }, t('place.has_brain')),
     );
   }
 

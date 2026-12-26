@@ -48,7 +48,7 @@ const SAME = ['same', '', null];
 const SIGNS = new Map([
   ['+', ['add', '+', 'lines.new']],
   ['-', ['gone', '−', 'lines.gone']],
-  ['…', ['skip', '', null]],
+  ['…', ['same-rest', '', null]],
 ]);
 
 /** One text or the changes in one file. `onall` is called when the person has opened everything that was left out. */

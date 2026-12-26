@@ -227,7 +227,7 @@ class NewKit extends Part {
     const isFirst = !live.state.kit_saved;
     return h(
       'div',
-      { class: 'stack' },
+      { class: 'stack kit-page' },
       h('h1', { tabindex: -1, focus: justArrived() }, t('kit.new')),
       this.kit
         ? h(KitSteps, { kit: this.kit, done: () => this.finish() })

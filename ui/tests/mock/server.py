@@ -54,6 +54,9 @@ class Handler(BaseHTTPRequestHandler):
         if size > MAX_REQUEST:
             return self.answer_json(413, {"code": "too_large", "message": "This is too large.", "hint": None})
         body = self.rfile.read(size)
+        if self.server.is_silent:
+            self.close_connection = True
+            return None
         program = self.server.program
         if not hmac.compare_digest(self.headers.get("X-Mytopus-Token", ""), program.token):
             return self.answer_json(403, {"code": "not_allowed", "message": "This page may not do that.", "hint": None})
@@ -77,6 +80,7 @@ class Server(ThreadingHTTPServer):
         self.program = program
         self.policy = POLICY
         self.extra = {}  # further files for tests: path to text
+        self.is_silent = False  # True: the program answers nothing any more, as if it was closed
 
     @property
     def origin(self):

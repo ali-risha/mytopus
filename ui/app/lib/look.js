@@ -3,9 +3,10 @@
 import { languageNow, useLanguage } from './text.js';
 import { LANGUAGES } from '../strings/languages.js';
 
+// Only for the screen. On paper it is always black on white.
 const DARK = new Map([
-  ['system', '(prefers-color-scheme: dark)'],
-  ['dark', 'all'],
+  ['system', 'screen and (prefers-color-scheme: dark)'],
+  ['dark', 'screen'],
   ['light', 'not all'],
 ]);
 

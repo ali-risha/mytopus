@@ -257,7 +257,7 @@
 @container window (min-width: 43rem) {
   .app {
     display: grid;
-    grid-template-columns: 14.5rem minmax(0, 1fr);
+    grid-template-columns: 16rem minmax(0, 1fr);
   }
 
   .topbar {
@@ -278,7 +278,8 @@
 
   .side .brand {
     display: flex;
-    padding: var(--s4) var(--s4) var(--s1) var(--s5);
+    padding-block: var(--s4) var(--s1);
+    padding-inline: var(--s5) var(--s4);
   }
 
   .app[data-menu='open'] .content {
@@ -404,17 +405,36 @@
   }
 
   .content.is-split > .screen {
+    display: flex;
+    flex-direction: column;
     grid-row: 2;
-    grid-template-rows: auto minmax(0, 1fr);
     min-block-size: 0;
     padding-block-end: 0;
   }
 
+  .has-split > .nothing {
+    overflow-y: auto;
+  }
+
   .split {
     display: grid;
+    flex: 1;
     grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
     gap: var(--s5);
     min-block-size: 0;
+  }
+
+  /* What is shown beside the list is marked in it. */
+  .row.is-open {
+    background: var(--action-soft);
+  }
+
+  .row.is-open::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    border-inline-start: 0.25rem solid var(--action);
+    content: '';
   }
 
   .has-split:not([data-open]) .split-detail,
