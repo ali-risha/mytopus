@@ -18,9 +18,14 @@ path = "src/main.rs"
 mytopus-agents.workspace = true
 mytopus-app.workspace = true
 mytopus-core.workspace = true
+base64.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2.1"
 
 [dev-dependencies]
 tempfile.workspace = true
