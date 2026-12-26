@@ -121,8 +121,22 @@ def general():
     return one
 
 
-def found(key, kind, title, preview, path, known=False, problem=None):
-    return {"key": key, "kind": kind, "title": title, "preview": preview, "path": path, "known": known, "problem": problem}
+def found(key, kind, title, preview, path, known=False, problem=None, reasons=(), files=()):
+    """Something that an agent already knows."""
+    return {"key": key, "kind": kind, "title": title, "preview": preview, "path": path, "known": known, "problem": problem, "reasons": list(reasons), "files": list(files)}
+
+
+def odd_skill(key, home):
+    """A skill with something in it that a person should look at first."""
+    return found(
+        key,
+        "skill",
+        "Tidy up photos",
+        "Sorts the pictures of a folder by month.",
+        f"{home}\\skills\\tidy-up-photos",
+        reasons=["get-tools.sh: This text downloads a program from the internet and starts it."],
+        files=["get-tools.sh", "months.md"],
+    )
 
 
 def empty():
@@ -151,6 +165,7 @@ def new():
             found("b", "fact", "Sam bakes on Sundays", "Sunday is baking day. No meetings then.", "C:\\Users\\sam\\.claude\\notes\\sam.md"),
             found("c", "skill", "Check a page", "Checks whether everyone can use a web page.", "C:\\Users\\sam\\.claude\\skills\\check-a-page"),
             found("d", "fact", "Login for the shop", "", "C:\\Users\\sam\\.claude\\notes\\shop.md", problem="There is a password in it, so it stays where it is."),
+            odd_skill("f", "C:\\Users\\sam\\.claude"),
         ],
         "codex": [
             found("e", "fact", "The website uses pnpm", "Use pnpm, not npm.", "C:\\Users\\sam\\.codex\\memory.md"),
@@ -190,6 +205,7 @@ def friendly():
         "antigravity": [
             found("a", "fact", "Holidays in August", "The bakery is closed for two weeks in August.", "C:\\Users\\sam\\.antigravity\\notes.md"),
             found("b", "instruction", "Ask before deleting files", "Ask me before you delete a file.", "C:\\Users\\sam\\.antigravity\\RULES.md", known=True),
+            odd_skill("c", "C:\\Users\\sam\\.antigravity"),
         ]
     }
     program.suggestions = drives()
@@ -311,7 +327,10 @@ def hostile():
     program.agents += [program.new_other(f"other-{n}", title, last_used=None if n % 2 else ago(n * DAY)) for n, title in enumerate(TITLES)]
     program.secrets = [{"name": title, "tools": TITLES[: n % 4], "value": None if n % 2 else SCRIPT} for n, title in enumerate(TITLES)]
     program.known = {
-        "agent-0": [found(f"k{n}", "fact", title, title, f"C:\\{title}", problem=PICTURE if n % 6 == 5 else None) for n, title in enumerate(TITLES)]
+        "agent-0": [
+            found(f"k{n}", "skill", title, title, f"C:\\{title}", problem=PICTURE if n % 6 == 5 else None, reasons=[title, PICTURE] if n % 2 else [], files=TITLES[: n % 4] + TITLES * (n % 5 == 4))
+            for n, title in enumerate(TITLES)
+        ]
     }
     program.areas += [
         program.new_area(f"projects/{n}/{title[:40]}", title, all_agents=n % 2 == 0, agents=[f"agent-{n}"], chats="full", folders=[f"C:\\{title}"] * 3)

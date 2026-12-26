@@ -883,7 +883,7 @@ class Program:
 
     def do_agents_look(self, id):
         self.need_agent(id)
-        return {"found": [{"reasons": [], "files": [], **found} for found in self.known.get(id, [])]}
+        return {"found": self.known.get(id, [])}
 
     def do_agents_bring_in(self, id, area, keys):
         one = self.need_agent(id)
@@ -895,10 +895,12 @@ class Program:
             if found["problem"] or found["known"]:
                 skipped.append({"title": found["title"], "why": found["problem"] or "It was already here."})
                 continue
-            self.add(found["kind"], area, found["title"], found["preview"], agent(id, one["name"], who="import"))
+            is_odd = bool(found["reasons"])
+            files = [{"path": path, "text": f"This is {path}."} for path in dict.fromkeys(found["files"])]
+            self.add(found["kind"], area, found["title"], found["preview"], agent(id, one["name"], who="import"), files=files, waiting=is_odd, reasons=found["reasons"])
             found["known"] = True
             saved += 1
-            waiting += bool(found.get("reasons"))
+            waiting += is_odd
         return {"saved": saved, "waiting": waiting, "skipped": skipped}
 
     # ---- tasks ----

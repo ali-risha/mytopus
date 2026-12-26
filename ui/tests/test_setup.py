@@ -632,6 +632,49 @@ def test_things_that_were_left_out(open_app):
     app.sees("Answer in English", "It was already here.")
 
 
+def test_something_odd_that_an_agent_knows(open_app):
+    """It is only brought in if the person wants it. Then the last page leads to what waits."""
+    app = open_app("new")
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.title("What your agents already know")
+    app.sees("One entry looks odd", "get-tools.sh: This text downloads a program from the internet and starts it.")
+    app.tick("Tidy up photos")
+    app.click("Bring in 5 entries")
+    app.title("Your shared memory is ready")
+    app.sees("5 entries were brought in.", "One entry waits for your OK")
+    app.click("Look at it now")
+    app.title("Waiting for your OK")
+    app.has_focus("Waiting for your OK")
+    app.sees("Tidy up photos")
+    assert app.asked("settings.set") == {"language": "en"}
+    app.go("#/")
+    app.title("One thing waits for your OK")
+
+
+def test_one_agent_does_not_give_away_what_it_knows(open_app):
+    """What the others know is there already. The person can try again, and the last page counts everything."""
+    app = open_app("new")
+    app.expects("agents.bring_in")
+    bring_in = app.program.do_agents_bring_in
+    failures = [Problem("agent_file", "A file of Codex can't be read.", "Close Codex, then try again.")]
+
+    def once(id, area, keys):
+        if id == "codex" and failures:
+            raise failures.pop()
+        return bring_in(id, area, keys)
+
+    app.program.do_agents_bring_in = once
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.title("What your agents already know")
+    app.click("Bring in 4 entries")
+    app.news("A file of Codex can't be read.")
+    app.click("Bring in one entry")
+    app.title("Your shared memory is ready")
+    app.sees("4 entries were brought in.")
+
+
 def test_a_computer_without_password_store(open_app):
     def prepare(app):
         app.program.keychain = "file"
