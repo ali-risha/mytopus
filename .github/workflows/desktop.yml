@@ -115,12 +115,14 @@ jobs:
       # open-source programs for free (https://signpath.org). Here is the place for the programs in
       # the installer: desktop/target/release/mytopus-desktop.exe and desktop/binaries/mytopus-*.exe.
       # Upload them, let signpath/github-action-submit-signing-request sign them, and put them back.
-      # Its token belongs into the secrets of an environment that only tags can use, never in here.
+      # Then add --no-binary-patching to the next command, or Tauri changes the signed app again.
+      # The token of SignPath belongs into the secrets of an environment that only tags can use,
+      # never in here.
 
       - name: Make the installer
         working-directory: desktop
         run: |
-          cargo tauri bundle --no-binary-patching
+          cargo tauri bundle
           mkdir ../files
           cp target/release/bundle/nsis/*-setup.exe ../files/Mytopus-Windows.exe
 
@@ -137,34 +139,24 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-      - name: Install it, start it and remove it again
-        shell: pwsh
-        run: |
-          $folder = "$env:RUNNER_TEMP\Mytopus"
-          Start-Process -Wait files\Mytopus-Windows.exe '/S', "/D=$folder"
-          & "$folder\mytopus.exe" --version
-          $app = Start-Process -PassThru "$folder\mytopus-desktop.exe"
-          if ($app.WaitForExit(20000)) { throw "The app ended by itself after a moment, with $($app.ExitCode)." }
-          Stop-Process $app
-          Start-Process -Wait "$folder\uninstall.exe" '/S'
-          if (Test-Path $folder) { throw "Something is left: $(Get-ChildItem $folder -Recurse)" }
-
-      - name: Install Python
+      - &python
+        name: Install Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
 
-      # Through its real window. Only an app for developers lets a test look into its page.
-      - name: Tests of the whole app
-        working-directory: desktop
+      - &for-the-tests
+        name: Install what the tests need
         run: |
-          cargo build --locked
-          python -m pip install --quiet --disable-pip-version-check --only-binary=:all: -r ../ui/tests/requirements.txt
-          python -m pytest tests -rs | tee "$RUNNER_TEMP/app.log"
-          if grep '^SKIPPED' "$RUNNER_TEMP/app.log"; then
-            echo '::error::A test was skipped, but here all of them have to run.'
-            exit 1
-          fi
+          python -m pip install --quiet --disable-pip-version-check --only-binary=:all: -r ui/tests/requirements.txt
+
+      # Through its real window. Only an app that is built for developers lets a test look into it.
+      # On the computers of GitHub, these tests also really install Mytopus and remove it again.
+      - name: Tests of the whole app and of the installer
+        timeout-minutes: 20
+        run: |
+          (cd desktop && cargo build --locked)
+          python -m pytest desktop/tests -rs | scripts/nothing-skipped.sh
 
   linux:
     name: Linux
@@ -240,20 +232,21 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+      - *python
+      - *for-the-tests
+
       - name: Install the package, and start the app from both
+        timeout-minutes: 10
+        env:
+          # An AppImage usually needs a part of Linux that this computer may not have.
+          APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
-          starts() {
-            local code=0
-            timeout 20 xvfb-run --auto-servernum dbus-run-session -- "$@" || code=$?
-            if [ "$code" -ne 124 ]; then
-              echo "::error::$1 ended by itself after a moment, with $code."
-              exit 1
-            fi
-          }
           sudo apt-get install --yes ./files/Mytopus-Linux.deb
           mytopus --version
-          starts mytopus-desktop
-          starts files/Mytopus-Linux.AppImage --appimage-extract-and-run
+          for app in /usr/bin/mytopus-desktop "$PWD/files/Mytopus-Linux.AppImage"; do
+            MYTOPUS_DESKTOP="$app" dbus-run-session xvfb-run --auto-servernum python -m pytest desktop/tests -rs |
+              scripts/nothing-skipped.sh
+          done
 
   mac:
     name: Mac
@@ -308,7 +301,11 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+      - *python
+      - *for-the-tests
+
       - name: Open the disk image and start the app
+        timeout-minutes: 10
         run: |
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" files/Mytopus-Mac.dmg
           app="$RUNNER_TEMP/image/Mytopus.app"
@@ -317,9 +314,4 @@ jobs:
             lipo "$app/Contents/MacOS/$program" -verify_arch arm64 x86_64
           done
           "$app/Contents/MacOS/mytopus" --version
-          "$app/Contents/MacOS/mytopus-desktop" &
-          sleep 20
-          if ! kill $!; then
-            echo '::error::The app ended by itself after a moment.'
-            exit 1
-          fi
+          MYTOPUS_DESKTOP="$app/Contents/MacOS/mytopus-desktop" python -m pytest desktop/tests -rs | scripts/nothing-skipped.sh

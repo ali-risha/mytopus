@@ -215,8 +215,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           sed "s/VERSION/$VERSION/g" .github/release.md >"$RUNNER_TEMP/text.md"
+          if [ "$PRIVATE" = true ]; then
+            sed -i '/<!-- proof -->/,/<!-- end of proof -->/d' "$RUNNER_TEMP/text.md"
+          fi
           options=(--draft --verify-tag --title "Mytopus $VERSION" --notes-file "$RUNNER_TEMP/text.md")
           if [[ "$VERSION" == *-* ]]; then
             options+=(--prerelease)

@@ -10,13 +10,17 @@ name: Tests
 on:
   push:
     branches: [main]
-    # Texts don't need tests. Only docs/app-api.md does: the tests of the screens compare it with
-    # the program.
+    # Texts and the other files for GitHub need no tests. But the tests of the screens compare
+    # docs/app-api.md with the program, and docs/recovery is a small program.
     paths:
       - '**'
       - '!*.md'
+      - '!**/README.md'
       - '!docs/**'
       - docs/app-api.md
+      - docs/recovery/**
+      - '!.github/**'
+      - .github/workflows/ci.yml
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -57,7 +61,9 @@ jobs:
     name: Linux
     if: inputs.systems != 'Mac'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # With the libraries of an earlier run, this only takes a few minutes. Without them, it is much
+    # slower, and only a job that gets to its end can save them for the next time.
+    timeout-minutes: 60
     steps:
       - &code
         name: Get the code
@@ -82,15 +88,19 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-
+          key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          # The second line finds what the very first runs saved, under the name of that time. It can go as
+          # soon as a run on main has saved under the new name.
+          restore-keys: |
+            rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+            rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-
 
       - name: Format
         run: cargo fmt --all --check
 
       - name: Format of the desktop app
         if: hashFiles('desktop/Cargo.toml') != ''
-        run: cargo fmt --manifest-path desktop/Cargo.toml --check
+        run: cargo fmt --manifest-path desktop/Cargo.toml --all --check
 
       - &clippy
         name: Clippy
@@ -111,15 +121,26 @@ jobs:
           unzip -q -j "$RUNNER_TEMP/rclone/rclone.zip" '*/rclone' -d "$RUNNER_TEMP/rclone"
 
       - name: Tests, also with real servers
+        timeout-minutes: 15
         env:
           MYTOPUS_TEST_RCLONE: ${{ runner.temp }}/rclone/rclone
           MYTOPUS_TEST_SFTP_SERVER: /usr/lib/openssh/sftp-server
+        # The ones with the official library for MCP run below, in the job "Browser and agents".
         run: |
-          cargo test --workspace --locked --no-fail-fast -- --show-output | tee "$RUNNER_TEMP/tests.log"
-          if grep 'skipped, because' "$RUNNER_TEMP/tests.log"; then
-            echo '::error::A test was skipped, but here all of them have to run.'
-            exit 1
-          fi
+          cargo test --workspace --locked --no-fail-fast -- --show-output | scripts/nothing-skipped.sh MYTOPUS_TEST_PYTHON
+
+      # People have to get everything back even if nobody can start Mytopus any more.
+      - name: Open a copy of a memory without Mytopus
+        if: hashFiles('docs/recovery/test_open_brain.py') != ''
+        env:
+          VERSION: 1.4.0
+          CHECKSUM: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+        run: |
+          scripts/download.sh "https://github.com/FiloSottile/age/releases/download/v$VERSION/age-v$VERSION-linux-amd64.tar.gz" \
+            "$CHECKSUM" "$RUNNER_TEMP/age/age.tar.gz"
+          tar -xzf "$RUNNER_TEMP/age/age.tar.gz" -C "$RUNNER_TEMP/age" --strip-components=1
+          target/debug/examples/sample_storage "$RUNNER_TEMP/sample"
+          python3 docs/recovery/test_open_brain.py "$RUNNER_TEMP/sample" --age "$RUNNER_TEMP/age/age"
 
       # Our own crates change with every push, so they would only take up space.
       - &drop-own-crates
@@ -142,7 +163,7 @@ jobs:
     name: Windows
     needs: linux
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - *code
       - *rust
@@ -151,6 +172,7 @@ jobs:
       - *build-tests
       - &tests
         name: Tests
+        timeout-minutes: 15
         run: cargo test --workspace --locked --no-fail-fast
       - *drop-own-crates
       - *save-libraries
@@ -163,7 +185,7 @@ jobs:
       ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
       (github.event_name == 'pull_request' && !github.event.repository.private)) }}
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       MYTOPUS_TEST_SFTP_SERVER: /usr/libexec/sftp-server
     steps:
@@ -176,28 +198,48 @@ jobs:
       - *drop-own-crates
       - *save-libraries
 
-  # Clicks through the screens in a real browser, with a pretend program and with the real one.
+  # A real browser clicks through the screens, with a pretend program and with the real one. And the
+  # official library for MCP plays agents and tools. This needs many Python libraries of other people,
+  # so it only reads the saved libraries and never saves any.
   screens:
-    name: Screens
+    name: Browser and agents
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 80
     cache-mode: read
     steps:
       - *code
       - *rust
       - *fetch-libraries
 
-      # The tests that need the program are skipped without it, so make sure that it is there.
-      - name: Build the program for the tests
-        run: |
-          cargo build --workspace --example try_the_screens --locked
-          test -x target/debug/examples/try_the_screens
-
       - name: Install Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
+
+      # In two versions, because the older one only speaks the older versions of MCP.
+      - name: Install the official library for MCP
+        if: hashFiles('crates/cli/tests/official.rs') != ''
+        run: |
+          for version in 1.30.0 2.4.1; do
+            python -m venv "$RUNNER_TEMP/mcp-$version"
+            "$RUNNER_TEMP/mcp-$version/bin/python" -m pip install --quiet --disable-pip-version-check \
+              --only-binary=:all: "mcp==$version"
+          done
+
+      - name: Tests with the official library for MCP
+        if: hashFiles('crates/cli/tests/official.rs') != ''
+        timeout-minutes: 15
+        env:
+          MYTOPUS_TEST_PYTHON: ${{ runner.temp }}/mcp-1.30.0/bin/python:${{ runner.temp }}/mcp-2.4.1/bin/python
+        run: cargo test --workspace --locked --test official -- --show-output | scripts/nothing-skipped.sh
+
+      # The tests of the screens that need the program are skipped without it, so make sure that it is
+      # there.
+      - name: Build the program for the screens
+        run: |
+          cargo build --workspace --example try_the_screens --locked
+          test -x target/debug/examples/try_the_screens
 
       - name: Install the browser and what the tests need
         run: |
@@ -213,16 +255,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/axe/axe.tgz" -C "$RUNNER_TEMP/axe" package/axe.min.js
 
       - name: Tests of the screens
+        timeout-minutes: 60
         env:
           MYTOPUS_UI_BROWSER: chromium
           MYTOPUS_SCREENS: ${{ github.workspace }}/target/debug/examples/try_the_screens
           MYTOPUS_AXE: ${{ runner.temp }}/axe/package/axe.min.js
-        run: |
-          python -m pytest ui/tests -rs | tee "$RUNNER_TEMP/screens.log"
-          if grep '^SKIPPED' "$RUNNER_TEMP/screens.log"; then
-            echo '::error::A test was skipped, but here all of them have to run.'
-            exit 1
-          fi
+        run: python -m pytest ui/tests -rs | scripts/nothing-skipped.sh
 
   # Known security problems, licences and sources of all libraries. The rules are in deny.toml.
   libraries:

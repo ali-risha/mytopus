@@ -40,12 +40,14 @@ Unpack the file and start `mytopus` in a terminal.
 <details>
 <summary><strong>How can I check that a file really comes from here?</strong></summary>
 
+`SHA256SUMS` has the checksums of all files.
+
+<!-- proof -->
 GitHub builds all files from the code that everybody can read here, and signs a proof of it. With the [command line tool of GitHub](https://cli.github.com), you can check that proof:
 
 ```
 gh attestation verify Mytopus-Windows.exe --repo ali-risha/mytopus
 ```
-
-`SHA256SUMS` has the checksums of all files.
+<!-- end of proof -->
 
 </details>
