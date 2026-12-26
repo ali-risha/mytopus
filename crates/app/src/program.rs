@@ -100,9 +100,7 @@ pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
     files::private_dir(&folder).map_err(failed)?;
     let number = hex(&random_bytes::<6>());
     let new = folder.join(format!("new-{number}"));
-    let put = fs::copy(program, &new).and_then(|_| {
-        // Without this, a power cut could leave an empty file under the right name.
-        fs::OpenOptions::new().write(true).open(&new)?.sync_all()?;
+    let put = copy(program, &new).and_then(|()| {
         // A program that runs can't be replaced on Windows, but it can be renamed.
         if target.exists() {
             fs::rename(&target, folder.join(format!("{OLD}{number}")))?;
@@ -132,9 +130,58 @@ pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
     Ok(target)
 }
 
+/// Copy what is in the program, and nothing else. On a Mac, `fs::copy` also copies the note that the
+/// app came from the internet. The system asks the person about the app, but it would simply refuse
+/// to start this program for an agent.
+fn copy(program: &Path, new: &Path) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o700);
+    let mut file = options.open(new)?;
+    io::copy(&mut fs::File::open(program)?, &mut file)?;
+    // Without this, a power cut could leave an empty file under the right name.
+    file.sync_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_copy_does_not_count_as_downloaded() {
+        const MARK: &str = "com.apple.quarantine";
+        let xattr = |args: &[&str], file: &Path| {
+            let mut command = std::process::Command::new("/usr/bin/xattr");
+            let output = command.args(args).arg(file).output().unwrap();
+            output.status.success()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("mytopus");
+        fs::write(&program, "one").unwrap();
+        assert!(xattr(&["-w", MARK, "0081;65000000;Safari;"], &program));
+        let target = settle(&dir.path().join("home"), &program).unwrap();
+        assert!(xattr(&["-p", MARK], &program));
+        assert!(!xattr(&["-p", MARK], &target));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_can_be_started() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("mytopus");
+        fs::write(&program, "#!/bin/sh\nexit 7\n").unwrap();
+        // Whoever unpacked it forgot that it is a program.
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o600)).unwrap();
+        let target = settle(&dir.path().join("home"), &program).unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let ended = std::process::Command::new(&target).status().unwrap();
+        assert_eq!(ended.code(), Some(7));
+    }
 
     #[test]
     fn the_program_gets_a_place_of_its_own() {
