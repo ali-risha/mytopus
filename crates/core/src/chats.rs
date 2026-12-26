@@ -141,6 +141,9 @@ struct Known {
     /// The storage has this file.
     #[serde(default)]
     sent: bool,
+    /// How large it is there.
+    #[serde(default)]
+    size: u64,
     info: ChatInfo,
 }
 
@@ -157,6 +160,9 @@ struct Index {
     /// Files in the storage that can't be used, with their sizes.
     #[serde(default)]
     bad: BTreeMap<String, u64>,
+    /// How many keys and computers were known then. With a further one, a file can be fine.
+    #[serde(default)]
+    able: (usize, usize),
     /// The storage that `sent` and `bad` are about.
     #[serde(default)]
     storage: String,
@@ -185,6 +191,9 @@ struct Fetched {
     data: Vec<u8>,
     known: Option<Known>,
 }
+
+/// The numbers of all files of each chat in the storage, with their sizes.
+type Listed = BTreeMap<ChatId, BTreeMap<u32, u64>>;
 
 /// One result of a search.
 #[derive(Debug, Clone)]
@@ -372,7 +381,7 @@ impl<'a> Chats<'a> {
         for (id, n) in self.local_files()? {
             let older = index.chats.get(&id).is_some_and(|known| known.n >= n);
             if !older && let Some(opened) = self.open_file(&id, n) {
-                index.chats.insert(id, Known::of(&opened, false));
+                index.chats.insert(id, Known::of(&opened));
             }
         }
         Ok(index)
@@ -682,6 +691,7 @@ impl<'a> Chats<'a> {
             key: key.id().clone(),
             mark,
             sent: false,
+            size: 0,
             info: head.info,
         };
         self.keep(index, known, &data)
@@ -775,10 +785,16 @@ impl<'a> Chats<'a> {
                     known.sent = false;
                 }
             }
+            let members = self.store.state().membership.members.len();
+            let able = (self.ring.keys().count(), members);
+            if index.able != able {
+                index.able = able;
+                index.bad.clear();
+            }
             self.sign_again(index)
         })?;
 
-        let mut there: BTreeMap<ChatId, BTreeMap<u32, u64>> = BTreeMap::new();
+        let mut there = Listed::new();
         for file in remote.list(PREFIX)? {
             let name = file.name.strip_prefix(PREFIX).unwrap_or_default();
             if let Some((id, n)) = parse_file_name(name) {
@@ -791,6 +807,7 @@ impl<'a> Chats<'a> {
         }
         self.fetch(remote, &there, &mut report)?;
         if self.may_write() {
+            self.find_lost(&there)?;
             self.push(remote, &mut report)?;
             // The computer that wrote the newest file of a chat tidies up.
             for (id, known) in self.load()?.chats {
@@ -837,23 +854,48 @@ impl<'a> Chats<'a> {
         u32::try_from(self.store.now() / 1000).unwrap_or(u32::MAX)
     }
 
+    /// Notice which files the storage has lost, or has with another size than the one that was
+    /// sent. They will be sent again.
+    fn find_lost(&self, there: &Listed) -> Result<(), ChatError> {
+        let is_lost = |id: &ChatId, known: &Known| {
+            let size = there.get(id).and_then(|versions| versions.get(&known.n));
+            known.sent && size != Some(&known.size)
+        };
+        let index = self.load()?;
+        if !index.chats.iter().any(|(id, known)| is_lost(id, known)) {
+            return Ok(());
+        }
+        self.change(|index| {
+            for (id, known) in &mut index.chats {
+                known.sent &= !is_lost(id, known);
+            }
+            Ok(())
+        })
+    }
+
     /// Get chats that are newer in the storage.
     fn fetch(
         &self,
         remote: &dyn Remote,
-        there: &BTreeMap<ChatId, BTreeMap<u32, u64>>,
+        there: &Listed,
         report: &mut ChatReport,
     ) -> Result<(), ChatError> {
         let index = self.load()?;
         let highest = self.highest();
         let mut wanted: Vec<(&ChatId, Vec<(u32, u64)>)> = Vec::new();
         for (id, versions) in there.iter().filter(|(id, _)| !self.is_erased(id)) {
-            let have = index.chats.get(id).map_or(0, |known| known.n);
+            let known = index.chats.get(id);
+            let is_new = |n: u32, size: u64| match known {
+                // It is not the file any more that was sent or read.
+                Some(known) if known.n == n => known.sent && known.size != size,
+                Some(known) => known.n < n,
+                None => true,
+            };
             let newer: Vec<(u32, u64)> = versions
                 .iter()
                 .rev()
-                .take_while(|(n, _)| **n > have)
                 .map(|(n, size)| (*n, *size))
+                .take_while(|(n, size)| is_new(*n, *size))
                 .filter(|(n, size)| {
                     let name = format!("{PREFIX}{}", file_name(id, *n));
                     *n <= highest && index.bad.get(&name) != Some(size)
@@ -871,7 +913,7 @@ impl<'a> Chats<'a> {
             let (results, error) = in_parallel(&part, TRANSFERS, |(id, versions)| {
                 let mut tried = Vec::new();
                 for (n, size) in versions {
-                    let fetched = self.fetch_one(remote, id, *n, *size)?;
+                    let fetched = self.fetch_one(remote, id, *n, Some(*size))?;
                     let good = fetched.as_ref().is_some_and(|f| f.known.is_some());
                     tried.extend(fetched);
                     if good {
@@ -888,7 +930,9 @@ impl<'a> Chats<'a> {
                         continue;
                     };
                     let known = index.chats.get(&file.id);
-                    if known.is_none_or(|known| known.n < new.n) {
+                    let is_new =
+                        |known: &Known| known.n < new.n || (known.n == new.n && known.sent);
+                    if known.is_none_or(is_new) {
                         self.keep(index, new, &file.data)?;
                         count += 1;
                     }
@@ -902,26 +946,30 @@ impl<'a> Chats<'a> {
         Ok(())
     }
 
-    /// One file from the storage. Only computers that belong to the brain now may have signed it.
+    /// One file from the storage, with the size from the list of its files. Only computers that
+    /// belong to the brain now may have signed it.
     fn fetch_one(
         &self,
         remote: &dyn Remote,
         id: &ChatId,
         n: u32,
-        size: u64,
+        size: Option<u64>,
     ) -> Result<Option<Fetched>, ChatError> {
         let name = format!("{PREFIX}{}", file_name(id, n));
-        let mut data = match remote.get(&name, claimed_size(size)) {
+        let mut data = match remote.get(&name, claimed_size(size.unwrap_or(0))) {
             Ok(data) => data,
             Err(RemoteError::NotFound(_)) => return Ok(None),
             Err(RemoteError::TooLarge(_)) => Vec::new(),
             Err(e) => return Err(e.into()),
         };
+        let size = size.unwrap_or(data.len() as u64);
         // Many files are in the memory together, so only keep what is of use.
         let opened = self.open_data(id, n, &data);
-        let known = opened
-            .filter(|o| self.is_active(&o.by))
-            .map(|o| Known::of(&o, true));
+        let known = opened.filter(|o| self.is_active(&o.by)).map(|o| Known {
+            sent: true,
+            size,
+            ..Known::of(&o)
+        });
         if known.is_none() {
             data = Vec::new();
         }
@@ -978,19 +1026,23 @@ impl<'a> Chats<'a> {
                     return Ok(None);
                 };
                 let name = format!("{PREFIX}{}", file_name(id, *n));
+                let size = data.len() as u64;
                 match remote.put_new(&name, &data) {
-                    Ok(()) => Ok(Some((id.clone(), *n, None))),
+                    Ok(()) => Ok(Some((id.clone(), *n, size, None))),
                     // Sent in an earlier run that was interrupted, or another computer used the
                     // same number at the same time.
                     Err(RemoteError::AlreadyExists(_)) => {
-                        let other = self.fetch_one(remote, id, *n, 0)?;
-                        Ok(other.map(|o| (id.clone(), *n, Some(o).filter(|o| o.data != data))))
+                        let there = self.fetch_one(remote, id, *n, None)?;
+                        Ok(there.map(|file| {
+                            let other = Some(file).filter(|file| file.data != data);
+                            (id.clone(), *n, size, other)
+                        }))
                     }
                     Err(e) => Err(e.into()),
                 }
             });
             self.change(|index| {
-                for (id, n, other) in results.into_iter().flatten() {
+                for (id, n, size, other) in results.into_iter().flatten() {
                     if index.chats.get(&id).is_none_or(|known| known.n != n) {
                         continue;
                     }
@@ -999,6 +1051,7 @@ impl<'a> Chats<'a> {
                             report.sent += 1;
                             if let Some(known) = index.chats.get_mut(&id) {
                                 known.sent = true;
+                                known.size = size;
                             }
                         }
                         // The one that arrived first counts.
@@ -1026,13 +1079,15 @@ impl<'a> Chats<'a> {
 }
 
 impl Known {
-    fn of(opened: &Opened, sent: bool) -> Self {
+    /// What is known about a file that is on this computer.
+    fn of(opened: &Opened) -> Self {
         Self {
             n: opened.n,
             by: opened.by.clone(),
             key: opened.key.clone(),
             mark: opened.mark.clone(),
-            sent,
+            sent: false,
+            size: 0,
             info: opened.info.clone(),
         }
     }

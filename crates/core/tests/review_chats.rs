@@ -172,3 +172,68 @@ fn chats_that_are_lost_in_the_storage_are_sent_again() {
     assert_eq!(new.texts(), a.texts());
     assert_eq!(new.list().len(), 1);
 }
+
+/// An upload was interrupted, or a disk is failing. Every computer that has the chat notices it.
+#[test]
+fn a_damaged_chat_in_the_storage_is_sent_again() {
+    for sent_by_first in [true, false] {
+        let remote = Memory::default();
+        let (mut a, _) = Computer::first("A");
+        a.sync(&remote);
+        let mut b = a.invite(&remote, "B");
+        a.chats().save(&[chat("s", &["Hi", "Hello"])]).unwrap();
+        a.sync_all(&remote);
+        b.sync_all(&remote);
+        let name = remote.names("chats/")[0].clone();
+        let half = remote.files.lock().unwrap()[&name].len() / 2;
+        let mut files = remote.files.lock().unwrap();
+        files.get_mut(&name).unwrap().truncate(half);
+        drop(files);
+        let computer = if sent_by_first { &mut a } else { &mut b };
+        for _ in 0..2 {
+            computer.sync_all(&remote);
+        }
+        let mut new = a.invite(&remote, "New");
+        new.sync_all(&remote);
+        assert_eq!(new.talk(), ["Hi", "Hello"]);
+        // From then on there is nothing to do any more.
+        for computer in [&mut a, &mut b, &mut new] {
+            computer.sync_all(&remote);
+        }
+        let files = remote.names("chats/");
+        for computer in [&mut a, &mut b, &mut new] {
+            computer.sync_all(&remote);
+            assert_eq!(computer.talk(), ["Hi", "Hello"]);
+        }
+        assert_eq!(remote.names("chats/"), files);
+        assert_eq!(files.len(), 1);
+    }
+}
+
+/// Cloud drives bring files in any order. Here a chat comes before the news that the computer that
+/// wrote it belongs to the brain.
+#[test]
+fn a_chat_that_comes_too_early_is_not_lost() {
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    b.sync(&remote);
+    let before = remote.names("packs/");
+    let mut c = a.invite(&remote, "C");
+    c.chats().save(&[chat("s", &["Hi", "Hello"])]).unwrap();
+    c.sync_all(&remote);
+    let mut late = remote.files.lock().unwrap().clone();
+    late.retain(|name, _| name.starts_with("packs/") && !before.contains(name));
+    let is_late = |name: &String| late.contains_key(name);
+    remote
+        .files
+        .lock()
+        .unwrap()
+        .retain(|name, _| !is_late(name));
+    b.sync_all(&remote);
+    assert!(b.list().is_empty());
+    remote.files.lock().unwrap().extend(late);
+    b.sync_all(&remote);
+    assert_eq!(b.talk(), ["Hi", "Hello"]);
+}
