@@ -830,6 +830,13 @@ impl<'a> Chats<'a> {
         Ok(())
     }
 
+    /// The largest number that a file can have now. Nobody saves a chat more than once a second, so
+    /// a larger one is made up, by a stolen computer for example. If it counted, no computer could
+    /// ever write a newer version of that chat.
+    fn highest(&self) -> u32 {
+        u32::try_from(self.store.now() / 1000).unwrap_or(u32::MAX)
+    }
+
     /// Get chats that are newer in the storage.
     fn fetch(
         &self,
@@ -838,6 +845,7 @@ impl<'a> Chats<'a> {
         report: &mut ChatReport,
     ) -> Result<(), ChatError> {
         let index = self.load()?;
+        let highest = self.highest();
         let mut wanted: Vec<(&ChatId, Vec<(u32, u64)>)> = Vec::new();
         for (id, versions) in there.iter().filter(|(id, _)| !self.is_erased(id)) {
             let have = index.chats.get(id).map_or(0, |known| known.n);
@@ -847,7 +855,8 @@ impl<'a> Chats<'a> {
                 .take_while(|(n, _)| **n > have)
                 .map(|(n, size)| (*n, *size))
                 .filter(|(n, size)| {
-                    index.bad.get(&format!("{PREFIX}{}", file_name(id, *n))) != Some(size)
+                    let name = format!("{PREFIX}{}", file_name(id, *n));
+                    *n <= highest && index.bad.get(&name) != Some(size)
                 })
                 .collect();
             if !newer.is_empty() {

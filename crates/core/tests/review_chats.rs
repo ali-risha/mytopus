@@ -1,9 +1,12 @@
-//! Saved chats after a removal, after a crash and after a loss in the storage. Each test says what
-//! should happen, so each one fails as long as the problem is there.
+//! Saved chats after a theft and after a loss in the storage.
 
 mod common;
 
+use std::io::Write;
+use std::time::Duration;
+
 use common::{Computer, Memory};
+use flate2::{Compression, write::GzEncoder};
 use mytopus_core::chat::{Chat, Message, Role};
 use mytopus_core::chats::{ChatInfo, Chats, NewChat};
 use mytopus_core::items::Who;
@@ -51,6 +54,34 @@ impl Computer {
     fn list(&self) -> Vec<ChatInfo> {
         self.chats().list(&Who::Person).unwrap()
     }
+
+    /// What was said in the only chat.
+    fn talk(&self) -> Vec<String> {
+        let id = &self.list()[0].id;
+        let (_, messages) = self.chats().read(&Who::Person, id).unwrap();
+        messages.into_iter().map(|m| m.text).collect()
+    }
+
+    /// Write a version of a chat with any number into the storage, past the rules of the program.
+    fn plant(&self, remote: &Memory, info: &ChatInfo, n: u32, text: &str) {
+        let (store, ring) = (&self.opened.store, &self.opened.ring);
+        let mut head = serde_json::to_value(info).unwrap();
+        head["n"] = n.into();
+        let message = serde_json::json!({ "role": "user", "text": text });
+        let text = format!("{head}\n{message}");
+        let parts = ["mytopus/chat/v1", store.vault().as_str(), &text];
+        let seal = serde_json::json!({
+            "mytopus": 1,
+            "by": store.me(),
+            "sig": store.key().sign(parts.join("\0").as_bytes()),
+        });
+        let mut zip = GzEncoder::new(Vec::new(), Compression::default());
+        write!(zip, "{seal}\n{text}").unwrap();
+        let key = ring.current(&store.state().membership).unwrap();
+        let data = key.seal(&zip.finish().unwrap()).unwrap();
+        let name = format!("chats/{}-{n}.age", info.id);
+        remote.files.lock().unwrap().insert(name, data);
+    }
 }
 
 /// Facts that were written before the first sync after a removal are encrypted with the new key.
@@ -72,6 +103,45 @@ fn a_removed_computer_cannot_read_chats_that_are_sent_later() {
             assert!(keys.all(|key| key.open(data, 1 << 20).is_err()), "{name}");
         }
     }
+}
+
+/// If the largest possible number counted, nobody could write a newer version after that one.
+#[test]
+fn a_stolen_computer_cannot_freeze_a_chat() {
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    let stolen = a.invite(&remote, "Stolen");
+    a.chats().save(&[chat("s", &["Hi", "Hello"])]).unwrap();
+    a.sync_all(&remote);
+    let info = a.list()[0].clone();
+    for n in [u32::MAX, u32::MAX - 1] {
+        stolen.plant(&remote, &info, n, "Nobody can change this any more");
+    }
+    b.sync_all(&remote);
+    assert_eq!(b.talk(), ["Hi", "Hello"]);
+    let longer = chat("s", &["Hi", "Hello", "How are you?"]);
+    a.chats().save(&[longer]).unwrap();
+    a.sync_all(&remote);
+    b.sync_all(&remote);
+    assert_eq!(a.talk(), ["Hi", "Hello", "How are you?"]);
+    assert_eq!(b.talk(), a.talk());
+
+    // The largest number that counts at this moment. As long as the computer belongs to the brain,
+    // it may change chats, but the others can always go on after that.
+    let now = u32::try_from(a.opened.store.now() / 1000).unwrap();
+    stolen.plant(&remote, &info, now, "Changed");
+    a.sync_all(&remote);
+    assert_eq!(a.talk(), ["Changed"]);
+    setup::remove_computer(&mut a.opened.store, stolen.opened.store.me()).unwrap();
+    let longer = chat("s", &["Hi", "Hello", "How are you?", "Fine"]);
+    a.chats().save(&[longer]).unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    a.sync_all(&remote);
+    b.sync_all(&remote);
+    assert_eq!(a.talk(), ["Hi", "Hello", "How are you?", "Fine"]);
+    assert_eq!(b.talk(), a.talk());
 }
 
 /// Part of the storage is lost, or a backup of it was restored. Everything else is sent again.
