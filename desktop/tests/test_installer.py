@@ -246,14 +246,20 @@ def test_only_the_program_that_an_agent_uses_is_stopped(installed, make, home):
 
 
 def test_a_new_version_keeps_the_agents_connected(installed, make, home):
+    def everything():
+        # WebView2 may still be cleaning up its own folder.
+        files = [f for f in home.user.rglob("*") if home.own / "webview" not in f.parents and f.is_file()]
+        return {f: f.read_bytes() for f in files}
+
     app, folder = installed
     app.close_window()
     app.ends()
-    before = {f: f.read_bytes() for f in home.user.rglob("*") if f.is_file()}
+    before = everything()
+    assert traces(home) and home.own / "bin" / "mytopus.exe" in before
     # Every Windows has a version there, and it is never ours.
     other = make(key="SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
     assert run(other, home, folder, "/INSTALL") == 0
-    assert {f: f.read_bytes() for f in home.user.rglob("*") if f.is_file()} == before
+    assert everything() == before
 
 
 def test_the_same_version_can_be_removed_with_its_installer(installed, make, home):
