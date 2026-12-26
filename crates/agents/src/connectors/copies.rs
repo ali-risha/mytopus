@@ -261,8 +261,16 @@ fn plan_skills(draft: &mut Draft, wanted: &[Skill]) -> Result<(), AgentError> {
             continue;
         }
         if !copied.files.is_empty() {
-            // The notes in the shared folder are newer than what this agent remembers.
+            // Another agent may have changed the copy since, so the notes in the shared folder are
+            // newer than what this agent remembers.
+            let files = &mut draft.record.files;
+            for file in group.written.keys() {
+                files.remove(&below(&group.base, file));
+            }
             group.written = std::mem::take(&mut copied.files);
+            for (file, hash) in &group.written {
+                files.insert(below(&group.base, file), hash.clone());
+            }
         }
         let outcome = settle(draft, &group)?;
         remember(draft, &group, &outcome);

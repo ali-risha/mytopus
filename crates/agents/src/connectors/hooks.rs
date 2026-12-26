@@ -209,40 +209,33 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
     let mut settings = draft.settings(table.format, &path, data.as_deref())?;
     let written = draft.last.entries.get(&path);
     let old = written.and_then(|written| written.get(KEY));
-    let found = table.ours(&settings, agent.id).map_err(refuse)?;
+    let mut found = table.ours(&settings, agent.id).map_err(refuse)?;
+    let had_one = !found.is_empty();
     // Without a record, an entry that starts Mytopus for this agent counts as ours.
     let untouched = |now: &Value| old.is_none_or(|old| holds(now, old));
-    let has_changes = found.iter().any(|(_, now)| !untouched(now));
-    let had_one = !found.is_empty();
-    let mut spots = found.iter().filter(|(_, now)| untouched(now));
-    let keep = goal.as_ref().and_then(|goal| {
-        let ready = found.iter().find(|(_, now)| holds(now, goal));
-        ready
-            .or_else(|| spots.clone().next())
-            .map(|(spot, _)| *spot)
-    });
-    if let (Some(goal), Some(spot)) = (&goal, keep) {
-        update(&mut settings, &table.path(spot), old, goal).map_err(refuse)?;
-    }
-    // From the last to the first, because removing one moves those behind it.
-    while let Some((spot, _)) = spots.next_back() {
-        if keep != Some(*spot) {
-            table.remove(&mut settings, *spot).map_err(refuse)?;
+    let mut record = goal.clone();
+    if let Some(goal) = &goal {
+        // One entry is enough: the one that is as wanted, or else one that nobody changed.
+        let ready = found.iter().position(|(_, now)| holds(now, goal));
+        let keep = ready.or_else(|| found.iter().position(|(_, now)| untouched(now)));
+        if let Some(keep) = keep {
+            let (spot, _) = found.remove(keep);
+            update(&mut settings, &table.path(spot), old, goal).map_err(refuse)?;
+        } else if found.is_empty() {
+            table.add(&mut settings, goal).map_err(refuse)?;
+        } else {
+            draft.note(format!(
+                "You changed the Mytopus start note in {}, so Mytopus leaves it as it is.",
+                agent.name
+            ));
+            record = old.cloned();
+            found.clear();
         }
     }
-    let mut record = goal.clone();
-    if keep.is_none() && has_changes {
-        let end = match goal {
-            Some(_) => "so Mytopus leaves it as it is",
-            None => "so it stays",
-        };
-        draft.note(format!(
-            "You changed the Mytopus start note in {}, {end}.",
-            agent.name
-        ));
-        record = goal.and(old.cloned());
-    } else if let (Some(goal), None) = (&goal, keep) {
-        table.add(&mut settings, goal).map_err(refuse)?;
+    // Without Mytopus, they are of no use, whatever the person changed in them. From the last to
+    // the first, because removing one moves those behind it.
+    for (spot, _) in found.into_iter().rev() {
+        table.remove(&mut settings, spot).map_err(refuse)?;
     }
     table.tidy(&mut settings).map_err(refuse)?;
     let why = match (had_one, record.is_some()) {

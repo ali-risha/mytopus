@@ -211,6 +211,10 @@ pub(crate) fn add(
             entry.push_str(&format!("{}: ", quote(name)));
         }
         entry.push_str(&flow(&value));
+        // The order of a list counts, so a new item goes behind the last one.
+        if let (Step::Item(_), Some(last)) = (first, container.parts().last()) {
+            return splice(text, last.end..last.end, &format!(", {entry}"));
+        }
         if !container.is_empty() {
             entry.push_str(", ");
         }
@@ -291,6 +295,12 @@ pub(crate) fn cut(text: &str, root: &Node, path: &[Step]) -> Edit<String> {
     let entry = parts.get(index).ok_or_else(missing)?.clone();
 
     if in_brackets(text, container) {
+        let before = index.checked_sub(1).and_then(|i| parts.get(i));
+        let from = before.map_or(entry.start, |part| part.end);
+        // An item that was added behind another one goes together with the comma between them.
+        if matches!(last, Step::Item(_)) && text.get(from..entry.start) == Some(", ") {
+            return splice(text, from..entry.end, "");
+        }
         let next = parts
             .get(index + 1)
             .map_or(container.at.end, |part| part.start);
@@ -299,8 +309,6 @@ pub(crate) fn cut(text: &str, root: &Node, path: &[Step]) -> Edit<String> {
             let space = usize::from(rest.starts_with(' '));
             return splice(text, entry.start..comma + 1 + space, "");
         }
-        let before = index.checked_sub(1).and_then(|i| parts.get(i));
-        let from = before.map_or(entry.start, |part| part.end);
         let text = splice(text, entry.clone(), "")?;
         return match comma(&text, from..entry.start) {
             Some(comma) => splice(&text, comma..comma + 1, ""),

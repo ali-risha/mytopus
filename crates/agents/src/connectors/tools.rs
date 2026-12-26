@@ -266,10 +266,11 @@ fn helper_args(agent: &str, tool: &str) -> [String; 4] {
     ["run-tool", "--agent", agent, tool].map(str::to_owned)
 }
 
-/// Names that work in every agent: the documentation of most allows just these characters.
+/// Names that work in every agent: the documentation of most allows just these characters. A dash
+/// in front would make an option out of the name when Mytopus starts the tool.
 fn is_plain_name(name: &str) -> bool {
     let good = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
-    !name.is_empty() && name.bytes().all(good)
+    !name.is_empty() && !name.starts_with('-') && name.bytes().all(good)
 }
 
 fn entry(table: &Tools, agent: &str, program: &str, tool: &Tool) -> Value {
@@ -358,8 +359,14 @@ fn plan_file(
     let mut ours = BTreeMap::new();
     let refuse = |why: String| unknown(path, why);
     let mut settings = draft.settings(table.format, path, data.as_deref())?;
-    let names: BTreeSet<&String> = wanted.keys().chain(written.keys()).collect();
-    for name in names {
+    // An entry that starts Mytopus for this agent is ours, also if the record of it got lost.
+    let starts_us = |name: &str, entry: &Value| starts_us(entry, draft.agent.id, name);
+    let entries = table.listing.entries(&settings).map_err(refuse)?;
+    let entries = entries.into_iter();
+    let strays = entries.filter(|(name, _, entry)| starts_us(name, entry));
+    let mut names: BTreeSet<String> = strays.map(|(name, ..)| name).collect();
+    names.extend(wanted.keys().chain(written.keys()).cloned());
+    for name in &names {
         let mut same = table.listing.entries(&settings).map_err(refuse)?;
         same.retain(|(other, ..)| other == name);
         if same.len() > 1 {
@@ -378,13 +385,10 @@ fn plan_file(
             }
             continue;
         };
-        let is_ours = match old {
-            Some(old) => holds(&now, old),
-            // It starts Mytopus for this agent, only the record of it got lost.
-            None => name == OWN && starts_us(&now, &own_args(draft.agent.id)),
-        };
+        let is_ours = old.map_or_else(|| starts_us(name, &now), |old| holds(&now, old));
         match goal {
-            None if is_ours => table
+            // Without Mytopus, one that starts it is of no use, whatever the person changed in it.
+            None if is_ours || is_mytopus(&now) => table
                 .listing
                 .remove(&mut settings, name, spot)
                 .map_err(refuse)?,
@@ -475,9 +479,12 @@ pub(crate) fn update(
     Ok(())
 }
 
-/// Whether an entry starts Mytopus with exactly these arguments.
-fn starts_us(entry: &Value, args: &[String]) -> bool {
-    arguments_for_us(entry).is_some_and(|found| found == args)
+/// Whether an entry starts Mytopus exactly as we write it for this agent.
+fn starts_us(entry: &Value, agent: &str, name: &str) -> bool {
+    arguments_for_us(entry).is_some_and(|args| match name {
+        OWN => args == own_args(agent),
+        _ => args == helper_args(agent, name),
+    })
 }
 
 /// Whether an entry starts Mytopus, for whatever agent or tool.

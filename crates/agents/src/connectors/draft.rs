@@ -178,12 +178,13 @@ impl<'a> Draft<'a> {
     pub fn finish(mut self) -> Result<Plan, AgentError> {
         let mut folders: BTreeSet<PathBuf> = self.last.folders.iter().cloned().collect();
         folders.extend(self.new_folders()?);
+        let mut in_common = BTreeSet::new();
         if let Some(shared) = self.shared.take() {
             folders.extend(shared.folders().iter().cloned());
-            let (theirs, rest) = folders.into_iter().partition(|folder| shared.needs(folder));
-            folders = rest;
+            let needed = folders.iter().filter(|folder| shared.needs(folder));
+            in_common = needed.cloned().collect();
             let path = shared.path();
-            let (before, after) = shared.finish(theirs);
+            let (before, after) = shared.finish(in_common.clone());
             let why = "Notes which skills in this folder come from Mytopus".to_owned();
             self.change_own(&path, before, after, why);
         }
@@ -194,12 +195,17 @@ impl<'a> Draft<'a> {
             .map(|(path, _)| path)
             .chain(self.record.files.keys())
             .collect();
-        let (needed, unused) = folders
+        let (needed, mut unused): (Vec<PathBuf>, Vec<PathBuf>) = folders
             .into_iter()
             .partition(|folder| files.iter().any(|file| file.starts_with(folder)));
         self.record.folders = needed;
+        // Other agents still have skills in these.
+        unused.retain(|folder| !in_common.contains(folder));
         self.plan.cleanup = unused;
-        self.plan.record = self.record;
+        if !self.removing {
+            self.plan.record = self.record;
+        }
+        // After a removal nothing is ours any more. What has to stay is in the notes.
         Ok(self.plan)
     }
 
