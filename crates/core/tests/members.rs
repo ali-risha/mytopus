@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use common::{Computer, Memory};
 use mytopus_core::body::Author;
+use mytopus_core::folder;
 use mytopus_core::ids::{ChatId, DeviceId, Digest, ItemId};
 use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::{Action, FORMAT, Heads, Kind, Op, Signed, recovery_proof};
@@ -324,4 +325,65 @@ fn only_the_newest_vault_keys_are_clean() {
     let laptop = desk.invite(&remote, "Laptop");
     assert_eq!(current(&laptop), third);
     assert_eq!(laptop.texts(), BTreeSet::from(["one".into()]));
+}
+
+/// A stolen computer says that nothing counts of what the laptop has ever done. Then the entries of
+/// the laptop are gone for the others, and so are their files in the readable folder. That must not
+/// look as if the person had deleted them, because they come back when the thief is out. What the
+/// person wrote into one of these files in the meantime stays as something new.
+#[test]
+fn what_a_thief_has_voided_comes_back_with_its_file() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut laptop = desk.invite(&remote, "Laptop");
+    let mut stolen = desk.invite(&remote, "Stolen");
+    for text in ["one", "two"] {
+        laptop.save(text);
+    }
+    for computer in [&mut laptop, &mut desk, &mut stolen] {
+        computer.sync(&remote);
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("Mytopus");
+    let file = |name: &str| dir.join(format!("personal/facts/{name}.md"));
+    let look = |computer: &mut Computer| {
+        let report = folder::sync(&mut computer.opened.store, &dir).unwrap();
+        assert_eq!(report.problems, []);
+        report.taken
+    };
+    assert_eq!(look(&mut desk), 0);
+    assert!(file("one").is_file() && file("two").is_file());
+
+    let nothing_counts_of = |device: &DeviceId| Action::DeviceRemove {
+        device: device.clone(),
+        last: Heads::new(),
+    };
+    let honest = laptop.opened.store.me().clone();
+    let store = &mut stolen.opened.store;
+    let result = store.write(|w| w.add(nothing_counts_of(&honest)).map(drop));
+    result.unwrap();
+    stolen.sync(&remote);
+    desk.sync(&remote);
+    assert_eq!(desk.texts(), BTreeSet::new());
+    // The person writes into one of the files before Mytopus has looked at the folder again.
+    let text = std::fs::read_to_string(file("two")).unwrap();
+    std::fs::write(file("two"), text.replace("two\n", "two, and more\n")).unwrap();
+    assert_eq!(look(&mut desk), 1);
+    assert!(!file("one").exists());
+    let written = "two, and more".to_owned();
+    assert_eq!(desk.texts(), BTreeSet::from([written.clone()]));
+
+    let store = &mut desk.opened.store;
+    let removal = nothing_counts_of(stolen.opened.store.me());
+    let all = store.removals(store.me(), removal, &BTreeSet::from([honest.clone()]));
+    let result = store.write(|w| all.into_iter().try_for_each(|a| w.add(a).map(drop)));
+    result.unwrap();
+    assert!(store.state().membership.belongs(&honest));
+    for _ in 0..2 {
+        assert_eq!(look(&mut desk), 0);
+        assert!(file("one").is_file());
+        let all = BTreeSet::from(["one".into(), "two".into(), written.clone()]);
+        assert_eq!(desk.texts(), all);
+    }
 }
