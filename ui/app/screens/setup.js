@@ -5,9 +5,10 @@ import { focusOn, h, Part } from '../lib/dom.js';
 import { go } from '../lib/router.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, Answer, asWrong, brand, button, drawing, Field, Fold, icon, loading, note, startInField, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, Answer, brand, button, drawing, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan } from './connect.js';
 import { KeyField, KitSteps } from './kit.js';
+import { JoinStep } from './pairing.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
 
 const STEPS = ['computer', 'copy', 'proof', 'agents', 'known', 'done'];
@@ -31,19 +32,6 @@ const ART = new Map([
 ]);
 
 const LONGEST_NAME = 60;
-const CODE_LETTERS = 25;
-const CODE_LOOKS_LIKE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
-const ASK_AGAIN = 2_000;
-
-/**
- * The title of a step. It takes the focus when the step opens, so that a screen reader starts there. A step with only one
- * field does that itself, see startInField().
- */
-const stepHead = (title, text, focus = true) => [
-  h('h1', { tabindex: -1, id: 'page-title', focus, key: 'title' }, title),
-  text && h('p', { class: 'intro', id: 'page-intro', key: 'intro' }, text),
-];
-const foot = (...buttons) => h('div', { class: 'step-foot' }, buttons);
 
 /** `first` is 'start', or 'join' for a computer that was removed. `done()` opens the finished app. */
 export class Setup extends Part {
@@ -146,7 +134,7 @@ export class Setup extends Part {
     // The password of the server and the key are not needed any more after this step.
     const next = () => this.goTo('agents', { choice: null, kit: null });
     if (way === 'new') return [stepHead(t('kit.title')), h(KitSteps, { key: 'kit', kit: this.kit, done: next })];
-    return h(way === 'join' ? CodeStep : KeyStep, { key: way, name, choice, back: () => this.goTo('copy'), next });
+    return h(way === 'join' ? JoinStep : KeyStep, { key: way, name, choice, back: () => this.goTo('copy'), next });
   }
 
   /**
@@ -287,121 +275,6 @@ class CopyStep extends Part {
     } catch (error) {
       this.problem = error;
     }
-    this.update();
-  }
-}
-
-/** The code from another computer. O, I and L are not used in codes, because they look like 0 and 1. */
-const lettersOf = (code) => code.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
-
-class CodeStep extends Part {
-  code = '';
-  wrong = null;
-  problem = null;
-  isWaiting = false;
-  ended = null;
-
-  closed() {
-    clearTimeout(this.timer);
-  }
-
-  view({ back }) {
-    return h('div', null, this.isWaiting ? this.wait() : this.type(back));
-  }
-
-  wait() {
-    return h(
-      'div',
-      { key: 'wait' },
-      stepHead(t('setup.wait'), t('setup.wait.text')),
-      loading(t('setup.wait.now')),
-      this.problem && trouble(this.problem),
-      foot(button(t('cancel'), () => this.stop(null))),
-    );
-  }
-
-  type(back) {
-    return h(
-      'form',
-      {
-        key: 'type',
-        onsubmit: () => this.go(),
-        ref: (node) => {
-          this.node = node;
-          startInField(node);
-        },
-      },
-      stepHead(t('setup.code'), t('setup.code.text'), false),
-      this.ended && h('div', { id: 'code-ended' }, note('warn', t(this.ended === 'refused' ? 'setup.code.refused' : 'setup.code.expired'), t('setup.code.again'))),
-      h(Field, {
-        label: t('setup.code.label'),
-        about: this.ended ? 'code-ended' : ABOUT_PAGE,
-        className: 'code',
-        value: this.code,
-        wrong: this.wrong,
-        placeholder: CODE_LOOKS_LIKE,
-        autocomplete: 'off',
-        autocapitalize: 'characters',
-        spellcheck: 'false',
-        dir: 'ltr',
-        oninput: (event) => {
-          this.code = event.target.value;
-        },
-      }),
-      this.problem && trouble(this.problem),
-      foot(button(t('next'), null, { kind: 'main', type: 'submit' }), button(t('back'), back)),
-    );
-  }
-
-  async go() {
-    const letters = lettersOf(this.code);
-    const { name, choice } = this.props;
-    this.ended = null;
-    this.problem = null;
-    this.wrong = letters.length === CODE_LETTERS ? null : t('setup.code.length', { n: letters.length });
-    if (!this.wrong) {
-      try {
-        await call('setup.join_start', { code: letters.match(/.{5}/g).join('-'), ...asRequest(choice), computer_name: name });
-        this.code = '';
-        this.isWaiting = true;
-        this.askLater();
-      } catch (error) {
-        if (error.code === 'wrong') this.wrong = asWrong(error);
-        else this.problem = error;
-      }
-    }
-    this.update();
-    if (this.wrong) toFirstWrong(this.node);
-  }
-
-  askLater() {
-    this.timer = setTimeout(() => this.ask(), ASK_AGAIN);
-  }
-
-  async ask() {
-    let state = 'waiting';
-    try {
-      ({ state } = await call('setup.join_status'));
-      this.problem = null;
-    } catch (error) {
-      this.problem = error;
-    }
-    if (!this.isOpen || !this.isWaiting) return;
-    if (state === 'ready') {
-      this.props.next();
-    } else if (state === 'waiting') {
-      this.update();
-      this.askLater();
-    } else {
-      this.stop(state);
-    }
-  }
-
-  stop(ended) {
-    clearTimeout(this.timer);
-    this.isWaiting = false;
-    this.ended = ended;
-    this.problem = null;
     this.update();
   }
 }

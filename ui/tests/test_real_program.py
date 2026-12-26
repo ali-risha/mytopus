@@ -170,6 +170,23 @@ def test_everyday_things(start):
     assert desk.refused("areas.delete", id="personal") == "not_allowed"
 
 
+def use_code(desk, laptop, place):
+    """The laptop uses a code of the desk. The answer is the number that both of them show then."""
+    code = desk.ask("computers.add_start")["code"]
+    laptop.ask("setup.join_start", code=code, place=place, computer_name="Laptop")
+    seen = {}
+
+    def both_ask():
+        seen["laptop"] = laptop.ask("setup.join_status")
+        seen["desk"] = desk.ask("computers.add_status")
+        return {one["state"] for one in seen.values()} == {"asking"}
+
+    desk.until(both_ask, "both ask")
+    assert seen["desk"]["name"] == "Laptop"
+    assert seen["laptop"]["check"] == seen["desk"]["check"]
+    return seen["desk"]["check"]
+
+
 def test_several_computers(start, tmp_path):
     storage = tmp_path / "storage"
     storage.mkdir()
@@ -189,13 +206,19 @@ def test_several_computers(start, tmp_path):
 
     laptop = start("laptop")
     assert laptop.ask("copy.check", place=place)["has_brain"]
-    code = desk.ask("computers.add_start")["code"]
-    laptop.ask("setup.join_start", code=code, place=place, computer_name="Laptop")
-    waits = lambda: laptop.ask("setup.join_status")["state"] == "waiting"  # noqa: E731
-    desk.until(lambda: waits() and desk.ask("computers.add_status")["state"] == "asking", "the laptop asks")
-    assert desk.ask("computers.add_status")["name"] == "Laptop"
-    desk.ask("computers.add_answer", yes=True)
+    use_code(desk, laptop, place)
+    laptop.ask("setup.join_answer", yes=False)
+    desk.until(lambda: desk.ask("computers.add_status")["state"] == "refused", "the desk hears of the no")
+    assert laptop.ask("setup.join_status") == {"state": "refused", "check": None}
+    assert len(desk.ask("computers.list")["computers"]) == 1
+    check = use_code(desk, laptop, place)
+    assert laptop.refused("setup.join_answer", yes=True, check="") == "changed"
+    laptop.ask("setup.join_answer", yes=True, check=check)
+    assert laptop.ask("setup.join_status") == {"state": "waiting", "check": check}
+    assert desk.refused("computers.add_answer", yes=True) == "changed"
+    desk.ask("computers.add_answer", yes=True, check=check)
     laptop.until(lambda: laptop.ask("setup.join_status")["state"] == "ready", "the laptop is let in")
+    assert desk.ask("computers.add_status") == {"state": "done", "name": "Laptop", "check": None}
     assert laptop.ask("items.list")["items"][0]["title"] == "Roses"
 
     laptop.ask("items.save", kind="fact", area="personal", title="Cake", text="With cherries.")

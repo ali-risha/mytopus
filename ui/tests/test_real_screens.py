@@ -92,6 +92,24 @@ def groups(app, name):
     return parts.get_by_role("listitem").all_inner_texts()
 
 
+def number(app):
+    """The number that has to be the same on both computers."""
+    app.title("Do both computers show the same number?")
+    return app.page.locator(".same-number > :first-child").inner_text()
+
+
+def show_code(app, button):
+    app.click(button)
+    app.title("Code for the other computer")
+    return "-".join(groups(app, "Code for the other computer"))
+
+
+def use_code(app, code):
+    app.field("Code from the other computer").fill(code.lower())
+    app.click("Next")
+    app.title("In a moment, both computers show a number")
+
+
 def write_entry(app, title, text):
     app.go("#/memory")
     app.link("New entry").click()
@@ -152,21 +170,26 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     desk.news("Now in use")
     desk.computer.until(lambda: desk.computer.ask("state")["waiting"] == 0, "nothing waits any more")
 
-    # A second computer gets in with a code, after a yes on the first one.
+    # A second computer gets in with a code, after a yes on both. At first the person says no.
     laptop = screens("laptop")
     begin(laptop, "Add this computer", "Laptop", copy)
     laptop.title("Type in the code")
     desk.go("#/computers")
     desk.link("Add a computer").click()
-    desk.click("Show the code")
-    desk.title("Code for the other computer")
-    code = "-".join(groups(desk, "Code for the other computer"))
-    laptop.field("Code from the other computer").fill(code.lower())
-    laptop.click("Next")
-    laptop.title("Look at your other computer")
-    desk.title("Is this your computer?")
-    desk.sees("Laptop")
-    desk.click("Yes, it is mine")
+    use_code(laptop, show_code(desk, "Show the code"))
+    first = number(laptop)
+    assert number(desk) == first
+    laptop.click("No, stop")
+    laptop.title("This computer was not added")
+    desk.title("Nothing was shared")
+    laptop.click("Type in the new code")
+    use_code(laptop, show_code(desk, "Show a new code"))
+    second = number(laptop)
+    assert number(desk) == second != first
+    laptop.click("Yes, the same number")
+    laptop.title("Now say yes on your other computer as well")
+    desk.sees("Laptop wants to share your brain.")
+    desk.click("Yes, let it in")
     desk.news("Laptop is added.")
     laptop.title("Which agents should share the memory?")
     laptop.sees("No agents were found on this computer.")

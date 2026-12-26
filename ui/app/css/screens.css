@@ -527,9 +527,17 @@
   background: #ffffff;
 }
 
-.big-name {
-  font-size: var(--title);
-  font-weight: 600;
+/* Two people, or one between two desks, compare it from one screen to the other. */
+.same-number {
+  justify-self: start;
+  max-inline-size: 100%;
+  padding: var(--s3) var(--s5);
+  border: 1px solid var(--line);
+  border-radius: var(--round-l);
+  background: var(--surface);
+  font: 700 3.5rem / 1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-align: center;
 }
 
 .kit-sheet {
