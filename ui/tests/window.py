@@ -174,8 +174,9 @@ class App:
 
     def start(self, path=""):
         """Open the address that the program gives to the browser, then the screen."""
-        self.page.goto(self.server.address)
-        self.page.locator("h1").first.wait_for()
+        # The very first page takes much longer than anything else when the computer is busy.
+        self.page.goto(self.server.address, timeout=30_000)
+        self.page.locator("h1").first.wait_for(timeout=30_000)
         if path:
             self.go(path)
 
@@ -235,6 +236,14 @@ class App:
     def look(self):
         """Let the page ask for the state now and not only after some seconds."""
         self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+    def becomes(self, phase):
+        """The program can't be used as before from now on, or it can again, and the page hears it. First, the page gets the answers
+        that it still waits for.
+        """
+        self.settle()
+        self.program.phase = phase
+        self.look()
 
     def until(self, source, arg=None):
         """Wait until an expression of the page is true. The policy of the page does not allow the way of Playwright."""

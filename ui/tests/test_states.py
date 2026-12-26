@@ -87,13 +87,11 @@ def test_it_can_not_be_opened(open_app, phase, title, text):
 def test_it_is_locked_while_somebody_uses_it(app):
     app.go("#/computers")
     app.click("Remove: Desktop")
-    app.program.phase = "locked"
-    app.look()
+    app.becomes("locked")
     app.title("Mytopus can’t open your brain right now")
     expect(app.dialog).to_have_count(0)
     app.has_focus("Mytopus can’t open your brain right now")  # so a screen reader reads it
-    app.program.phase = "ready"
-    app.look()
+    app.becomes("ready")
     app.title("Computers and recovery")
 
 
@@ -435,8 +433,7 @@ def open_nobody(app):
 
 
 def lock(app):
-    app.program.phase = "locked"
-    app.look()
+    app.becomes("locked")
 
 
 @pytest.mark.parametrize(

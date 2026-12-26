@@ -188,8 +188,7 @@ def is_not_connected(app):
 
 
 def has_lost_its_folder(app):
-    app.program.phase = "new"
-    app.look()
+    app.becomes("new")
     app.title("Please open Mytopus again")
 
 

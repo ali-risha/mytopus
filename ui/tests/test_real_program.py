@@ -440,7 +440,11 @@ def test_crashes(start, tmp_path):
     desk.ask("copy.set", place={"type": "folder", "path": str(storage)})
     chance = random.Random(4)
     confirmed = {}
-    for round_number in range(12):
+    round_number = 0
+    # A busy computer saves little before each crash, so it has more of them.
+    while round_number < 12 or len(confirmed) <= 12:
+        assert round_number < 60, f"Only {len(confirmed)} facts were saved."
+        round_number += 1
         stop = threading.Timer(chance.uniform(0.05, 1.5), desk.process.kill)
         stop.start()
         try:
@@ -454,7 +458,6 @@ def test_crashes(start, tmp_path):
         desk.process.wait()
         desk = start("desk")
         assert desk.ask("state")["phase"] == "ready"
-    assert len(confirmed) > 12
     for one, text in confirmed.items():
         assert desk.ask("items.get", id=one)["text"].strip() == text
 

@@ -239,8 +239,7 @@ def test_a_page_that_was_ready_does_not_go_to_the_set_up(app):
     """Nobody expects to be asked for the recovery key all of a sudden."""
     app.go("#/tasks")
     app.title("Tasks")
-    app.program.phase = "new"
-    app.look()
+    app.becomes("new")
     app.title("Please open Mytopus again")
     app.sees("Mytopus can’t find your memory on this computer.", "Put the folder back if you can.")
     app.try_again()
