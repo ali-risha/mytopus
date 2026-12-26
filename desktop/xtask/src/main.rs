@@ -139,9 +139,29 @@ fn write_notices(targets: &[&str]) -> Result<(), String> {
 
 /// Cargo reads these settings because of .cargo/config.toml, also when Tauri builds the app.
 fn write_settings(folders: &[PathBuf], targets: &[&str]) -> Result<(), String> {
-    let text = traces::settings(folders, targets)?;
+    let mut text = traces::settings(folders, targets)?;
+    if targets.iter().any(|target| MACS.contains(target)) {
+        // Tauri cares for this only when it builds the app. Without it, the libraries in C would
+        // need the newest macOS.
+        let oldest = oldest_mac()?;
+        text += &format!("MACOSX_DEPLOYMENT_TARGET = {{ value = {oldest}, force = true }}\n");
+    }
     let file = app_folder().join(".cargo").join("this-computer.toml");
     put(&file, text.as_bytes(), |file| fs::write(file, &text))
+}
+
+/// The oldest macOS that the app is made for, in quotes.
+fn oldest_mac() -> Result<String, String> {
+    let file = app_folder().join("tauri.conf.json");
+    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let settings: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let version = &settings["bundle"]["macOS"]["minimumSystemVersion"];
+    if version.is_string() {
+        Ok(version.to_string())
+    } else {
+        Err(format!("{} names no macOS version.", file.display()))
+    }
 }
 
 /// Builds the program for one kind of computer. Returns where it is.
@@ -273,4 +293,14 @@ fn failed(command: &Command, why: &str) -> String {
         "{} did not work: {why}",
         command.get_program().to_string_lossy()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_needs_no_newer_mac_than_the_app() {
+        assert_eq!(oldest_mac(), Ok("\"12.0\"".to_owned()));
+    }
 }
