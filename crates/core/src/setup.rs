@@ -11,11 +11,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::files;
+use crate::graph::MAX_ENDS;
 use crate::ids::{DeviceId, KeyId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
 use crate::keys::{SecretKey, VaultKey};
 use crate::names::is_invisible;
-use crate::op::{Action, FORMAT, SignedGenesis, check_recovery_proof, recovery_proof};
+use crate::op::{Action, FORMAT, Heads, SignedGenesis, recovery_proof};
 use crate::remote::Remote;
 use crate::ring::{Ring, RingError, parse_wrapped_name};
 use crate::store::{Store, StoreError, now_ms};
@@ -49,8 +50,6 @@ pub enum SetupError {
     Changed,
     #[error("This computer was not let in.")]
     NotLetIn,
-    #[error("This computer seems to exist twice, so your other computers don't listen to it.")]
-    Twin,
 }
 
 /// A brain that is ready to use.
@@ -230,10 +229,11 @@ pub struct Recovery {
 
 /// What there was to see before the person answered.
 struct Shown {
-    /// The computers that belong to the brain.
+    /// The computers that belong to the brain, and the contested ones. If the person shuts out
+    /// somebody, then those can be in again whom that one had shut out.
     computers: BTreeSet<DeviceId>,
-    /// The number of the last change of each computer.
-    heights: BTreeMap<DeviceId, u64>,
+    /// For every computer, the last changes that count if the person says that it is lost.
+    last: BTreeMap<DeviceId, Heads>,
     missing: BTreeSet<DeviceId>,
     is_incomplete: bool,
 }
@@ -244,9 +244,19 @@ struct Answers {
     gone: BTreeSet<DeviceId>,
 }
 
-fn members(store: &Store) -> BTreeSet<DeviceId> {
-    let active = store.state().membership.active();
-    active.map(|(id, _)| id.clone()).collect()
+impl Shown {
+    fn new(store: &Store, kit: &SecretKey, report: Report) -> Self {
+        let (membership, kit) = (&store.state().membership, kit.public().kit_id());
+        let known = membership.members.keys();
+        let is_open = |id: &&DeviceId| membership.belongs(id) || membership.is_contested(id);
+        let last = |id: &DeviceId| (id.clone(), store.heads_for_removal(id, &kit));
+        Self {
+            computers: known.clone().filter(is_open).cloned().collect(),
+            last: known.map(last).collect(),
+            is_incomplete: is_incomplete(&report),
+            missing: report.missing,
+        }
+    }
 }
 
 /// Whether there is something in the storage that can't be read, or something is not there that
@@ -255,11 +265,11 @@ fn is_incomplete(report: &Report) -> bool {
     report.unreadable > 0 || report.missing_contents > 0
 }
 
-/// Fails if this kit was replaced, or if the change that made it valid has not arrived yet.
+/// Fails if this kit was replaced, or if the change that brings it in has not arrived yet.
 fn check_kit(store: &Store, kit: &SecretKey) -> Result<(), SetupError> {
     if kit_fits(store, kit) {
         Ok(())
-    } else if is_proven(store, kit) {
+    } else if store.state().membership.is_out(&kit.public().kit_id()) {
         Err(SetupError::WrongKit)
     } else {
         Err(SyncError::Incomplete.into())
@@ -298,12 +308,7 @@ impl Recovery {
             Ok(Self {
                 home: home.to_owned(),
                 kit: kit.clone(),
-                shown: Shown {
-                    computers: members(&store),
-                    heights: store.heights(),
-                    is_incomplete: is_incomplete(&report),
-                    missing: report.missing,
-                },
+                shown: Shown::new(&store, kit, report),
                 opened: Some(Opened { store, ring }),
                 tried: None,
             })
@@ -314,7 +319,9 @@ impl Recovery {
         result
     }
 
-    /// What was in the storage. Nothing after a [`Self::finish`] that has failed.
+    /// What was in the storage. Nothing after a [`Self::finish`] that has failed. The person has to
+    /// see the computers that belong to the brain and also the contested ones, because these can be
+    /// in again when another one is shut out.
     pub fn store(&self) -> Option<&Store> {
         Some(&self.opened.as_ref()?.store)
     }
@@ -398,10 +405,10 @@ impl Recovery {
         let Answers { computer, gone } = &*self.tried.insert(answers);
         store.write(|w| {
             let membership = w.store().state().membership.clone();
-            for (id, _) in membership.active().filter(|(id, _)| gone.contains(id)) {
-                let last = self.shown.heights.get(id).copied().unwrap_or(0);
-                let action = removal(w.store(), id, Some(last));
-                w.add_as(&self.kit, action)?;
+            let is_open = |id: &&DeviceId| membership.belongs(id) || membership.is_contested(id);
+            for id in gone.iter().filter(is_open) {
+                let last = self.shown.last.get(id).cloned().unwrap_or_default();
+                w.add_as(&self.kit, removal(id, last))?;
             }
             if !membership.members.contains_key(&me.id()) {
                 let name = computer.clone();
@@ -412,7 +419,7 @@ impl Recovery {
         // What a lost computer has done since then is void now, but somebody else can have added
         // one, too. The person was not asked about it, so it must not get the new key.
         let is_new = |id: &DeviceId| id != store.me() && !self.shown.computers.contains(id);
-        if members(store).iter().any(is_new) {
+        if store.state().membership.active().any(|(id, _)| is_new(id)) {
             return Err(SetupError::Changed);
         }
         exchange(store, ring, remote)
@@ -433,9 +440,6 @@ pub(crate) fn exchange(
         }
         if report.removed {
             return Err(StoreError::Removed.into());
-        }
-        if report.forked.contains(store.me()) {
-            return Err(SetupError::Twin);
         }
         // Without a key, nothing was sent. The next run makes one.
         if !report.no_key {
@@ -458,30 +462,31 @@ pub fn kit_opens(
     }))
 }
 
-/// Whether this is the kit that is valid now, and whether its owner made it for this brain.
+/// Whether this kit belongs to the brain. It does not any more once it was replaced.
 pub fn kit_fits(store: &Store, kit: &SecretKey) -> bool {
-    is_proven(store, kit) && store.state().membership.recovery_id == kit.public().id()
+    store.state().membership.belongs(&kit.public().kit_id())
 }
 
-/// Whether this kit was made for this brain. It may have been replaced since then.
-fn is_proven(store: &Store, kit: &SecretKey) -> bool {
-    let id = kit.public().id();
-    store.genesis().recovery.id() == id
-        || store.entries().any(|entry| {
-            matches!(&entry.op.action, Action::RecoverySet { key, proof }
-                if key.id() == id && check_recovery_proof(store.vault(), key, proof))
-        })
-}
-
-/// Make this the recovery kit from now on. The old one stops working. The next sync gives the
-/// new kit all keys and makes a new vault key that the old kit doesn't know.
+/// Make this the recovery kit from now on. All others stop working. The next sync gives the new kit
+/// all keys and makes a new vault key that the others don't know.
 pub fn replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<(), SetupError> {
     ring.share_all(&kit.public())?;
-    let action = Action::RecoverySet {
-        key: kit.public(),
-        proof: recovery_proof(store.vault(), kit),
-    };
-    store.write(|w| w.add(action).map(|_| ()))?;
+    let proof = recovery_proof(store.vault(), kit);
+    store.write(|w| {
+        let store = w.store();
+        let known = store.state().membership.kits.keys();
+        let new = kit.public().kit_id();
+        let mut old: BTreeMap<DeviceId, Heads> = BTreeMap::new();
+        let mut room = MAX_ENDS;
+        for id in known.filter(|id| **id != new) {
+            let last = store.heads_for_removal(id, store.me());
+            let last: Heads = last.into_iter().take(room).collect();
+            room -= last.len();
+            old.insert(id.clone(), last);
+        }
+        let key = kit.public();
+        w.add(Action::RecoverySet { key, proof, old }).map(|_| ())
+    })?;
     Ok(())
 }
 
@@ -489,17 +494,17 @@ pub fn replace_kit(store: &mut Store, ring: &Ring, kit: &SecretKey) -> Result<()
 /// gives everybody else a new vault key. Bring this computer up to date first, because changes of
 /// the removed one that have not arrived here will be ignored.
 pub fn remove_computer(store: &mut Store, id: &DeviceId) -> Result<(), StoreError> {
-    let action = removal(store, id, None);
-    store.write(|w| w.add(action).map(|_| ()))
+    store.write(|w| {
+        let last = w.store().heads_for_removal(id, w.store().me());
+        w.add(removal(id, last)).map(|_| ())
+    })
 }
 
-/// The change that removes a computer. Everything counts that has arrived from it here, or less if
-/// there is another last number.
-pub(crate) fn removal(store: &Store, id: &DeviceId, last: Option<u64>) -> Action {
-    let here = store.heights().get(id).copied().unwrap_or(0);
+/// The change that removes a computer. Of what it did, only `last` and everything before that counts.
+pub(crate) fn removal(id: &DeviceId, last: Heads) -> Action {
     Action::DeviceRemove {
         device: id.clone(),
-        last: last.map_or(here, |last| last.min(here)),
+        last,
     }
 }
 
@@ -512,14 +517,16 @@ pub(crate) enum Joined {
     No,
 }
 
-/// Finish joining a brain after another computer said yes. Without success, nothing is left of it.
+/// Finish joining a brain after another computer said yes. That one has told which changes it knows.
+/// If they are not all here, somebody could be showing this computer an earlier time, for example
+/// one before a removal. Without success, nothing is left of it.
 pub(crate) fn join(
     home: &Path,
     keychain: &dyn Keychain,
     remote: &dyn Remote,
     key: &SecretKey,
     genesis: &SignedGenesis,
-    limits: BTreeMap<DeviceId, u64>,
+    known: &BTreeMap<DeviceId, Heads>,
 ) -> Result<Joined, SetupError> {
     if Store::exists(home) {
         return Err(StoreError::Exists.into());
@@ -528,18 +535,19 @@ pub(crate) fn join(
         keep_key(home, keychain, key)?;
         let mut ring = Ring::open(&keys_dir(home), key)?;
         let mut store = Store::create(home, key.clone(), genesis)?;
-        store.set_limits(limits)?;
-        match sync(&mut store, &mut ring, remote) {
+        match pull(&mut store, &mut ring, remote) {
             Ok(_) => {}
             // The keys for this computer are still on their way.
             Err(SyncError::OtherBrain | SyncError::Incomplete) => return Ok(Joined::NotYet),
             Err(e) => return Err(e.into()),
         }
-        let members = &store.state().membership.members;
-        Ok(match members.get(store.me()).map(|member| member.cut) {
-            Some(None) => Joined::Yes(Box::new(Opened { store, ring })),
-            Some(Some(_)) => Joined::No,
-            None => Joined::NotYet,
+        let membership = &store.state().membership;
+        Ok(if membership.is_out(store.me()) {
+            Joined::No
+        } else if membership.belongs(store.me()) && store.has(known) {
+            Joined::Yes(Box::new(Opened { store, ring }))
+        } else {
+            Joined::NotYet
         })
     })();
     if !matches!(result, Ok(Joined::Yes(_))) {

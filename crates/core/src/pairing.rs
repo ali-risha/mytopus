@@ -31,7 +31,7 @@ use zeroize::Zeroizing;
 use crate::ids::{DeviceId, hex, random_bytes, unhex};
 use crate::keychain::Keychain;
 use crate::keys::{PairCode, PublicKey, SecretKey};
-use crate::op::{Action, FORMAT, SignedGenesis, message};
+use crate::op::{Action, FORMAT, Heads, SignedGenesis, message};
 use crate::remote::{Remote, RemoteError};
 use crate::ring::Ring;
 use crate::setup::{Joined, Opened, SetupError, clean_computer_name, exchange, join, removal};
@@ -40,7 +40,7 @@ use crate::sync::SyncError;
 
 /// How long a code can be used.
 pub const VALID_MS: i64 = 30 * 60 * 1000;
-const MAX_FILE: u64 = 64 << 10;
+const MAX_FILE: u64 = 256 << 10;
 
 /// The messages. Their files are named like this.
 const OFFER: &str = "offer";
@@ -89,8 +89,8 @@ struct SignedAnswer {
 struct Answer {
     /// `None` means no.
     genesis: Option<SignedGenesis>,
-    /// Removed computers and replaced recovery kits, see [`Store::set_limits`].
-    limits: BTreeMap<DeviceId, u64>,
+    /// The newest changes that the old computer knows. The new one needs all of them.
+    known: BTreeMap<DeviceId, Heads>,
 }
 
 impl SignedAnswer {
@@ -260,14 +260,15 @@ impl Refusal {
     pub fn shut_out(&self, store: &mut Store) -> Result<bool, StoreError> {
         self.say();
         store.write(|w| {
-            let members = &w.store().state().membership.members;
-            let Some(member) = members.get(&self.guest) else {
+            let (store, guest) = (w.store(), &self.guest);
+            let membership = &store.state().membership;
+            if !membership.members.contains_key(guest) {
                 return Ok(false);
-            };
-            if member.cut.is_none() {
+            }
+            let is_out = membership.is_out(guest) && !membership.is_contested(guest);
+            if !is_out || store.counted().any(|entry| entry.op.dev == *guest) {
                 // Nothing that it did in the meantime counts.
-                let action = removal(w.store(), &self.guest, Some(0));
-                w.add(action)?;
+                w.add(removal(guest, Heads::new()))?;
             }
             Ok(true)
         })
@@ -410,17 +411,16 @@ impl Invitation {
             if refusal.is_said() {
                 return Err(SetupError::NotLetIn);
             }
-            let members = &w.store().state().membership.members;
-            match members.get(&guest.id()).map(|member| member.cut) {
-                Some(None) => {}
+            let membership = &w.store().state().membership;
+            if membership.is_out(&guest.id()) {
                 // It was removed in the meantime, and it never comes back with the same key.
-                Some(Some(_)) => return Err(SetupError::NotLetIn),
-                None => {
-                    w.add(Action::DeviceAdd {
-                        key: guest.key.clone(),
-                        name: guest.name.clone(),
-                    })?;
-                }
+                return Err(SetupError::NotLetIn);
+            }
+            if !membership.belongs(&guest.id()) {
+                w.add(Action::DeviceAdd {
+                    key: guest.key.clone(),
+                    name: guest.name.clone(),
+                })?;
             }
             Ok(())
         })?;
@@ -431,7 +431,7 @@ impl Invitation {
         }
         let answer = Answer {
             genesis: Some(store.signed_genesis().clone()),
-            limits: store.cuts(),
+            known: store.newest(),
         };
         put(remote, &self.code, ANSWER, &self.sign(guest, &answer))
     }
@@ -444,7 +444,7 @@ impl Invitation {
     fn prepare_refusal(&self, guest: &Guest) -> Result<Refusal, SetupError> {
         let no = Answer {
             genesis: None,
-            limits: BTreeMap::new(),
+            known: BTreeMap::new(),
         };
         let no = self.code.seal(&self.sign(guest, &no));
         Ok(Refusal {
@@ -607,18 +607,18 @@ impl Joining {
         };
         let answer = get::<SignedAnswer>(remote, &self.code, ANSWER)?;
         let answer = answer.and_then(|answer| answer.content.read(&asked.offer.content.key, talk));
-        let (genesis, limits) = match answer {
+        let (genesis, known) = match answer {
             None if self.said_yes || is_over => return Ok(still()),
             None => return Ok(Step::Compare),
             Some(Answer { genesis: None, .. }) => return Ok(Step::Refused),
             Some(_) if !self.said_yes => return Ok(Step::Compare),
             Some(Answer {
                 genesis: Some(genesis),
-                limits,
-            }) => (genesis, limits),
+                known,
+            }) => (genesis, known),
         };
         genesis.read().map_err(|_| SyncError::OtherBrain)?;
-        let joined = join(home, keychain, remote, &self.key, &genesis, limits)?;
+        let joined = join(home, keychain, remote, &self.key, &genesis, &known)?;
         Ok(match joined {
             Joined::Yes(opened) => Step::Done(opened),
             Joined::NotYet => Step::Waiting,

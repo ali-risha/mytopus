@@ -21,6 +21,10 @@ const MAX_NUMBER: u64 = 1 << 40;
 /// Latest time that is accepted: the end of the year 9999.
 pub const MAX_TIME: i64 = 253_402_300_799_999;
 
+/// The last changes of one device or recovery kit that are meant. Normally that is one. There are
+/// more if its log has branches, for example because its files were copied.
+pub type Heads = BTreeSet<OpId>;
+
 /// What kind of thing an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -99,16 +103,18 @@ pub enum Action {
         key: PublicKey,
         name: String,
     },
-    /// Changes of this device after number `last` don't count.
+    /// Shuts out a device. Of its changes, only `last` and those before them count.
     DeviceRemove {
         device: DeviceId,
-        last: u64,
+        last: Heads,
     },
-    /// A new recovery kit replaces the old one.
+    /// A new recovery kit. It shuts out the kits in `old`, normally all earlier ones, in the same
+    /// way as a device is removed.
     RecoverySet {
         key: PublicKey,
         /// Signature of the new kit over the brain's id, see [`recovery_proof`].
         proof: String,
+        old: BTreeMap<DeviceId, Heads>,
     },
     /// The author made a new vault key. Everybody who belongs to the brain gets it.
     Epoch {
@@ -133,21 +139,49 @@ impl Action {
                 | Action::Epoch { .. }
         )
     }
+
+    /// Whom this shuts out, and the last changes of each of them that still count. Two things can
+    /// do that, and nobody else is meant if a kit stands in the place of a device.
+    pub fn shuts_out(&self) -> impl Iterator<Item = (&DeviceId, &Heads)> {
+        let device = match self {
+            Action::DeviceRemove { device, last } => Some((device, last)),
+            _ => None,
+        };
+        let kits = match self {
+            Action::RecoverySet { old, .. } => Some(old),
+            _ => None,
+        };
+        device.into_iter().chain(kits.into_iter().flatten())
+    }
+
+    /// Whether a recovery kit may sign this. It lets computers in and shuts them out, and nothing
+    /// else. What only a newer Mytopus understands does nothing, no matter who signs it.
+    pub fn is_for_kits(&self) -> bool {
+        matches!(
+            self,
+            Action::DeviceAdd { .. }
+                | Action::DeviceRemove { .. }
+                | Action::RecoverySet { .. }
+                | Action::Unknown
+        )
+    }
 }
 
 /// One change as its author wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Op {
     pub v: u32,
+    /// The device or the recovery kit that signs it.
     pub dev: DeviceId,
-    /// 1, 2, 3... for each device.
+    /// One more than the highest number in `prev`.
     pub seq: u64,
-    /// The device's previous change.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prev: Option<OpId>,
-    /// Highest number seen from every other device.
+    /// The author's own last changes. Nothing if this is the first one.
+    #[serde(default, skip_serializing_if = "Heads::is_empty")]
+    pub prev: Heads,
+    /// The last changes of others that the author has seen. Those that one of them has seen in its
+    /// turn are left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub seen: BTreeMap<DeviceId, u64>,
+    pub seen: BTreeMap<DeviceId, Heads>,
     /// Milliseconds since 1970, by the clock of the device.
     pub at: i64,
     #[serde(rename = "do")]
@@ -155,20 +189,27 @@ pub struct Op {
 }
 
 impl Op {
-    /// Whether the numbers and the time can be right. Once a change is taken in, every computer
-    /// calculates with them from then on. So a stolen computer must not be able to give the others
+    /// Whether the number, the time and the author's own changes can be right, as far as that can
+    /// be told without knowing any other change. Once a change is taken in, every computer
+    /// calculates with it from then on. So a stolen computer must not be able to give the others
     /// numbers that no calculation can bear.
     fn is_possible(&self) -> bool {
-        let seen = |device: &DeviceId| self.seen.get(device).copied().unwrap_or(0);
-        let last_was_seen = match &self.action {
-            Action::DeviceRemove { device, last } if *device == self.dev => *last < self.seq,
-            Action::DeviceRemove { device, last } => *last <= seen(device),
-            _ => true,
-        };
-        last_was_seen
-            && (0..=MAX_TIME).contains(&self.at)
-            && self.seq <= MAX_NUMBER
-            && self.seen.values().all(|number| *number <= MAX_NUMBER)
+        (0..=MAX_TIME).contains(&self.at)
+            && (1..=MAX_NUMBER).contains(&self.seq)
+            && (self.seq == 1) == self.prev.is_empty()
+            && self.seen.get(&self.dev).is_none_or(Heads::is_empty)
+    }
+
+    /// The text that is signed and stored.
+    pub fn to_text(&self) -> String {
+        serde_json::to_string(self).expect("a change can always be written as JSON")
+    }
+
+    /// All changes that this one names, each with the signer under whose id it stands.
+    pub fn names(&self) -> impl Iterator<Item = (&DeviceId, &OpId)> {
+        let own = std::iter::once((&self.dev, &self.prev));
+        let named = own.chain(&self.seen).chain(self.action.shuts_out());
+        named.flat_map(|(signer, heads)| heads.iter().map(move |id| (signer, id)))
     }
 }
 
@@ -203,10 +244,15 @@ pub fn check_recovery_proof(vault: &VaultId, kit: &PublicKey, proof: &str) -> bo
     kit.verify(&message("mytopus/recovery/v1", vault.as_str(), ""), proof)
 }
 
+/// What the author of a change signs.
+pub(crate) fn text_to_sign(vault: &VaultId, op: &str) -> Vec<u8> {
+    message("mytopus/op/v1", vault.as_str(), op)
+}
+
 impl Signed {
     pub fn new(vault: &VaultId, key: &SecretKey, op: &Op) -> Self {
-        let text = serde_json::to_string(op).expect("a change can always be written as JSON");
-        let sig = key.sign(&message("mytopus/op/v1", vault.as_str(), &text));
+        let text = op.to_text();
+        let sig = key.sign(&text_to_sign(vault, &text));
         Self { op: text, sig }
     }
 
@@ -228,33 +274,28 @@ impl Signed {
             return Err(OpError::Newer);
         }
         let op: Op = serde_json::from_str(&self.op).map_err(|_| OpError::Malformed)?;
-        if op.v != FORMAT || op.seq == 0 || (op.seq == 1) != op.prev.is_none() || !op.is_possible()
-        {
-            return Err(OpError::Malformed);
+        match op.v == FORMAT && op.is_possible() {
+            true => Ok(op),
+            false => Err(OpError::Malformed),
         }
-        Ok(op)
     }
 
-    /// Which device says that it wrote this change, and the number. Every format has these two, so
-    /// this also works for a change that needs a newer Mytopus. Does not check the signature.
-    pub fn author(&self) -> Option<(DeviceId, u64)> {
+    /// Who says that they wrote this change. Every format has that, so this also works for a change
+    /// that needs a newer Mytopus. Does not check the signature.
+    pub fn author(&self) -> Option<DeviceId> {
         #[derive(Deserialize)]
         struct Head {
             dev: DeviceId,
-            seq: u64,
         }
         if self.op.len() > MAX_PAYLOAD {
             return None;
         }
         let head: Head = serde_json::from_str(&self.op).ok()?;
-        Some((head.dev, head.seq))
+        Some(head.dev)
     }
 
     pub fn verify(&self, vault: &VaultId, key: &PublicKey) -> bool {
-        key.verify(
-            &message("mytopus/op/v1", vault.as_str(), &self.op),
-            &self.sig,
-        )
+        key.verify(&text_to_sign(vault, &self.op), &self.sig)
     }
 }
 
@@ -342,7 +383,7 @@ mod tests {
             v: FORMAT,
             dev,
             seq: 1,
-            prev: None,
+            prev: Heads::new(),
             seen: BTreeMap::new(),
             at: 1_800_000_000_000,
             action: Action::Delete {
@@ -388,7 +429,7 @@ mod tests {
             Signed { op, sig }.author()
         };
         let newer = format!(r#"{{"v":2,"seq":7,"new":[],"dev":"{}"}}"#, op.dev);
-        assert_eq!(author(newer), Some((op.dev.clone(), 7)));
+        assert_eq!(author(newer), Some(op.dev.clone()));
         assert_eq!(author(r#"{"v":2,"seq":7}"#.into()), None);
         assert_eq!(author("[".repeat(100_000)), None);
         op.seq = 0;
@@ -401,13 +442,18 @@ mod tests {
             read(&serde_json::to_string(&op).unwrap()),
             Err(OpError::Malformed)
         );
-        // Numbers and times that nobody has honestly.
+        // Numbers and times that nobody has honestly, and own changes in the wrong place.
         op.seq = 1;
-        let other = SecretKey::generate().public().id();
-        let remove = |device: &DeviceId, last| Action::DeviceRemove {
-            device: device.clone(),
-            last,
+        let heads = Heads::from([OpId::of(b"another change")]);
+        let later = Op {
+            seq: 2,
+            prev: heads.clone(),
+            ..op.clone()
         };
+        assert_eq!(
+            read(&serde_json::to_string(&later).unwrap()),
+            Ok(later.clone())
+        );
         let impossible = [
             Op {
                 at: i64::MIN,
@@ -418,16 +464,15 @@ mod tests {
                 ..op.clone()
             },
             Op {
-                seen: BTreeMap::from([(other.clone(), u64::MAX)]),
-                ..op.clone()
+                seq: u64::MAX,
+                ..later.clone()
             },
             Op {
-                action: remove(&other, 4),
-                seen: BTreeMap::from([(other.clone(), 3)]),
-                ..op.clone()
+                seq: 1,
+                ..later.clone()
             },
             Op {
-                action: remove(&op.dev, 1),
+                seen: BTreeMap::from([(op.dev.clone(), heads)]),
                 ..op.clone()
             },
         ];
@@ -450,6 +495,50 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_change_names_others_in_four_places() {
+        let (me, other, kit) = (
+            SecretKey::generate().public().id(),
+            SecretKey::generate().public().id(),
+            SecretKey::generate().public().kit_id(),
+        );
+        let heads = |text: &str| Heads::from([OpId::of(text.as_bytes())]);
+        let new = SecretKey::generate();
+        let op = Op {
+            seq: 2,
+            prev: heads("own"),
+            seen: BTreeMap::from([(other.clone(), heads("seen"))]),
+            action: Action::RecoverySet {
+                key: new.public(),
+                proof: String::new(),
+                old: BTreeMap::from([(kit.clone(), heads("old"))]),
+            },
+            ..sample(me.clone())
+        };
+        let named = |op: &Op| -> Vec<(DeviceId, OpId)> {
+            let names = op.names();
+            names.map(|(who, id)| (who.clone(), id.clone())).collect()
+        };
+        let id = |text: &str| OpId::of(text.as_bytes());
+        let mut expected = vec![
+            (me, id("own")),
+            (other.clone(), id("seen")),
+            (kit, id("old")),
+        ];
+        assert_eq!(named(&op), expected);
+        let remove = Op {
+            action: Action::DeviceRemove {
+                device: other.clone(),
+                last: heads("last"),
+            },
+            ..op
+        };
+        expected[2] = (other, id("last"));
+        assert_eq!(named(&remove), expected);
+        let text = serde_json::to_string(&remove).unwrap();
+        assert!(text.contains(&format!(r#""last":["{}"]"#, id("last"))));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::files;
 use crate::ids::{DeviceId, KeyId};
 use crate::keys::{KeyError, PublicKey, SecretKey, VaultKey};
-use crate::state::{Epoch, Membership};
+use crate::membership::{Epoch, Membership};
 
 /// A wrapped key is about two kilobytes.
 pub const MAX_WRAPPED: u64 = 16 << 10;
@@ -106,8 +106,7 @@ impl Ring {
         })
     }
 
-    /// The key for new files. `None` if somebody was removed since the last one was made that this
-    /// device has.
+    /// The key for new files. `None` if somebody who is out can have every key that this device has.
     pub fn current(&self, membership: &Membership) -> Option<&VaultKey> {
         let known = self.known(membership);
         let clean = known.filter(|(_, epoch)| epoch.is_clean);
