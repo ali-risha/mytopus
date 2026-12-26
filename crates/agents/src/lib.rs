@@ -111,7 +111,7 @@ pub struct Wanted {
     pub text: String,
     pub skills: Vec<Skill>,
     /// Tool connections other than Mytopus itself. A tool that needs a secret is written as
-    /// `<program> run-tool <name>`, so no secret ever lands in an agent's file.
+    /// `<program> run-tool --agent <agent> <name>`, so no secret ever lands in an agent's file.
     pub tools: Vec<Tool>,
     /// Add the start-of-chat hook where the agent has one.
     pub hooks: bool,

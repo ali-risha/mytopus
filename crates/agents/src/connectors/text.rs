@@ -57,13 +57,14 @@ pub(crate) fn plan(draft: &mut Draft, wanted: &str) -> Result<(), AgentError> {
     let Some(table) = &draft.agent.text else {
         return Ok(());
     };
-    let wanted = wanted.trim();
+    let mut wanted = wanted.trim();
     let mut pages = Vec::new();
     for name in table.files {
         let path = draft.folder.join(name);
         match draft.open(&path, "your instructions and facts", markdown::START)? {
             Opened::File(data) => pages.push(open(path, data)?),
-            Opened::Link => return Ok(()),
+            // The agent may read just this one. Our part in another file would be of no use.
+            Opened::Link => wanted = "",
         }
     }
     let last = pages.len().saturating_sub(1);

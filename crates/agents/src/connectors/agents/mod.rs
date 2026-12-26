@@ -33,6 +33,7 @@ pub(crate) fn by_id(id: &str) -> Option<&'static Agent> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::edit::Format;
     use super::super::folders::fits;
     use super::*;
     use std::collections::BTreeSet;
@@ -52,6 +53,11 @@ mod tests {
                 // The person's own text needs room, too.
                 assert!(agent.limits.bytes * 2 <= text.largest, "{id}");
             }
+            let is_toml = agent
+                .hook
+                .as_ref()
+                .is_some_and(|h| h.format == Format::Toml);
+            assert!(!is_toml, "{id}: Mytopus can't add to a list in TOML yet");
             for note in agent.notes {
                 assert!(note.ends_with('.'), "{note}");
             }

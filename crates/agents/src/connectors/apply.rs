@@ -409,14 +409,23 @@ mod tests {
         link_folder(&real, &linked);
         let mut plan = place.plan(&[]);
         plan.places = vec![linked.clone()];
-        plan.changes.push(Change {
-            path: linked.join("a"),
-            before: None,
-            after: Some(b"x".to_vec()),
-            why: String::new(),
-        });
+        for name in ["a", "new/deep/b"] {
+            plan.changes.push(Change {
+                path: linked.join(name),
+                before: None,
+                after: Some(b"x".to_vec()),
+                why: String::new(),
+            });
+        }
         apply(&plan, &place.backups).unwrap();
         assert_eq!(fs::read(real.join("a")).unwrap(), b"x");
+        assert_eq!(fs::read(real.join("new/deep/b")).unwrap(), b"x");
+        plan.cleanup = vec![linked.join("new"), linked.join("new/deep")];
+        for change in &mut plan.changes {
+            std::mem::swap(&mut change.before, &mut change.after);
+        }
+        apply(&plan, &place.backups).unwrap();
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
     }
 
     #[test]
@@ -486,6 +495,8 @@ mod tests {
         for (moment, theirs, expected) in [
             (Moment::BeforeWriting, Some("theirs"), Some("theirs")),
             (Moment::BeforeReplacing, Some("theirs"), Some("theirs")),
+            // By chance the same as ours would be. It is theirs all the same.
+            (Moment::BeforeReplacing, Some("new"), Some("new")),
             (Moment::BeforeChecking, Some("theirs"), Some("theirs")),
             // The file vanished after we wrote it. Its old content is the best we can give back.
             (Moment::BeforeChecking, None, Some("old")),

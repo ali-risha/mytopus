@@ -48,15 +48,22 @@ pub(crate) enum Runner {
 pub(crate) struct Start {
     pub program: String,
     pub args: [String; 3],
-    /// Both together as one line for the shell of the agent.
+    /// Both together as one line for the shell of the agent. Not for [`Runner::Program`], which
+    /// has no shell.
     pub line: String,
     pub windows: bool,
 }
 
 /// Agents cut off longer texts, some of them in the middle of a word.
 const LONGEST_NOTE: usize = 9_500;
-/// Our entry in the record.
-const KEY: &str = "start";
+/// Our entry in the record. The tool connections can be in the same file, and none of ours has a
+/// name with a space in it.
+const KEY: &str = "start note";
+
+/// Whether an entry in the record is the start note, and not a tool connection.
+pub(crate) fn is_start_note(name: &str) -> bool {
+    name == KEY
+}
 
 fn args(agent: &str) -> [String; 3] {
     ["hook", agent, "session-start"].map(str::to_owned)
@@ -209,40 +216,33 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
     let mut settings = draft.settings(table.format, &path, data.as_deref())?;
     let written = draft.last.entries.get(&path);
     let old = written.and_then(|written| written.get(KEY));
-    let found = table.ours(&settings, agent.id).map_err(refuse)?;
+    let mut found = table.ours(&settings, agent.id).map_err(refuse)?;
+    let had_one = !found.is_empty();
     // Without a record, an entry that starts Mytopus for this agent counts as ours.
     let untouched = |now: &Value| old.is_none_or(|old| holds(now, old));
-    let has_changes = found.iter().any(|(_, now)| !untouched(now));
-    let had_one = !found.is_empty();
-    let mut spots = found.iter().filter(|(_, now)| untouched(now));
-    let keep = goal.as_ref().and_then(|goal| {
-        let ready = found.iter().find(|(_, now)| holds(now, goal));
-        ready
-            .or_else(|| spots.clone().next())
-            .map(|(spot, _)| *spot)
-    });
-    if let (Some(goal), Some(spot)) = (&goal, keep) {
-        update(&mut settings, &table.path(spot), old, goal).map_err(refuse)?;
-    }
-    // From the last to the first, because removing one moves those behind it.
-    while let Some((spot, _)) = spots.next_back() {
-        if keep != Some(*spot) {
-            table.remove(&mut settings, *spot).map_err(refuse)?;
+    let mut record = goal.clone();
+    if let Some(goal) = &goal {
+        // One entry is enough: the one that is as wanted, or else one that nobody changed.
+        let ready = found.iter().position(|(_, now)| holds(now, goal));
+        let keep = ready.or_else(|| found.iter().position(|(_, now)| untouched(now)));
+        if let Some(keep) = keep {
+            let (spot, _) = found.remove(keep);
+            update(&mut settings, &table.path(spot), old, goal).map_err(refuse)?;
+        } else if found.is_empty() {
+            table.add(&mut settings, goal).map_err(refuse)?;
+        } else {
+            draft.note(format!(
+                "You changed the Mytopus start note in {}, so Mytopus leaves it as it is.",
+                agent.name
+            ));
+            record = old.cloned();
+            found.clear();
         }
     }
-    let mut record = goal.clone();
-    if keep.is_none() && has_changes {
-        let end = match goal {
-            Some(_) => "so Mytopus leaves it as it is",
-            None => "so it stays",
-        };
-        draft.note(format!(
-            "You changed the Mytopus start note in {}, {end}.",
-            agent.name
-        ));
-        record = goal.and(old.cloned());
-    } else if let (Some(goal), None) = (&goal, keep) {
-        table.add(&mut settings, goal).map_err(refuse)?;
+    // Without Mytopus, they are of no use, whatever the person changed in them. From the last to
+    // the first, because removing one moves those behind it.
+    for (spot, _) in found.into_iter().rev() {
+        table.remove(&mut settings, spot).map_err(refuse)?;
     }
     table.tidy(&mut settings).map_err(refuse)?;
     let why = match (had_one, record.is_some()) {
@@ -250,11 +250,8 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
         (true, true) => format!("Updates the start note in {}", agent.name),
         (true, false) => format!("Removes the start note from {}", agent.name),
     };
-    draft.record.entries.remove(&path);
-    if let Some(entry) = record {
-        let entries = draft.record.entries.entry(path.clone()).or_default();
-        entries.insert(KEY.to_owned(), entry);
-    }
+    let entry = record.map(|entry| (KEY.to_owned(), entry));
+    draft.set_entries(&path, is_start_note, entry);
     draft.save(&path, data, &settings, why);
     Ok(())
 }
@@ -287,7 +284,7 @@ fn line(runner: Runner, windows: bool, program: &str, args: &[String]) -> Option
             || matches!(letter, '/' | '.' | '_' | '-')
             || windows && matches!(letter, '\\' | ':' | '~')
     };
-    let program = if program.chars().all(is_plain) {
+    let program = if runner == Runner::Program || program.chars().all(is_plain) {
         program.to_owned()
     } else if !windows {
         format!("'{}'", program.replace('\'', r"'\''"))
@@ -378,6 +375,7 @@ mod tests {
         }
         assert_eq!(line(Runner::Cmd, true, r"C:\100%\m.exe"), None);
         assert!(line(Runner::PowerShell, true, r"C:\100%\m.exe").is_some());
+        assert!(line(Runner::Program, true, r"C:\100%\m.exe").is_some());
         let share = r"\\server\my share\m.exe";
         assert_eq!(line(Runner::CmdWithoutQuotes, true, share), None);
         assert!(line(Runner::Cmd, true, share).is_some());

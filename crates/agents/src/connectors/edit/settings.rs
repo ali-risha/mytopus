@@ -456,5 +456,28 @@ mod tests {
             prop_assert_eq!(settings.finish().unwrap(), start.as_bytes());
             prop_assert!(settings.created().is_empty());
         }
+
+        /// The same for a file that is one long list, as DeepSeek Harness has it.
+        #[test]
+        fn items_of_a_list_leave_no_trace(
+            start in prop_oneof![
+                Just(""), Just("# mine\n"), Just("[]\n"), Just("# mine\r\n[ ]"), Just("[a, b]"),
+                Just("[ {a: 1}, # c\r\n]\r\n"), Just("[\n  a,\n  [b]\n]\n"), Just("- a: 1\n- b"),
+            ],
+            order in Just(vec![1, 2, 3]).prop_shuffle(),
+        ) {
+            let mut settings = open(Format::Yaml, start, &[]);
+            for number in 1..=3 {
+                settings.push(&[], &json!({"new": number})).unwrap();
+            }
+            for number in order {
+                let list = settings.root().unwrap().value();
+                let mut items = list.as_array().unwrap().iter();
+                let index = items.position(|item| item["new"] == json!(number)).unwrap();
+                settings.remove(&[Step::Item(index)]).unwrap();
+            }
+            settings.tidy().unwrap();
+            prop_assert_eq!(settings.finish().unwrap(), start.as_bytes());
+        }
     }
 }
