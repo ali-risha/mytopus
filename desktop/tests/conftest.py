@@ -17,7 +17,7 @@ IS_WINDOWS = os.name == "nt"
 if IS_WINDOWS:
     import native
 
-collect_ignore = [] if IS_WINDOWS else ["test_app.py", "test_installer.py"]
+collect_ignore = [] if IS_WINDOWS else ["test_app.py", "test_installer.py", "test_real_install.py"]
 
 HERE = Path(__file__).resolve().parent
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", HERE.parent / "target"))

@@ -28,6 +28,9 @@
 
 ; ---- Uninstaller ----
 
+; Where the program keeps its things. A register would not do: the macros of Tauri use them too.
+Var MytopusHome
+
 !macro NSIS_HOOK_PREUNINSTALL
   ReadEnvStr $0 "${UPDATE_SIGN}"
   ${If} $0 == "1"
@@ -39,7 +42,7 @@
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
     !insertmacro DISCONNECT_AGENTS "$INSTDIR\mytopus.exe"
     !insertmacro FIND_HOME
-    !insertmacro REMOVE_PROGRAM_OF_AGENTS "$1"
+    !insertmacro REMOVE_PROGRAM_OF_AGENTS
   ${EndIf}
 !macroend
 
@@ -49,10 +52,10 @@
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
     !insertmacro FIND_HOME
     ${If} $DeleteAppDataCheckboxState = 1
-      Delete "$1\desktop.json"
+      Delete "$MytopusHome\desktop.json"
     ${EndIf}
     ${If} $PassiveMode <> 1
-      !insertmacro SAY_WHAT_STAYS "$1"
+      !insertmacro SAY_WHAT_STAYS
     ${EndIf}
   ${EndIf}
 !macroend
@@ -75,42 +78,48 @@
   ${EndIf}
 !macroend
 
-; Where the program keeps its things, in $1. It looks at the same variable itself.
+; The program looks at the same variable itself.
 !macro FIND_HOME
-  ReadEnvStr $1 "MYTOPUS_HOME"
-  ${If} $1 == ""
-    StrCpy $1 "$PROFILE\.mytopus"
+  ReadEnvStr $MytopusHome "MYTOPUS_HOME"
+  ${If} $MytopusHome == ""
+    StrCpy $MytopusHome "$PROFILE\.mytopus"
   ${EndIf}
 !macroend
 
 ; Only what Mytopus put there itself, name by name. Everything else in this folder is the brain.
-!macro REMOVE_PROGRAM_OF_AGENTS home
+!macro REMOVE_PROGRAM_OF_AGENTS
   ; An agent that is still open may still run it.
   !insertmacro RestartManager_StartSession $RestartManagerSession
   ${If} $RestartManagerSession != ""
-    !insertmacro RestartManager_RegisterFile $RestartManagerSession "${home}\bin\mytopus.exe"
+    !insertmacro RestartManager_RegisterFile $RestartManagerSession "$MytopusHome\bin\mytopus.exe"
     ${If} $0 = 0
       System::Call 'RSTRTMGR::RmShutdown(p $RestartManagerSession, i ${RmForceShutdown}, p 0) i .r0'
     ${EndIf}
     !insertmacro RestartManager_EndSession $RestartManagerSession
   ${EndIf}
-  Delete "${home}\bin\mytopus.exe"
-  Delete "${home}\bin\origin.json"
-  Delete "${home}\bin\old-*"
-  Delete "${home}\bin\new-*"
-  RMDir "${home}\bin"
-  ; Files of the browser that showed the window.
-  RMDir /r "${home}\webview\EBWebView"
-  RMDir "${home}\webview"
+  Delete "$MytopusHome\bin\mytopus.exe"
+  Delete "$MytopusHome\bin\origin.json"
+  Delete "$MytopusHome\bin\old-*"
+  Delete "$MytopusHome\bin\new-*"
+  RMDir "$MytopusHome\bin"
+  ; The files of WebView2, which showed the window. It needs a moment to end.
+  ${For} $2 1 40
+    RMDir /r "$MytopusHome\webview\EBWebView"
+    ${IfNot} ${FileExists} "$MytopusHome\webview\EBWebView\*.*"
+      ${Break}
+    ${EndIf}
+    Sleep 250
+  ${Next}
+  RMDir "$MytopusHome\webview"
 !macroend
 
 ; The brain belongs to the person, not to the app. So it stays, but they have to know where.
-!macro SAY_WHAT_STAYS home
+!macro SAY_WHAT_STAYS
   ReadEnvStr $2 "MYTOPUS_BRAIN"
   ${If} $2 == ""
     StrCpy $2 "$PROFILE\Mytopus"
   ${EndIf}
   ${If} ${FileExists} "$2\*.*"
-    MessageBox MB_ICONINFORMATION|MB_OK "$(mytopusStays)$\n$\n$2$\n${home}" /SD IDOK
+    MessageBox MB_ICONINFORMATION|MB_OK "$(mytopusStays)$\n$\n$2$\n$MytopusHome" /SD IDOK
   ${EndIf}
 !macroend

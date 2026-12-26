@@ -220,9 +220,11 @@ def test_a_person_reads_that_the_memory_stays(make, home, tmp_path):
     (home.user / "Mytopus").mkdir()
     process = subprocess.Popen([make()], env=with_app(home, tmp_path))
     try:
-        message = native.dialog_of(process.pid)
-        text = "\n".join(native.text_of(c) for c in native.children_of(message, "Static"))
-        assert "Your memory is still on this computer" in text
+        # The window of the uninstaller itself is a dialog too.
+        message = native.wait_until(
+            lambda: next((d for d in native.windows_of(process.pid, native.DIALOG) if "still on this" in native.words_in(d)), None),
+            "the message")
+        text = native.words_in(message)
         assert str(home.user / "Mytopus") in text and str(home.own) in text
         native.post(message, native.WM_COMMAND, native.IDOK)
         assert process.wait(20) == 0

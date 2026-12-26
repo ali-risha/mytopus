@@ -17,7 +17,7 @@ user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, w
 DIALOG = "#32770"
 TRAY = "tray_icon_app"
 
-WM_CLOSE, WM_SETTEXT, WM_COMMAND, WM_LBUTTONUP = 0x10, 0x0C, 0x111, 0x202
+WM_CLOSE, WM_SETTEXT, WM_GETTEXT, WM_COMMAND, WM_LBUTTONUP = 0x10, 0x0C, 0x0D, 0x111, 0x202
 # Presses a button of a message, by its number.
 TDM_CLICK_BUTTON = 0x400 + 102
 # What the system sends when somebody uses the icon next to the clock.
@@ -134,9 +134,18 @@ def choose_path(dialog, path):
 
 def name_in(dialog):
     """The name that a dialog for files suggests."""
-    field = next(f for f in children_of(dialog, "Edit") if is_visible(f))
-    text = ctypes.create_unicode_buffer(1024)
-    user32.SendMessageTimeoutW(field, 0x0D, 1024, ctypes.addressof(text), 2, 5000, None)
+    return content_of(next(f for f in children_of(dialog, "Edit") if is_visible(f)))
+
+
+def words_in(dialog):
+    """What a simple message says."""
+    return "\n".join(content_of(f) for f in children_of(dialog, "Static"))
+
+
+def content_of(field):
+    """The text in a field of another program."""
+    text = ctypes.create_unicode_buffer(4096)
+    user32.SendMessageTimeoutW(field, WM_GETTEXT, 4096, ctypes.addressof(text), 2, 5000, None)
     return text.value
 
 

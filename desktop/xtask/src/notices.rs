@@ -12,6 +12,8 @@ Mytopus is built from the work of many people. Thank you!
 
 These are the libraries in it, with their licences. The source code of each one is at
 https://crates.io/crates/NAME/VERSION. Mytopus uses all of them as they are.
+
+Where a library lets everybody choose between several licences, Mytopus never takes the GPL.
 ";
 const LINE: &str =
     "================================================================================";

@@ -18,21 +18,25 @@ pub enum Startup {
     System(AutoLaunch),
     /// For a made-up home there is only a file in it, because the system does not know such homes.
     MadeUp { file: PathBuf, program: PathBuf },
+    /// The app is in a folder whose name can't be written into such a list.
+    Impossible,
 }
 
 impl Startup {
-    /// `program` is this app. `None` if its path can't be written into such a list.
-    pub fn of_the_system(program: &Path, identifier: &str) -> Option<Self> {
-        AutoLaunchBuilder::new()
+    /// `program` is this app.
+    pub fn of_the_system(program: &Path, identifier: &str) -> Self {
+        let Some(program) = program.to_str() else {
+            return Self::Impossible;
+        };
+        let entry = AutoLaunchBuilder::new()
             .set_app_name(texts::APP)
-            .set_app_path(program.to_str()?)
+            .set_app_path(program)
             .set_args(&[IN_BACKGROUND])
             .set_windows_enable_mode(WindowsEnableMode::CurrentUser)
             .set_macos_launch_mode(MacOSLaunchMode::LaunchAgent)
             .set_bundle_identifiers(&[identifier])
-            .build()
-            .ok()
-            .map(Self::System)
+            .build();
+        entry.map_or(Self::Impossible, Self::System)
     }
 
     pub fn made_up(home: &Path, program: &Path) -> Self {
@@ -48,6 +52,7 @@ impl Startup {
         match self {
             Self::System(entry) => entry.is_enabled().unwrap_or(false),
             Self::MadeUp { file, .. } => file.is_file(),
+            Self::Impossible => false,
         }
     }
 
@@ -60,6 +65,7 @@ impl Startup {
                 files::replace(file, line.as_bytes()).ok()
             }
             Self::MadeUp { file, .. } => files::remove(file).ok(),
+            Self::Impossible => (!on).then_some(()),
         };
         result.ok_or_else(|| ApiError::new(Code::Internal, texts::START_FAILED))
     }
@@ -143,10 +149,17 @@ mod tests {
     }
 
     #[test]
+    fn never_pretends() {
+        assert!(!Startup::Impossible.is_on());
+        assert!(Startup::Impossible.set(true).is_err());
+        assert!(Startup::Impossible.set(false).is_ok());
+    }
+
+    #[test]
     fn asks_the_system_for_the_right_thing() {
         // Nothing is written here: that would change the real list of this computer.
         let app = Path::new("/Apps/Mein Mytopus/mytopus-desktop");
-        let Some(Startup::System(entry)) = Startup::of_the_system(app, "io.example.app") else {
+        let Startup::System(entry) = Startup::of_the_system(app, "io.example.app") else {
             panic!("there is no entry");
         };
         assert_eq!(entry.get_app_name(), "Mytopus");

@@ -9,6 +9,7 @@ mod clean_start;
 mod closing;
 mod commands;
 mod dialogs;
+mod menu;
 mod notes;
 mod startup;
 mod texts;
@@ -77,7 +78,10 @@ fn run(own: PathBuf, places: Places) -> tauri::Result<()> {
         context.config_mut().identifier.push_str(&mark);
     }
     let by_the_computer = env::args_os().any(|arg| arg == IN_BACKGROUND);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::of_mac);
+    builder
         // This one has to be the first. It ends the app if Mytopus runs already.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|arg| arg == IN_BACKGROUND) {
@@ -90,6 +94,7 @@ fn run(own: PathBuf, places: Places) -> tauri::Result<()> {
             commands::save_text,
             commands::start_with_computer,
         ])
+        .on_menu_event(|app, event| menu::chosen(app, &event))
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
@@ -126,8 +131,7 @@ fn begin(app: &AppHandle, own: PathBuf, places: Places, by_the_computer: bool) {
     let home = places.home.clone();
     let startup = match made_up_home() {
         Some(_) => Startup::made_up(&home, &program),
-        None => Startup::of_the_system(&program, &app.config().identifier)
-            .unwrap_or_else(|| Startup::made_up(&home, &program)),
+        None => Startup::of_the_system(&program, &app.config().identifier),
     };
     let notebook = Notebook::open(&home);
     if startup.repair(&program, notebook.read().starts.as_deref()) {

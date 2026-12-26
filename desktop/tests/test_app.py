@@ -305,6 +305,18 @@ def test_the_computer_starts_it_quietly(start, home):
     app.shows_window()
 
 
+def test_the_menu_of_the_icon(start, home):
+    home.own.mkdir()
+    (home.own / "starts-with-the-computer").write_text("x")
+    app = start("--background")
+    icon = native.wait_until(lambda: app.icon, "the icon is there")
+    # Windows knows the lines by their numbers: first the one that opens the window, then the one that quits.
+    native.post(icon, native.WM_COMMAND, 1000)
+    app.shows_window()
+    assert app.is_running()
+    native.post(icon, native.WM_COMMAND, 1001)
+    assert app.ends() == 0
+
 def test_without_an_icon_it_is_never_hidden(start):
     app = start("--background")
     app.shows_window()

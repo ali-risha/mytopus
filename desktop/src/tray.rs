@@ -3,15 +3,12 @@
 
 use std::sync::mpsc;
 
-use tauri::menu::MenuBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, include_image};
 
-use crate::{closing, texts, window};
+use crate::{menu, texts, window};
 
 const ID: &str = "mytopus";
-const OPEN: &str = "open";
-const QUIT: &str = "quit";
 
 /// Shows the icon, or takes it away. Returns whether it is there now: a computer can have no place
 /// for such icons.
@@ -38,21 +35,12 @@ pub fn is_shown(app: &AppHandle) -> bool {
 }
 
 fn create(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app)
-        .text(OPEN, texts::OPEN)
-        .text(QUIT, texts::QUIT)
-        .build()?;
     TrayIconBuilder::with_id(ID)
         .icon(include_image!("icons/tray.png"))
         .tooltip(texts::APP)
-        .menu(&menu)
+        .menu(&menu::of_icon(app)?)
         // On a Mac, a click on such an icon always opens its menu. On Windows it opens the app.
         .show_menu_on_left_click(cfg!(target_os = "macos"))
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            OPEN => window::open(app),
-            QUIT => closing::quit(app),
-            _ => {}
-        })
         .on_tray_icon_event(|icon, event| {
             let is_click = matches!(
                 event,

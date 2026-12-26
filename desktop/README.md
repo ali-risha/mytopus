@@ -53,14 +53,16 @@ Before you commit:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 
-The tests in `tests` use the finished app through its real window. They need Windows, and they never touch the mouse, the
-keyboard or the real list of programs that start with the computer:
+The tests in `tests` use the finished app through its real window. They never touch the mouse, the keyboard or the real
+list of programs that start with the computer. Most of them need Windows, only `test_start.py` is for all systems:
 
     pip install -r ../ui/tests/requirements.txt
     cargo build
     python -m pytest tests
 
-After `cargo tauri build`, they also look into the installer, and try what the uninstaller does. Nothing is installed.
+After `cargo tauri build`, they also look into the installer for Windows, and try what the uninstaller does. Nothing is
+installed. Only on a computer that nobody uses, like the ones of GitHub, set `MYTOPUS_TEST_INSTALL=1`: then the app is
+really installed, updated and removed.
 
 ## What the window may do
 
