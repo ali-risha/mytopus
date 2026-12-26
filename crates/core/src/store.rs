@@ -388,29 +388,45 @@ impl Store {
         self.erase_forgotten()
     }
 
-    /// Write changes that were already checked.
+    /// Write changes that were already checked. If one file can't be written, the changes that
+    /// reached the others still count, because they are on the disk now.
     fn append(&mut self, ops: Vec<(Signed, Entry)>) -> Result<(), StoreError> {
         if ops.is_empty() {
             return Ok(());
         }
-        let mut lines: BTreeMap<DeviceId, String> = BTreeMap::new();
-        for (signed, entry) in &ops {
-            let text = lines.entry(entry.op.dev.clone()).or_default();
-            text.push_str(&serde_json::to_string(signed).expect("a change is valid JSON"));
-            text.push('\n');
-        }
-        for (device, lines) in &lines {
-            let path = self.log_file(device);
-            files::append_lines(&path, lines).at(&path)?;
-            let len = fs::metadata(&path).at(&path)?.len();
-            self.read.insert(device.clone(), len);
-        }
+        let mut by_device: BTreeMap<DeviceId, Vec<(Signed, Entry)>> = BTreeMap::new();
         for (signed, entry) in ops {
-            let device = entry.op.dev.clone();
-            self.logs.entry(device.clone()).or_default().push(entry);
-            self.signed.entry(device).or_default().push(signed);
+            let device = by_device.entry(entry.op.dev.clone()).or_default();
+            device.push((signed, entry));
         }
+        let mut changes = by_device.into_iter();
+        let result = changes.try_for_each(|(device, ops)| self.append_log(device, ops));
         self.recompute();
+        result
+    }
+
+    /// Write changes of one device. What is known about its file only changes when all of them are
+    /// in it. After an error, [`Self::refresh`] reads what got there.
+    fn append_log(
+        &mut self,
+        device: DeviceId,
+        ops: Vec<(Signed, Entry)>,
+    ) -> Result<(), StoreError> {
+        let mut lines = String::new();
+        for (signed, _) in &ops {
+            lines.push_str(&serde_json::to_string(signed).expect("a change is valid JSON"));
+            lines.push('\n');
+        }
+        let path = self.log_file(&device);
+        files::append_lines(&path, &lines).at(&path)?;
+        let len = fs::metadata(&path).at(&path)?.len();
+        let log = self.logs.entry(device.clone()).or_default();
+        let signed_log = self.signed.entry(device.clone()).or_default();
+        for (signed, entry) in ops {
+            log.push(entry);
+            signed_log.push(signed);
+        }
+        self.read.insert(device, len);
         Ok(())
     }
 

@@ -1,5 +1,4 @@
-//! Errors of the disk at the worst moment. The test says what should happen, so it fails as long as
-//! the problem is there.
+//! Errors of the disk at the worst moment.
 
 mod common;
 
