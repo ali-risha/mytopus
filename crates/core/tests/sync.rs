@@ -10,12 +10,11 @@ use mytopus_core::ids::hex;
 use mytopus_core::items::{Draft, Who};
 use mytopus_core::keychain::in_file;
 use mytopus_core::keys::{PairCode, SecretKey};
-use mytopus_core::op::{Action, Kind};
+use mytopus_core::op::Kind;
 use mytopus_core::pairing::{Invitation, Joining, Step};
 use mytopus_core::remote::Remote;
 use mytopus_core::setup::{self, SetupError};
 use mytopus_core::spaces::PERSONAL;
-use mytopus_core::store::StoreError;
 use mytopus_core::sync::{Place, Report, SyncError, look};
 use proptest::prelude::*;
 #[test]

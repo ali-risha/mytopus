@@ -1,0 +1,28 @@
+[package]
+name = "mytopus-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mytopus-agents.workspace = true
+mytopus-core.workspace = true
+mytopus-storage.workspace = true
+qrcode.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+thiserror.workspace = true
+time.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+walkdir.workspace = true

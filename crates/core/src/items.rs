@@ -275,6 +275,11 @@ fn clean_name(name: &str, text: &str) -> String {
 }
 
 impl Draft {
+    /// Whether sizes, names and contents are fine, without saving anything.
+    pub fn dry_run(&self, who: &Who) -> Result<(), BrainError> {
+        self.clone().check(who).map(|_| ())
+    }
+
     /// Check sizes, names and contents. Returns plain sentences about what looks odd.
     fn check(&mut self, who: &Who) -> Result<Vec<String>, BrainError> {
         let too_large = |what: &str| Err(BrainError::TooLarge(what.to_owned()));
@@ -1085,7 +1090,10 @@ enum WayBack {
     /// It still waits for the person.
     Reject,
     /// Nothing came before it.
-    Delete { kind: Kind, parents: Vec<OpId> },
+    Delete {
+        kind: Kind,
+        parents: Vec<OpId>,
+    },
     Put {
         parents: Vec<OpId>,
         body: Box<Body>,

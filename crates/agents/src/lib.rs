@@ -89,6 +89,9 @@ pub struct Wanted {
     pub tools: Vec<Tool>,
     /// Add the start-of-chat hook where the agent has one.
     pub hooks: bool,
+    /// Customizations that only this agent understands, by path relative to its settings folder,
+    /// as in [`FoundItem::File`].
+    pub files: BTreeMap<String, Vec<u8>>,
 }
 
 /// How much text an agent can take in its personal instruction file.

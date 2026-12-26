@@ -1,0 +1,170 @@
+//! The program that agents start. It gets a place of its own, `bin` in the data folder, because
+//! the app itself can be moved, updated, or run from a disk image, and because an update must work
+//! while agents have the program running.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use mytopus_core::files;
+use mytopus_core::ids::{hex, random_bytes};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Answer, ApiError, Code};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Programs that were replaced while they were running.
+const OLD: &str = "old-";
+
+/// Where the program was copied from: `bin/origin.json`.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Origin {
+    version: String,
+    path: PathBuf,
+    /// Size and time of the file.
+    stamp: String,
+}
+
+/// Where agents find the program, whether it is there yet or not.
+pub(crate) fn target(home: &Path) -> PathBuf {
+    let name = if cfg!(windows) {
+        "mytopus.exe"
+    } else {
+        "mytopus"
+    };
+    home.join("bin").join(name)
+}
+
+fn numbers(version: &str) -> Vec<u64> {
+    let main = version.split(['-', '+']).next().unwrap_or(version);
+    main.split('.').map(|n| n.parse().unwrap_or(0)).collect()
+}
+
+/// Put this program there, unless the one there is just as good. A newer one is never replaced
+/// by an older one.
+pub(crate) fn settle(home: &Path, program: &Path) -> Answer<PathBuf> {
+    let target = target(home);
+    if program == target {
+        return Ok(target);
+    }
+    let folder = home.join("bin");
+    let note = folder.join("origin.json");
+    let Ok(found) = fs::metadata(program) else {
+        if target.is_file() {
+            return Ok(target);
+        }
+        return Err(ApiError::new(
+            Code::Internal,
+            format!(
+                "The Mytopus program was not found at {}.",
+                program.display()
+            ),
+        )
+        .hint("Install Mytopus again."));
+    };
+    let origin = Origin {
+        version: VERSION.into(),
+        path: program.to_owned(),
+        stamp: format!("{} {:?}", found.len(), found.modified().ok()),
+    };
+    if target.is_file() {
+        let data = files::read(&note, 10_000).ok().flatten();
+        let old = data.and_then(|d| serde_json::from_slice::<Origin>(&d).ok());
+        if let Some(old) = old {
+            let is_newer = numbers(VERSION) > numbers(&old.version);
+            let is_rebuilt = old.path == origin.path && old.stamp != origin.stamp;
+            if !is_newer && !is_rebuilt {
+                return Ok(target);
+            }
+        }
+    }
+
+    let failed = |e| ApiError::file(&target, &e);
+    files::private_dir(&folder).map_err(failed)?;
+    let number = hex(&random_bytes::<6>());
+    let new = folder.join(format!("new-{number}"));
+    let put = fs::copy(program, &new).and_then(|_| {
+        // A program that runs can't be replaced on Windows, but it can be renamed.
+        if target.exists() {
+            fs::rename(&target, folder.join(format!("{OLD}{number}")))?;
+        }
+        fs::rename(&new, &target)
+    });
+    if let Err(e) = put {
+        let _ = fs::remove_file(&new);
+        if !target.is_file() {
+            // Better the old program than none.
+            let _ = fs::rename(folder.join(format!("{OLD}{number}")), &target);
+        }
+        return Err(failed(e));
+    }
+    let note_text = serde_json::to_vec_pretty(&origin).expect("this is valid JSON");
+    files::replace(&note, &note_text).map_err(failed)?;
+    // The ones that still run are removed the next time.
+    for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(OLD) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_gets_a_place_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let program = dir.path().join("app/mytopus.exe");
+        assert!(settle(&home, &program).is_err());
+        fs::create_dir(dir.path().join("app")).unwrap();
+        fs::write(&program, "one").unwrap();
+        let target = settle(&home, &program).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one");
+
+        // Another copy of the same version does not take its place.
+        let other = dir.path().join("other");
+        fs::write(&other, "other").unwrap();
+        assert_eq!(settle(&home, &other).unwrap(), target);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one");
+
+        // The app was updated.
+        fs::write(&program, "one and a half").unwrap();
+        settle(&home, &program).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one and a half");
+        let names = fs::read_dir(home.join("bin")).unwrap();
+        assert_eq!(names.count(), 2);
+
+        // The program that agents started has nothing to do.
+        assert_eq!(settle(&home, &target).unwrap(), target);
+        fs::remove_file(&program).unwrap();
+        assert_eq!(settle(&home, &program).unwrap(), target);
+    }
+
+    #[test]
+    fn an_older_program_never_replaces_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program");
+        fs::write(&program, "old").unwrap();
+        let target = target(dir.path());
+        fs::create_dir(target.parent().unwrap()).unwrap();
+        let write = |version: &str, text: &str| {
+            let origin = Origin {
+                version: version.into(),
+                path: "/somewhere".into(),
+                stamp: String::new(),
+            };
+            let note = target.with_file_name("origin.json");
+            fs::write(note, serde_json::to_vec(&origin).unwrap()).unwrap();
+            fs::write(&target, text).unwrap();
+        };
+        write("99.0.0", "new");
+        settle(dir.path(), &program).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        write("0.0.9", "new");
+        settle(dir.path(), &program).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old");
+        assert!(numbers("0.10.0") > numbers("0.9.9-beta"));
+    }
+}
