@@ -481,6 +481,7 @@ impl Inner {
             options,
             connector.limits(),
             &own_rules.collect::<Vec<_>>(),
+            &|id| self.known.name(&brain.config, id),
             program::target(&self.places.home),
         )
     }

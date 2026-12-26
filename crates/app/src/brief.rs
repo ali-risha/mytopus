@@ -65,12 +65,13 @@ pub(crate) fn brief(
     options: Options,
     limits: Limits,
     own_rules: &[String],
+    names: &dyn Fn(&str) -> String,
     program: PathBuf,
 ) -> Brief {
     let views = visible(store, agent);
     let mut notes = Vec::new();
     let text = if options.text {
-        text(store, agent, &views, limits, own_rules)
+        text(store, agent, &views, limits, own_rules, names)
     } else {
         String::new()
     };
@@ -129,6 +130,7 @@ fn text(
     views: &[View],
     limits: Limits,
     own_rules: &[String],
+    names: &dyn Fn(&str) -> String,
 ) -> String {
     // Keep some room for the sentences at the end.
     const RESERVE: usize = 700;
@@ -176,7 +178,8 @@ fn text(
     let facts: Vec<&View> = personal(Kind::Fact).collect();
     for fact in facts.iter().take(MAX_FACTS) {
         let heading = if has_heading { "" } else { FACTS_HEADING };
-        if !out.add(&format!("{heading}- {}{}\n", fact_line(fact), source(fact))) {
+        let (line, source) = (fact_line(fact), source(fact, names));
+        if !out.add(&format!("{heading}- {line}{source}\n")) {
             break;
         }
         has_heading = true;
@@ -209,10 +212,12 @@ fn text(
 }
 
 /// Who wrote something, if it was not the person.
-pub(crate) fn source(view: &View) -> String {
+pub(crate) fn source(view: &View, names: &dyn Fn(&str) -> String) -> String {
     let by = &view.body.by;
     match (by.how, &by.agent) {
-        (How::Agent, Some(agent)) => format!(" (noted by {agent})"),
+        (How::Agent, Some(agent)) => {
+            format!(" (noted by {})", crate::show::short(&names(agent), 40))
+        }
         _ => String::new(),
     }
 }

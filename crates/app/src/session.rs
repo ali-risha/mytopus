@@ -761,7 +761,8 @@ impl Session {
             text.push_str(FACTS_HEADING);
             for fact in facts.iter().take(room.facts) {
                 let (id, line) = (fact.id.short(), fact_line(fact));
-                let _ = writeln!(text, "- [{id}] {line}{}", source(fact));
+                let source = source(fact, &|id| show.agent(id));
+                let _ = writeln!(text, "- [{id}] {line}{source}");
             }
             if facts.len() > room.facts {
                 let _ = writeln!(

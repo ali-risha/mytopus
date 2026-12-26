@@ -13,8 +13,11 @@ pub(crate) const OPEN: &str = "${secret:";
 const CLOSE: char = '}';
 
 pub(crate) fn label(tool: &str, name: &str) -> String {
-    // The sign that ends a label can't be a part of it.
-    format!("{tool}/{name}").replace(CLOSE, "")
+    // Signs with a meaning in labels are written in another way, so that two tools with different
+    // names never have the same label.
+    let tool = tool.replace('%', "%25").replace('/', "%2F");
+    let tool = tool.replace(CLOSE, "%7D");
+    format!("{tool}/{}", name.replace(CLOSE, ""))
 }
 
 pub(crate) fn placeholder(tool: &str, name: &str) -> String {

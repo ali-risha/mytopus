@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use mytopus_core::guard::clean;
-use mytopus_core::names::{check_rel_path, same_file_name};
+use mytopus_core::names::{check_rel_path, file_key, same_file_name};
 use mytopus_core::screen::screen;
 
 use super::draft::{Draft, shown};
@@ -388,13 +388,19 @@ fn check_skill(skill: &Skill) -> Result<(), String> {
     if !skill.files.contains_key("SKILL.md") {
         return Err("the file SKILL.md is missing".into());
     }
-    let mut seen: Vec<&String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for name in skill.files.keys() {
         check_rel_path(&format!("{}/{name}", skill.name)).map_err(|why| why.to_string())?;
-        if seen.iter().any(|other| same_file_name(other, name)) {
+        if !seen.insert(file_key(name)) {
             return Err("two of its files have the same name".into());
         }
-        seen.push(name);
+    }
+    let is_in_a_file = |name: &String| {
+        let mut folders = name.match_indices('/').map(|(end, _)| &name[..end]);
+        folders.any(|folder| seen.contains(folder))
+    };
+    if seen.iter().any(is_in_a_file) {
+        return Err("a file and a folder in it have the same name".into());
     }
     Ok(())
 }
