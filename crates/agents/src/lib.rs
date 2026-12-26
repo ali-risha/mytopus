@@ -133,6 +133,15 @@ pub struct Record {
     /// Folders we created and may remove again when they are empty.
     #[serde(default)]
     pub folders: Vec<PathBuf>,
+    /// What we created besides our own entries, for each file: `file` for the file itself,
+    /// `/mcpServers` for a section in it. It goes away with our last entry if nothing else is in
+    /// it, so that a removal gives back exactly the file from before.
+    #[serde(default)]
+    pub created: BTreeMap<PathBuf, Vec<String>>,
+    /// The tool connections exactly as we wrote them, to notice if the person changed one. They
+    /// never hold a secret.
+    #[serde(default)]
+    pub entries: BTreeMap<String, serde_json::Value>,
 }
 
 /// Everything a connect, refresh or removal will do.
@@ -144,6 +153,12 @@ pub struct Plan {
     /// Plain sentences for the person, for example a skill that was left alone because a
     /// different one with the same name exists.
     pub notes: Vec<String>,
+    /// The agent's own folders and files. Nothing outside of them is ever written.
+    pub places: Vec<PathBuf>,
+    /// Changed files that hold nothing but what Mytopus wrote, so they need no backup.
+    pub own: Vec<PathBuf>,
+    /// Folders that Mytopus created and that go away after the changes if they are empty.
+    pub cleanup: Vec<PathBuf>,
 }
 
 /// Something an agent already has that could go into the brain.
