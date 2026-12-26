@@ -8,7 +8,7 @@ use common::{Computer, Memory};
 use mytopus_core::ids::DeviceId;
 use mytopus_core::keychain::{Keychain, in_file};
 use mytopus_core::keys::SecretKey;
-use mytopus_core::setup::{self, Recovery, kit_opens};
+use mytopus_core::setup::{self, Recovery, SetupError, kit_opens};
 use mytopus_core::sync::SyncError;
 use tempfile::TempDir;
 
@@ -126,6 +126,68 @@ fn a_recovery_that_failed_can_go_on() {
         }
     }
     assert!(calls > 5, "it needs more calls than {calls}");
+}
+
+/// The keys for a new kit are sent one after the other, and those of an old one are deleted one after
+/// the other. Whoever comes in between must not be told that the brain belongs to somebody else.
+#[test]
+fn a_kit_that_is_being_replaced_gets_the_right_answer() {
+    let remote = Memory::default();
+    let (mut desk, old) = Computer::first("Desk");
+    desk.sync(&remote);
+    let laptop = desk.invite(&remote, "Laptop");
+    setup::remove_computer(&mut desk.opened.store, laptop.opened.store.me()).unwrap();
+    desk.save("one");
+    desk.sync(&remote);
+    let files = |kit: &SecretKey| {
+        let mut files = remote.files.lock().unwrap().clone();
+        files.retain(|name, _| name.contains(kit.public().id().as_str()));
+        files
+    };
+    let first = desk.opened.store.genesis().key.clone();
+    let mut left = files(&old);
+    assert_eq!(left.len(), 2);
+    left.retain(|name, _| !name.contains(first.as_str()));
+    let kit = SecretKey::generate();
+    setup::replace_kit(&mut desk.opened.store, &desk.opened.ring, &kit).unwrap();
+    desk.sync(&remote);
+    assert!(files(&old).is_empty());
+
+    let open = |kit: &SecretKey| {
+        let new = Newcomer::new();
+        Recovery::open(new.dir.path(), &*new.keychain, &remote, kit).map(|_| ())
+    };
+    let later = |change: &(dyn Fn() + Sync), kit: &SecretKey| {
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                change();
+            });
+            open(kit)
+        })
+    };
+    // One of the old keys is still there, and then it is gone, too.
+    remote.files.lock().unwrap().extend(left.clone());
+    let clear = || {
+        let mut files = remote.files.lock().unwrap();
+        files.retain(|name, _| !left.contains_key(name));
+    };
+    assert!(matches!(later(&clear, &old), Err(SetupError::WrongKit)));
+
+    // The first of the new keys has not arrived yet.
+    let mut late = files(&kit);
+    late.retain(|name, _| name.contains(first.as_str()));
+    assert_eq!(late.len(), 1);
+    let mut all = remote.files.lock().unwrap();
+    all.retain(|name, _| !late.contains_key(name));
+    drop(all);
+    let result = open(&kit);
+    assert!(matches!(
+        result,
+        Err(SetupError::Sync(SyncError::Incomplete))
+    ));
+    let arrive = || remote.files.lock().unwrap().extend(late.clone());
+    assert!(later(&arrive, &kit).is_ok());
 }
 
 #[test]

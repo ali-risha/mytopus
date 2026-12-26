@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -20,6 +22,9 @@ use crate::sync::{Place, SyncError, look, pull, read_brain, sync, wrapped_for};
 
 /// Longest name of a computer, in characters.
 const MAX_NAME: usize = 60;
+/// How often to look for the rest of what a recovery kit needs, and how long to wait in between.
+const LOOKS: usize = 5;
+const NEXT_LOOK: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Error)]
 pub enum SetupError {
@@ -158,6 +163,33 @@ fn keys_for(remote: &dyn Remote, kit: &SecretKey) -> Result<Vec<VaultKey>, SyncE
     Ok(keys.collect())
 }
 
+/// The vault keys that this recovery kit opens in the storage, and the first record. `None` if it
+/// opens nothing.
+///
+/// A kit that opens some key belongs to this brain. If the first record does not open with it, then
+/// something is missing at the moment, for example because another computer is sending the keys of a
+/// new kit one after the other, or is deleting those of an old one.
+fn open_with_kit(
+    remote: &dyn Remote,
+    kit: &SecretKey,
+) -> Result<Option<(Vec<VaultKey>, SignedGenesis)>, SyncError> {
+    for number in 0..LOOKS {
+        if number > 0 {
+            thread::sleep(NEXT_LOOK);
+        }
+        let keys = keys_for(remote, kit)?;
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        match read_brain(remote, keys.iter()) {
+            Ok(genesis) => return Ok(Some((keys, genesis))),
+            Err(SyncError::OtherBrain | SyncError::Incomplete) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(SyncError::Incomplete)
+}
+
 /// Get the brain back from the storage with nothing but the recovery kit. All its computers stay
 /// as they are.
 pub fn recover(
@@ -193,14 +225,12 @@ impl Recovery {
         if Store::exists(home) {
             return Err(StoreError::Exists.into());
         }
-        let keys = keys_for(remote, kit)?;
-        if keys.is_empty() {
+        let Some((keys, genesis)) = open_with_kit(remote, kit)? else {
             return Err(match look(remote, None)? {
                 Place::Empty => SetupError::NoBrain,
                 _ => SetupError::WrongKit,
             });
-        }
-        let genesis = read_brain(remote, keys.iter())?;
+        };
         let result = (|| {
             let key = SecretKey::generate();
             keep_key(home, keychain, &key)?;
@@ -281,12 +311,11 @@ pub fn kit_opens(
     vault: &VaultId,
     current: &KeyId,
 ) -> Result<bool, SyncError> {
-    let keys = keys_for(remote, kit)?;
-    if !keys.iter().any(|key| key.id() == current) {
-        return Ok(false);
-    }
-    Ok(read_brain(remote, keys.iter())?.id() == *vault)
+    Ok(open_with_kit(remote, kit)?.is_some_and(|(keys, genesis)| {
+        keys.iter().any(|key| key.id() == current) && genesis.id() == *vault
+    }))
 }
+
 /// Whether this is the kit that is valid now, and whether its owner made it for this brain.
 pub fn kit_fits(store: &Store, kit: &SecretKey) -> bool {
     let id = kit.public().id();
