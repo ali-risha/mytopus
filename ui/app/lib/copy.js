@@ -16,13 +16,25 @@ export async function copyText(text, node) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    getSelection().selectAllChildren(node);
-    if (!document.execCommand('copy')) {
+    if (!copyByHand(text, node)) {
       tell(t('copied.failed'), { level: 'warn' });
       return;
     }
   }
   tell(t('copied'));
+}
+
+/** Browsers only do it if something is selected. What they take is exactly `text` anyway, not what the page looks like. */
+function copyByHand(text, node) {
+  const give = (event) => {
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  };
+  getSelection().selectAllChildren(node);
+  document.addEventListener('copy', give);
+  const isCopied = document.execCommand('copy');
+  document.removeEventListener('copy', give);
+  return isCopied;
 }
 
 /** Show a text that goes into another program. `mono` is for texts that are more like a settings file. */

@@ -444,6 +444,8 @@
     display: grid;
     overflow-y: auto;
     padding-block-end: var(--s6);
+    /* What gets the focus is not hidden behind the bar at the top. */
+    scroll-padding-block: 5rem 2rem;
     scrollbar-gutter: stable;
   }
 

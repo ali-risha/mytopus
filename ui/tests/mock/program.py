@@ -7,6 +7,7 @@ and the tests fail when that list is not empty.
 import base64
 import difflib
 import hashlib
+import json
 import random
 import threading
 import time
@@ -16,9 +17,17 @@ from .contract import ERROR_CODES, METHODS, check_answer, check_request
 MINUTE = 60_000
 HOUR = 60 * MINUTE
 DAY = 24 * HOUR
+PAUSE = 6 * HOUR  # changes that are further apart don't belong together
 KEY_START = "-".join(["AGE", "SECRET", "KEY", "PQ", "1"])
 KEY_LETTERS = "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L"
+KEY_LENGTH = 58
 CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# What the program says when it can't open the brain. It comes as the only notice of the state.
+CLOSED = {
+    "locked": ("The keychain of this computer can't be used right now: it is locked.", "Unlock it or restart the computer, then try again."),
+    "removed": ("This computer was removed from the brain.", "To use it here again, add this computer from another one."),
+    "newer": ("The brain was changed by a newer Mytopus. Please update Mytopus on this computer.", None),
+}
 
 EVERYTHING = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
 NOTHING = dict.fromkeys(EVERYTHING, False)
@@ -31,6 +40,14 @@ class Problem(Exception):
         super().__init__(message)
         assert code in ERROR_CODES, code
         self.body = {"code": code, "message": message, "hint": hint}
+
+
+OTHER_BRAIN = Problem("other_brain", "This place already has the brain of somebody else, or an older one of yours.", "Choose another place, or an empty folder.")
+OTHER_SERVER = Problem(
+    "changed",
+    "This server shows another key than before.",
+    "Maybe it was set up anew. But somebody could also pretend to be your server. Go on only if its owner or provider names you the new key.",
+)
 
 
 def person(computer="Laptop"):
@@ -85,6 +102,12 @@ def pretend_qr(text):
     )
 
 
+def pretend_server_key(kind, host):
+    """The fingerprint that an SSH server shows for one kind of key."""
+    digest = hashlib.sha256(f"{kind} {host}".encode()).digest()
+    return {"kind": kind, "fingerprint": "SHA256:" + base64.b64encode(digest).decode().rstrip("=")}
+
+
 class Program:
     def __init__(self):
         self.lock = threading.RLock()
@@ -92,6 +115,7 @@ class Program:
         self.token = base64.urlsafe_b64encode(self.dice.randbytes(24)).decode().rstrip("=")
         self.calls = []  # every request: (method, params)
         self.complaints = []  # what was not as in the contract
+        self.problems = []  # every error that was answered: (method, code)
         self.errors = {}  # method: list of problems, one is used up by each call
         self.always = {}  # method: problem for every call
         self.slow = {}  # method: seconds
@@ -132,6 +156,8 @@ class Program:
         self.copy_problem = None
         self.suggestions = []
         self.brains = {}  # folder or address: "same" or "other"
+        self.servers = {}  # name of an SSH server: the keys that it shows
+        self.trusted = {}  # name of an SSH server: the fingerprint that the person said yes to
 
         self.join_answers = ["waiting", "ready"]
         self.add_answers = [("waiting", None), ("asking", "New laptop")]
@@ -169,7 +195,7 @@ class Program:
         }
 
     def new_key(self):
-        return KEY_START + "".join(self.dice.choice(KEY_LETTERS) for _ in range(58))
+        return KEY_START + "".join(self.dice.choice(KEY_LETTERS) for _ in range(KEY_LENGTH))
 
     @staticmethod
     def new_area(area_id, title, all_agents=False, agents=(), chats="nothing", folders=(), built_in=False):
@@ -252,16 +278,23 @@ class Program:
             if wrong:
                 self.complaints += wrong
                 raise Problem("invalid", "The request makes no sense.")
-            if self.errors.get(method):
-                raise self.errors[method].pop(0)
-            if method in self.always:
-                raise self.always[method]
-            if self.phase != "ready" and method not in self.before_setup:
-                raise Problem("not_ready", "Nothing is set up yet.", "Set up Mytopus first.")
-            answer = getattr(self, "do_" + method.replace(".", "_"))(**params)
-            answer = {} if answer is None else answer
+            try:
+                answer = self.answer(method, params)
+            except Problem as problem:
+                self.problems.append((method, problem.body["code"]))
+                raise
             self.complaints += [f"answer: {d}" for d in check_answer(method, answer)]
             return answer
+
+    def answer(self, method, params):
+        if self.errors.get(method):
+            raise self.errors[method].pop(0)
+        if method in self.always:
+            raise self.always[method]
+        if self.phase != "ready" and method not in self.before_setup:
+            raise Problem("not_ready", "Nothing is set up yet.", "Set up Mytopus first.")
+        answer = getattr(self, "do_" + method.replace(".", "_"))(**params)
+        return {} if answer is None else answer
 
     def called(self, method):
         """The requests for one method, for the tests."""
@@ -271,23 +304,28 @@ class Program:
     # ---- start ----
 
     def do_state(self):
-        busy = self.now() < self.copy_busy_until
+        is_open = self.phase == "ready"
+        notices = self.notices
+        if not is_open:
+            message, hint = CLOSED.get(self.phase, (None, None))
+            notices = [{"id": self.phase, "level": "problem", "message": message, "hint": hint}] if message else []
+        has_place = is_open and self.place is not None
         return {
             "version": self.version,
             "os": self.os,
             "phase": self.phase,
             "revision": self.revision,
-            "computer": self.computer if self.phase == "ready" else None,
-            "waiting": len(self.waiting_versions()) + len(self.choices()),
-            "kit_saved": self.kit_saved,
+            "computer": self.computer if is_open else None,
+            "waiting": len(self.waiting_versions()) + len(self.choices()) if is_open else 0,
+            "kit_saved": is_open and self.kit_saved,
             "copy": {
-                "on": self.place is not None,
-                "label": self.place_label,
-                "last": None if self.place is None else self.copied,
-                "busy": busy,
-                "problem": self.copy_problem,
+                "on": has_place,
+                "label": self.place_label if has_place else None,
+                "last": self.copied if has_place else None,
+                "busy": has_place and self.now() < self.copy_busy_until,
+                "problem": self.copy_problem if has_place else None,
             },
-            "notices": self.notices,
+            "notices": notices,
         }
 
     def do_setup_look(self):
@@ -308,22 +346,38 @@ class Program:
         self.computers[0]["name"] = computer_name
 
     def do_setup_create(self, computer_name):
+        if self.phase == "ready":
+            raise Problem("exists", "There is already a brain on this computer.")
         self.start(computer_name)
         self.kit_saved = False
         self.next_key = self.key
         return {"kit": self.kit(self.key)}
 
+    @staticmethod
+    def read_key(typed):
+        """The key in what somebody typed or pasted. The whole text of the kit works too."""
+        letters = "".join(typed.split()).upper()
+        rest = letters[letters.find(KEY_START) + len(KEY_START) :] if KEY_START in letters else letters
+        rest = "".join(c for c in rest if c.isalnum())[:KEY_LENGTH]
+        if len(rest) < KEY_LENGTH:
+            raise Problem("wrong", "This recovery key is not complete.", "Compare every group with your recovery kit, or paste the whole key.")
+        if any(c not in KEY_LETTERS for c in rest):
+            raise Problem("wrong", "This recovery key has a typing mistake in it.", "Compare every group with your recovery kit, or paste the whole key.")
+        return KEY_START + rest
+
     def do_setup_recover(self, key, place, computer_name, secret=None):
+        read = self.read_key(key)
         self.need_brain(place, secret)
-        if "".join(key.split()).upper() != self.key:
-            raise Problem("wrong", "This isn't the recovery key of this brain.", "Compare every group with your kit.")
+        if read != self.key:
+            raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
         self.start(computer_name)
+        self.kit_saved = True
         self.use_place(place)
 
     def do_setup_join_start(self, code, place, computer_name, secret=None):
         letters = "".join(c for c in code.upper() if c.isalnum())
-        if len(letters) != 25:
-            raise Problem("wrong", "This code isn't complete.", "A code has 25 letters and digits.")
+        if len(letters) != 25 or any(c not in CODE_LETTERS for c in letters):
+            raise Problem("wrong", "This code is not complete or has a typing mistake.", "A code has 25 letters and digits. Compare it with the other computer.")
         self.need_brain(place, secret)
         self.joining = (computer_name, place)
         self.join_left = list(self.join_answers)
@@ -332,6 +386,7 @@ class Program:
         state = self.join_left.pop(0) if len(self.join_left) > 1 else self.join_left[0]
         if state == "ready":
             self.start(self.joining[0])
+            self.kit_saved = True
             self.use_place(self.joining[1])
         return {"state": state}
 
@@ -372,7 +427,7 @@ class Program:
     def do_items_list(self, area=None, kind=None, query=None, deleted=False, offset=0, limit=50):
         words = (query or "").casefold().split()
         found = []
-        for item_id, item in self.items.items():
+        for item_id, item in reversed(self.items.items()):
             now = self.shown(item)
             if item["kind"] == "area":
                 continue
@@ -529,6 +584,8 @@ class Program:
 
     def do_waiting_approve(self, id, version, text=None):
         found = self.waiting_version(id, version)
+        if text is not None and self.items[id]["kind"] == "tool":
+            self.check_tool(text)
         found["waiting"] = False
         self.items[id]["current"] = found["version"]
         self.log.append((self.now(), id, found["version"]))
@@ -551,22 +608,33 @@ class Program:
         item["choice"] = []
         self.put(id, person(), text=wanted)
 
+    @staticmethod
+    def check_tool(text):
+        """A connection to a tool is a small settings file. The program refuses one that it can't read."""
+        try:
+            json.loads(text)
+        except ValueError:
+            raise Problem("invalid", "This is not a tool connection that Mytopus understands.", 'It needs a "command" or a "url".') from None
+
     # ---- what happened ----
 
     def do_activity_list(self, before=None, limit=20):
-        entries = [e for e in sorted(self.log, key=lambda e: e[0], reverse=True) if before is None or e[0] < before]
+        newest_first = sorted(reversed(self.log), key=lambda e: e[0], reverse=True)
+        entries = [e for e in newest_first if before is None or e[0] < before]
         groups = []
         for at, item_id, version_id in entries:
             item = self.items[item_id]
             version = self.version_of(item, version_id)
             by = version["by"]
-            mark = (by["who"], by["agent"], by["session"], by["computer"])
-            if not groups or groups[-1][0] != mark:
-                if len(groups) == limit:
+            if not groups or groups[-1]["by"] != by or groups[-1]["from"] - at >= PAUSE:
+                # The next page starts before the last time here, so nothing is cut within one.
+                if len(groups) >= limit and groups[-1]["from"] != at:
                     break
-                groups.append((mark, {"key": f"{version_id}", "by": by, "from": at, "to": at, "changes": []}))
-            group = groups[-1][1]
+                groups.append({"key": version_id, "by": by, "from": at, "to": at, "changes": []})
+            group = groups[-1]
             group["from"] = at
+            # Taking back a new area would leave its things without one.
+            is_new_area = item["kind"] == "area" and version["what"] == "created"
             group["changes"].append(
                 {
                     "id": item_id,
@@ -576,11 +644,10 @@ class Program:
                     "title": version["title"],
                     "what": version["what"],
                     "at": at,
-                    "can_undo": item["current"] == version_id and not version["undone"],
+                    "can_undo": item["current"] == version_id and not version["undone"] and not is_new_area,
                 }
             )
-        shown = sum(len(g["changes"]) for _, g in groups)
-        return {"groups": [g for _, g in groups], "more": shown < len(entries)}
+        return {"groups": groups, "more": sum(len(g["changes"]) for g in groups) < len(entries)}
 
     def undo(self, item_id, version_id):
         item = self.find(item_id)
@@ -631,9 +698,19 @@ class Program:
             out.append({**area, "counts": counts})
         return {"areas": out}
 
+    def check_folders(self, area_id, folders):
+        """A folder needs its full path and can only belong to one area."""
+        for path in folders:
+            if not path.startswith("/") and path[1:3] != ":\\":
+                raise Problem("invalid", f"“{path}” is not the full path of a folder.", "Choose the folder on the screen, or copy its full path.")
+            for area in self.areas:
+                if area["id"] != area_id and path in area["folders"]:
+                    raise Problem("exists", f"The folder “{path}” already belongs to the area “{area['title']}”.", "Remove it there first.")
+
     def do_areas_save(self, title, id=None, project=False, **rest):
         if not title.strip():
             raise Problem("invalid", "The area needs a name.")
+        self.check_folders(id, rest.get("folders", []))
         if id is None:
             area_id = ("projects/" if project else "") + "-".join(title.casefold().split())
             if any(a["id"] == area_id for a in self.areas):
@@ -862,6 +939,8 @@ class Program:
         }
 
     def do_chats_bring_in(self):
+        if all(area["chats"] == "nothing" for area in self.areas):
+            raise Problem("invalid", "No area keeps chats at the moment.", "Choose in an area what should be saved of your chats, then try again.")
         for number in range(1, 4):
             self.add_chat("codex", "Codex", f"Older chat {number}", [("person", "Where did we stop?"), ("agent", "At the photos.")], started=self.ago(number * 30 * DAY))
         self.revision += 1
@@ -904,13 +983,15 @@ class Program:
 
     def kit(self, key):
         rest = key[len(KEY_START) :]
+        groups = [KEY_START] + [rest[i : i + 6] for i in range(0, len(rest), 6)]
         return {
             "key": key,
-            "groups": [KEY_START] + [rest[i : i + 6] for i in range(0, len(rest), 6)],
+            "groups": groups,
             "qr": pretend_qr(key),
             "ask": "Type the last 6 letters",
             "file_name": "Mytopus recovery kit.txt",
-            "file_text": f"Mytopus recovery kit\n\nKeep this in a safe place.\n\n{key}\n",
+            "file_text": f"MYTOPUS RECOVERY KIT\r\n\r\nYour recovery key:\r\n\r\n    {key}\r\n\r\n"
+            f"The same key in groups, to read it or type it:\r\n\r\n    {' '.join(groups)}\r\n\r\nKEEP IT SAFE\r\n",
         }
 
     def do_recovery_new(self):
@@ -927,7 +1008,7 @@ class Program:
         self.revision += 1
 
     def do_recovery_test(self, key):
-        return {"works": "".join(key.split()).upper() == self.key}
+        return {"works": self.read_key(key) == self.key}
 
     # ---- where the copy is kept ----
 
@@ -950,17 +1031,47 @@ class Program:
     def do_copy_get(self):
         return {"place": self.place, "suggestions": self.suggestions}
 
-    def do_copy_check(self, place, secret=None):
-        problem = self.problem_with(place, secret)
+    def brain_in(self, place):
+        """None, "same" or "other". Before the set-up, every brain is another one."""
         brain = self.brains.get(place[self.address(place)])
+        return "other" if brain and self.phase != "ready" else brain
+
+    def keys_to_confirm(self, place):
+        """What an SSH server shows, as long as the person did not say that it is theirs. Empty for all other places."""
+        if place["type"] != "sftp":
+            return []
+        host = place["host"]
+        keys = self.servers.setdefault(host, [pretend_server_key(kind, host) for kind in ("ED25519", "ECDSA", "RSA")])
+        return [] if self.trusted.get(host) in [key["fingerprint"] for key in keys] else keys
+
+    def do_copy_check(self, place, secret=None, trust=None):
+        keys = self.keys_to_confirm(place)
+        if trust in [key["fingerprint"] for key in keys]:
+            self.trusted[place["host"]] = trust
+            keys = []
+        if keys:
+            problem = OTHER_SERVER if place["host"] in self.trusted else None
+            brain = None
+        else:
+            problem = self.problem_with(place, secret)
+            brain = None if problem else self.brain_in(place)
+        if brain == "other" and self.phase == "ready":
+            problem = OTHER_BRAIN
         return {
-            "ok": problem is None,
-            "has_brain": problem is None and brain is not None,
-            "same_brain": problem is None and brain == "same",
+            "ok": problem is None and not keys,
+            "has_brain": brain is not None,
+            "same_brain": brain == "same",
+            "server_keys": keys,
             "problem": problem.body if problem else None,
         }
 
+    def need_server(self, place):
+        """The screens have to ask the person before they use a server."""
+        if self.keys_to_confirm(place):
+            self.complaints.append(f"{place['host']} was used, but nobody said that this server is the right one")
+
     def need_brain(self, place, secret):
+        self.need_server(place)
         problem = self.problem_with(place, secret)
         if problem:
             raise problem
@@ -970,18 +1081,19 @@ class Program:
     def use_place(self, place):
         self.place = place
         labels = [s["label"] for s in self.suggestions if s["place"] == place]
-        self.place_label = labels[0] if labels else {"folder": "Folder", "webdav": "Server", "s3": "Server", "sftp": "Server"}[place["type"]]
+        self.place_label = labels[0] if labels else place[self.address(place)]
         self.copied = self.now()
 
     def do_copy_set(self, place, secret=None):
         if place is None:
             self.place = self.place_label = self.copy_problem = None
         else:
+            self.need_server(place)
             problem = self.problem_with(place, secret)
             if problem:
                 raise problem
-            if self.brains.get(place[self.address(place)]) == "other":
-                raise Problem("other_brain", "There is a different brain in this place.", "Choose another folder.")
+            if self.brain_in(place) == "other":
+                raise OTHER_BRAIN
             self.use_place(place)
             self.copy_problem = None
         self.revision += 1
@@ -1000,10 +1112,10 @@ class Program:
         self.settings.update(changes)
 
     def do_export(self, path):
-        if not path.strip():
-            raise Problem("invalid", "No folder was chosen.")
-        if "exists" in path:
-            raise Problem("exists", "There is already something in this folder.", "Choose an empty folder.")
+        if not path.startswith("/") and path[1:3] != ":\\":
+            raise Problem("invalid", "This is not the full path of a folder.")
+        if "missing" in path:
+            raise Problem("not_found", "This folder does not exist.")
         return {"files": len(self.items)}
 
     def do_open(self, what):

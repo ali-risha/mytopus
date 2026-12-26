@@ -100,7 +100,8 @@ export class Lines extends Part {
       { class: name },
       hasSigns && h('span', { class: 'sign', 'aria-hidden': 'true' }, sign),
       words && h('span', { class: 'sr' }, t(words), ' '),
-      theirs(cut ? startOf(row.s, LONG_LINE) : row.s, 'span', { class: 'line' }),
+      // With a line break in it, an empty line is still there when somebody copies the text by hand.
+      row.s === '' ? h('span', { class: 'line' }, h('br')) : theirs(cut ? startOf(row.s, LONG_LINE) : row.s, 'span', { class: 'line' }),
       cut &&
         button(t('lines.wide', { n: row.s.length - LONG_LINE }), () => {
           this.open.add(index);
@@ -116,7 +117,7 @@ const count = (lines, sign) => lines.reduce((sum, line) => sum + (line.t === sig
 export const isLong = (diff) => diff.length > FIRST_FILES || diff.some(({ lines }) => !isShort(rowsOf(lines)));
 
 /** The number of hidden characters in what is new. */
-export const hiddenIn = (diff) =>
+const hiddenIn = (diff) =>
   diff.reduce((sum, { lines }) => sum + lines.reduce((n, line) => n + (line.t === '-' ? 0 : countHidden(line.s)), 0), 0);
 
 export function hiddenWarning(count) {

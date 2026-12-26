@@ -7,7 +7,7 @@ import { say, theirs, withBoxes } from '../lib/theirs.js';
 import { Answer, brand, button, drawing, Field, Fold, icon, loading, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { EVERYTHING, Known, leftOut, Plan } from './connect.js';
 import { KeyField, KitSteps } from './kit.js';
-import { asRequest, lookAt, otherBrain, PlacePicker } from './place.js';
+import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
 
 const STEPS = ['computer', 'copy', 'proof', 'agents', 'known', 'done'];
 const STEP_NAMES = new Map([
@@ -145,31 +145,24 @@ export class Setup extends Part {
     return h(way === 'join' ? CodeStep : KeyStep, { key: way, name, choice, back: () => this.goTo('copy'), next });
   }
 
-  /** The place was chosen. A new brain is made now and gets its place. Fails with a Problem. */
+  /**
+   * The place was chosen. A new brain is made now and gets its place. If the place does not fit, the answer is what
+   * was found there, otherwise it is null. Fails with a Problem.
+   */
   async takePlace(choice) {
-    if (this.way !== 'new') {
-      this.goTo('proof', { choice });
-      return 'fine';
-    }
+    const isNew = this.way === 'new';
     const { place } = choice;
-    if (place && (choice.hasBrain || (await this.isOther(choice)))) return 'other';
-    if (!this.kit) {
+    if (place) {
+      const found = await lookAt(choice);
+      if (found === 'unsure' || found === (isNew ? 'other' : 'empty')) return found;
+    }
+    if (isNew && !this.kit) {
       this.kit = (await call('setup.create', { computer_name: this.name })).kit;
       this.update();
     }
-    if (place) await call('copy.set', asRequest(choice));
-    this.goTo('proof', { choice: null });
-    return 'fine';
-  }
-
-  async isOther(choice) {
-    try {
-      return (await lookAt(choice)) === 'other';
-    } catch (error) {
-      // A program that can't look before the brain is made says so. It looks when it gets the place.
-      if (error.code === 'not_ready' && !this.kit) return false;
-      throw error;
-    }
+    if (isNew && place) await call('copy.set', asRequest(choice));
+    this.goTo('proof', { choice: isNew ? null : choice });
+    return null;
   }
 }
 
@@ -245,7 +238,7 @@ class ComputerStep extends Part {
 
 class CopyStep extends Part {
   problem = null;
-  isOther = false;
+  found = null;
   choice = null;
 
   view({ way, places, start, back, join }) {
@@ -266,7 +259,8 @@ class CopyStep extends Part {
         legend: t('place'),
         changed: () => this.clear(),
       }),
-      this.isOther && otherBrain(button(t('setup.join.instead'), () => join(this.choice))),
+      this.found === 'other' && otherBrain(button(t('setup.join.instead'), () => join(this.choice))),
+      this.found === 'empty' && noBrain(),
       this.problem && trouble(this.problem),
       foot(button(t('next'), null, { kind: 'main', type: 'submit' }), back && button(t('back'), back)),
     );
@@ -274,7 +268,7 @@ class CopyStep extends Part {
 
   clear() {
     this.problem = null;
-    this.isOther = false;
+    this.found = null;
     this.update();
   }
 
@@ -283,7 +277,7 @@ class CopyStep extends Part {
     this.choice = this.picker.take();
     if (!this.choice) return;
     try {
-      this.isOther = (await this.props.next(this.choice)) === 'other';
+      this.found = await this.props.next(this.choice);
     } catch (error) {
       this.problem = error;
     }

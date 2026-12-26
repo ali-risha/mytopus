@@ -1,0 +1,263 @@
+"""Computers and recovery: add one, remove one, a new recovery kit, and the test of a kit."""
+
+import re
+
+import pytest
+from playwright.sync_api import expect
+
+from mock.program import KEY_START, Problem
+
+
+@pytest.fixture
+def computers(open_app):
+    app = open_app(path="#/computers")
+    app.title("Computers and recovery")
+    return app
+
+
+def card(app, name):
+    return app.page.locator(".card").filter(has=app.page.get_by_role("heading", name=re.compile(f"^{name}")))
+
+
+def test_list(computers):
+    expect(computers.page.locator(".computer")).to_have_count(2)
+    expect(card(computers, "Laptop")).to_contain_text("This computer")
+    expect(card(computers, "Desktop")).to_contain_text("Last seen 3 hours ago")
+    expect(computers.button("Remove: Laptop")).to_have_count(0)
+    computers.fold("One removed computer").click()
+    computers.sees("Old laptop")
+
+
+def test_remove(computers):
+    computers.click("Remove: Desktop")
+    expect(computers.dialog).to_contain_text("Desktop gets nothing new any more, and nothing new is taken from it.")
+    expect(computers.dialog).to_contain_text("What is already on it stays there.")
+    computers.has_focus("Cancel")
+    computers.press("Enter")
+    assert computers.program.called("computers.remove") == []
+    computers.click("Remove: Desktop")
+    computers.click("Remove it")
+    computers.news("Desktop is removed.")
+    assert computers.asked("computers.remove") == {"id": "computer-2"}
+    expect(computers.page.locator(".computer")).to_have_count(1)
+
+
+# ---- add one ----
+
+
+def show_code(app):
+    """Go to the code. The answer is the code as it is shown."""
+    app.link("Add a computer").click()
+    app.title("Add a computer")
+    app.click("Show the code")
+    app.title("Code for the other computer")
+    app.has_focus("Code for the other computer")
+    groups = app.page.get_by_role("list", name="Code for the other computer").get_by_role("listitem").all_inner_texts()
+    assert [len(group) for group in groups] == [5] * 5
+    return "-".join(groups)
+
+
+def test_add_a_computer(computers):
+    code = show_code(computers)
+    computers.sees("Type it in there. It works only once.", "Waiting for the other computer …")
+    expect(computers.page.get_by_alt_text("The same code as a picture for a camera")).to_be_visible()
+
+    # Nothing is shared before the person has said that the computer is really theirs.
+    computers.title("Is this your computer?")
+    computers.has_focus("Is this your computer?")
+    computers.sees("New laptop", "Say yes only if you see this name on your other computer.")
+    assert computers.program.called("computers.add_answer") == []
+    computers.click("Yes, it is mine")
+    computers.news("New laptop is added.")
+    assert computers.asked("computers.add_answer") == {"yes": True}
+    computers.title("Computers and recovery")
+    expect(card(computers, "New laptop")).to_be_visible()
+    computers.is_nowhere(code)
+    computers.is_nowhere(code[:5])
+
+
+def test_a_computer_that_is_not_mine(computers):
+    code = show_code(computers)
+    computers.title("Is this your computer?")
+    computers.click("No")
+    computers.sees("The other computer was not added.", "It got nothing from your memory. The code does not work any more.")
+    computers.has_focus("Add a computer")
+    assert computers.asked("computers.add_answer") == {"yes": False}
+    computers.is_nowhere(code)
+    computers.click("Show a new code")
+    computers.title("Code for the other computer")
+
+
+def test_a_code_that_was_not_used(computers):
+    computers.program.add_answers = [("expired", None)]
+    code = show_code(computers)
+    computers.sees("The code does not work any more.", "It was not used in time. Show a new one.")
+    computers.is_nowhere(code)
+    expect(computers.button("Show a new code")).to_be_visible()
+
+
+def test_leaving_stops_the_question(computers):
+    computers.program.add_answers = [("waiting", None)]
+    code = show_code(computers)
+    computers.asked("computers.add_status")
+    computers.page.locator("main").get_by_role("link", name="Cancel").click()
+    computers.title("Computers and recovery")
+    computers.is_nowhere(code)
+    asked = len(computers.program.called("computers.add_status"))
+    computers.page.wait_for_timeout(2500)
+    assert len(computers.program.called("computers.add_status")) == asked
+
+
+def test_no_connection_for_a_moment(computers):
+    computers.expects("computers.add_status", "computers.add_start", "computers.add_answer")
+    away = Problem("offline", "OneDrive is away for a moment.")
+    computers.program.errors["computers.add_status"] = [away]
+    computers.program.errors["computers.add_start"] = [away]
+    computers.program.errors["computers.add_answer"] = [Problem("offline", "OneDrive is away again.")]
+    computers.link("Add a computer").click()
+    computers.click("Show the code")
+    computers.sees("OneDrive is away for a moment.")
+    computers.click("Show the code")
+    computers.title("Code for the other computer")
+    computers.sees("OneDrive is away for a moment.")
+    computers.title("Is this your computer?")
+    computers.misses("OneDrive is away for a moment.")
+    computers.click("Yes, it is mine")
+    computers.sees("OneDrive is away again.")
+    computers.title("Is this your computer?")
+    computers.click("Yes, it is mine")
+    computers.news("New laptop is added.")
+
+
+def test_without_a_place_for_the_copy(open_app):
+    def prepare(app):
+        app.program.place = None
+
+    app = open_app(path="#/computers/add", prepare=prepare)
+    app.sees("Your computers need a place where they meet.")
+    expect(app.button("Show the code")).to_have_count(0)
+    app.link("Choose a place for a copy").click()
+    app.title("Settings")
+
+
+def test_the_program_says_that_there_is_no_place(computers):
+    """The same, but the page does not know it yet."""
+    computers.expects("computers.add_start")
+    computers.link("Add a computer").click()
+    computers.program.place = None
+    computers.click("Show the code")
+    computers.sees("There is no shared place for the copy yet.")
+    computers.link("Choose a place for a copy").click()
+    computers.title("Settings")
+
+
+# ---- the recovery kit ----
+
+
+def new_kit(app):
+    app.link("Make a new recovery kit").click()
+    app.sees("Your old kit works until the new one is saved and checked. Then it opens nothing any more.")
+    app.click("Show my new kit")
+    expect(app.page.locator(".kit-sheet")).to_be_visible()
+    app.has_focus("Make a new recovery kit")
+    return app.program.next_key
+
+
+def test_new_kit(open_app):
+    def prepare(app):
+        app.page.add_init_script("window.printed = 0; window.print = () => { window.printed += 1 }")
+        app.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app.server.origin)
+
+    app = open_app(path="#/computers", prepare=prepare)
+    old = app.program.key
+    key = new_kit(app)
+    with app.page.expect_download() as download:
+        app.click("Save as a file")
+    assert download.value.suggested_filename == "Mytopus recovery kit.txt"
+    assert key in download.value.path().read_text(encoding="utf-8")
+    app.news("The kit is saved as a file.")
+    app.click("Print")
+    assert app.page.evaluate("window.printed") == 1
+    app.click("Copy")
+    app.news("Copied")
+    assert app.page.evaluate("navigator.clipboard.readText()") == key
+
+    app.expects("recovery.confirm")
+    app.click("I have saved it")
+    app.field("Type the last 6 letters").fill("ABC123")
+    app.click("Check")
+    app.sees("These aren't the last 6 letters.")
+    assert app.program.key == old
+    app.field("Type the last 6 letters").fill(key[-6:])
+    app.click("Check")
+    app.news("Your recovery kit is saved and checked. Older kits don’t work any more.")
+    app.title("Computers and recovery")
+    assert app.program.key == key
+    app.is_nowhere(key)
+    app.is_nowhere(key.removeprefix(KEY_START)[:6])
+
+
+def test_a_new_kit_that_is_not_saved(computers):
+    """Going away leaves the old kit as it is, and nothing of the new one stays in the page."""
+    old = computers.program.key
+    key = new_kit(computers)
+    computers.link("Home").click()
+    computers.title("4 things wait for your OK")
+    computers.is_nowhere(key)
+    computers.page.go_back()
+    computers.title("Make a new recovery kit")
+    computers.is_nowhere(key)
+    assert computers.program.key == old
+
+
+def test_a_kit_that_works(computers):
+    key = computers.program.key
+    computers.link("Test a recovery kit").click()
+    computers.title("Test a recovery kit")
+    computers.click("Test it")
+    computers.sees("This is still empty.")
+    computers.has_focus("Recovery key")
+    computers.field("Recovery key").fill(" ".join(computers.program.kit(key)["groups"]).lower())
+    computers.click("Test it")
+    computers.sees("This kit works.", "Put it back in its safe place.")
+    assert computers.asked("recovery.test") == {"key": key}
+    computers.is_nowhere(key)
+
+
+def test_a_kit_that_does_not_work(computers):
+    computers.expects("recovery.test")
+    computers.link("Test a recovery kit").click()
+    computers.field("Recovery key").fill(KEY_START + "ABC")
+    computers.click("Test it")
+    computers.sees("This recovery key is not complete.")
+    computers.has_focus("Recovery key")
+    old = computers.program.new_key()
+    computers.field("Recovery key").fill(old)
+    computers.misses("This recovery key is not complete.")
+    computers.click("Test it")
+    computers.sees("This kit does not open your brain.", "Compare every group with your kit.")
+    computers.link("Make a new recovery kit").click()
+    computers.title("Make a new recovery kit")
+    computers.is_nowhere(old)
+
+
+def test_the_saved_file(computers):
+    computers.link("Test a recovery kit").click()
+    kit = computers.program.kit(computers.program.key)["file_text"].encode()
+    computers.field("Or open the saved file").set_input_files({"name": "kit.txt", "mimeType": "text/plain", "buffer": kit})
+    expect(computers.field("Recovery key")).to_have_value(computers.program.key)
+    computers.click("Test it")
+    computers.sees("This kit works.")
+    huge = {"name": "film.txt", "mimeType": "text/plain", "buffer": kit + b" " * 200_000}
+    computers.field("Or open the saved file").set_input_files(huge)
+    computers.sees("There is no recovery key in this file.")
+
+
+def test_the_kit_is_not_saved_yet(open_app):
+    def prepare(app):
+        app.program.kit_saved = False
+
+    app = open_app(path="#/computers", prepare=prepare)
+    expect(app.page.locator(".note.warn")).to_contain_text("Your recovery kit is not saved yet.")
+    app.link("Make a new recovery kit").click()
+    app.sees("You don’t have a recovery kit yet. It takes about two minutes.")

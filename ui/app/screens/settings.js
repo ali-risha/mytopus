@@ -204,8 +204,9 @@ class Copy extends Part {
       return;
     }
     try {
-      this.isOther = (await lookAt(choice)) === 'other';
-      if (!this.isOther) {
+      const found = await lookAt(choice);
+      this.isOther = found === 'other';
+      if (found === 'empty' || found === 'mine') {
         await act('copy.set', asRequest(choice));
         tell(t('settings.copy.done'));
         await this.props.changed();
@@ -254,6 +255,7 @@ class Export extends Part {
         },
         h(Field, {
           label: t('export.path'),
+          hint: t('export.path.hint'),
           value: this.path,
           wrong: this.wrong,
           autocomplete: 'off',

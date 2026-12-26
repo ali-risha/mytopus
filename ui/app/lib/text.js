@@ -91,7 +91,7 @@ export const date = (time) => dated('date', { dateStyle: 'medium' }, time);
 const startOfDay = (time) => new Date(time).setHours(0, 0, 0, 0);
 
 /** "today", "yesterday", or the date. */
-export function day(time) {
+function day(time) {
   if (!isTime(time)) return '';
   const days = Math.round((startOfDay(time) - startOfDay(Date.now())) / DAY);
   if (days > 0 || days < -1) return date(time);

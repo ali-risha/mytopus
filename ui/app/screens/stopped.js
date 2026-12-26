@@ -20,13 +20,15 @@ export class Stopped extends Part {
   view({ phase, error, addAgain }) {
     const known = WHY.get(phase);
     const { message, hint } = known ? { message: t(known[0]), hint: [t(known[1]), ' ', t(known[2])] } : wordsFor(error);
+    // Why the keys can't be read is different each time, and only the program knows it. The other reasons are all here.
+    const notices = phase === 'locked' ? live.state.notices : [];
     return h(
       'main',
       { class: 'stopped' },
       drawing('worried'),
       h('h1', { tabindex: -1 }, message),
       hint && h('p', null, hint),
-      live.state?.notices.map((notice) => h('div', { key: notice.id }, programNote(notice.level, notice))),
+      notices.map((notice) => h('div', { key: notice.id }, programNote(notice.level, notice))),
       h(
         'div',
         { class: 'actions' },

@@ -8,7 +8,7 @@ import { tell, tellProblem } from '../lib/news.js';
 import { t, visible } from '../lib/text.js';
 import { askToLeave, keepSafe, TextBox } from '../lib/textbox.js';
 import { say, theirs, withBoxes } from '../lib/theirs.js';
-import { button, Field, Fold, note, Tick, trouble } from '../lib/ui.js';
+import { button, Field, Fold, note, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { isCode, whoSaved } from '../lib/words.js';
 
 // What a person can write from scratch. Tasks have their own screen, and connections to tools come from an agent.
@@ -79,7 +79,12 @@ export class Editor extends Part {
     const isSkill = this.kind === 'skill';
     return h(
       'form',
-      { onsubmit: () => this.save() },
+      {
+        onsubmit: () => this.save(),
+        ref: (node) => {
+          this.node = node;
+        },
+      },
       this.isNew &&
         h(
           'fieldset',
@@ -157,6 +162,7 @@ export class Editor extends Part {
     this.problem = null;
     if (this.wrong.title || this.wrong.text) {
       this.update();
+      toFirstWrong(this.node);
       return;
     }
     const { one } = this.props;
@@ -196,13 +202,15 @@ export class Editor extends Part {
 
   explain() {
     const { code, message, hint } = this.problem;
+    // Read out at once, because it says why the text is not saved.
+    const why = h('span', { role: 'alert' }, withBoxes(message));
     if (code === 'secret') {
-      return note('warn', withBoxes(message), hint && withBoxes(hint), button(t('editor.secret.save'), () => this.save({ even_if_secret: true })));
+      return note('warn', why, hint && withBoxes(hint), button(t('editor.secret.save'), () => this.save({ even_if_secret: true })));
     }
     if (code === 'changed' && this.theirs) {
       return note(
         'warn',
-        withBoxes(message),
+        why,
         t('editor.changed.safe'),
         [
           h('p', { key: 'who' }, say('editor.changed.by', { who: h('span', null, whoSaved(this.theirs.by)) })),
