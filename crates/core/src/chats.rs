@@ -169,13 +169,14 @@ struct Opened {
     messages: Vec<Message>,
 }
 
-/// A file from the storage. `opened` is `None` if it can't be used.
+/// A file from the storage. If it can't be used, `known` is `None` and `data` is empty.
 struct Fetched {
     id: ChatId,
     name: String,
+    /// As the storage says.
     size: u64,
     data: Vec<u8>,
-    opened: Option<Opened>,
+    known: Option<Known>,
 }
 
 /// One result of a search.
@@ -210,6 +211,14 @@ fn parse_file_name(name: &str) -> Option<(ChatId, u32)> {
     let number: u32 = n.parse().ok()?;
     let id = ChatId::parse(id)?;
     (number > 0 && file_name(&id, number) == name).then_some((id, number))
+}
+
+/// How large a file can be, as far as the storage says. Zero means that it does not say it.
+fn claimed_size(size: u64) -> u64 {
+    match size {
+        0 => MAX_SEALED,
+        size => size.min(MAX_SEALED),
+    }
 }
 
 fn milliseconds(time: Option<&str>) -> Option<i64> {
@@ -832,12 +841,16 @@ impl<'a> Chats<'a> {
                 wanted.push((id, newer));
             }
         }
-        for part in batches(wanted, |(_, versions)| versions[0].1) {
+        let largest = |versions: &[(u32, u64)]| {
+            let sizes = versions.iter().map(|(_, size)| claimed_size(*size));
+            sizes.max().unwrap_or(0)
+        };
+        for part in batches(wanted, |(_, versions)| largest(versions)) {
             let (results, error) = in_parallel(&part, TRANSFERS, |(id, versions)| {
                 let mut tried = Vec::new();
                 for (n, size) in versions {
                     let fetched = self.fetch_one(remote, id, *n, *size)?;
-                    let good = fetched.as_ref().is_some_and(|f| f.opened.is_some());
+                    let good = fetched.as_ref().is_some_and(|f| f.known.is_some());
                     tried.extend(fetched);
                     if good {
                         break;
@@ -848,13 +861,13 @@ impl<'a> Chats<'a> {
             report.received += self.change(|index| {
                 let mut count = 0;
                 for file in results.into_iter().flatten() {
-                    let Some(opened) = file.opened else {
+                    let Some(new) = file.known else {
                         index.bad.insert(file.name, file.size);
                         continue;
                     };
                     let known = index.chats.get(&file.id);
-                    if known.is_none_or(|known| known.n < opened.n) {
-                        self.keep(index, Known::of(&opened, true), &file.data)?;
+                    if known.is_none_or(|known| known.n < new.n) {
+                        self.keep(index, new, &file.data)?;
                         count += 1;
                     }
                 }
@@ -876,19 +889,26 @@ impl<'a> Chats<'a> {
         size: u64,
     ) -> Result<Option<Fetched>, ChatError> {
         let name = format!("{PREFIX}{}", file_name(id, n));
-        let data = match remote.get(&name, MAX_SEALED) {
+        let mut data = match remote.get(&name, claimed_size(size)) {
             Ok(data) => data,
             Err(RemoteError::NotFound(_)) => return Ok(None),
             Err(RemoteError::TooLarge(_)) => Vec::new(),
             Err(e) => return Err(e.into()),
         };
+        // Many files are in the memory together, so only keep what is of use.
         let opened = self.open_data(id, n, &data);
+        let known = opened
+            .filter(|o| self.is_active(&o.by))
+            .map(|o| Known::of(&o, true));
+        if known.is_none() {
+            data = Vec::new();
+        }
         Ok(Some(Fetched {
             id: id.clone(),
             name,
             size,
             data,
-            opened: opened.filter(|o| self.is_active(&o.by)),
+            known,
         }))
     }
 
@@ -923,7 +943,7 @@ impl<'a> Chats<'a> {
                     if index.chats.get(&id).is_none_or(|known| known.n != n) {
                         continue;
                     }
-                    match other.map(|o| (o.opened, o.data)) {
+                    match other.map(|o| (o.known, o.data)) {
                         None => {
                             report.sent += 1;
                             if let Some(known) = index.chats.get_mut(&id) {
@@ -931,9 +951,9 @@ impl<'a> Chats<'a> {
                             }
                         }
                         // The one that arrived first counts.
-                        Some((Some(opened), data)) => {
+                        Some((Some(first), data)) => {
                             report.received += 1;
-                            self.keep(index, Known::of(&opened, true), &data)?;
+                            self.keep(index, first, &data)?;
                         }
                         // Something unusable has this name. Go on with the next number.
                         Some((None, _)) => {

@@ -57,6 +57,13 @@ impl Pack {
         self.ops.is_empty() && self.blobs.is_empty()
     }
 
+    /// About how much memory it takes, in bytes.
+    pub fn size(&self) -> usize {
+        let ops = self.ops.iter().map(|signed| signed.op.len());
+        let blobs = self.blobs.values().map(|blob| blob.data.len());
+        ops.chain(blobs).map(|len| len + 300).sum()
+    }
+
     pub fn seal(&self, vault: &VaultId, key: &VaultKey) -> Result<Vec<u8>, KeyError> {
         let head = Head {
             mytopus: FORMAT,

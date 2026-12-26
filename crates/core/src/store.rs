@@ -550,6 +550,7 @@ impl Store {
         }
         let height = |device: &DeviceId| logs.get(device).map_or(0, |l| l.len() as u64);
         let cut = |device: &DeviceId| cut(&membership, device);
+        let mut wanted_later = Vec::new();
         for (device, mut changes) in open {
             if let Some(cut) = cut(&device)
                 && !changes.split_off(&(cut + 1)).is_empty()
@@ -568,16 +569,20 @@ impl Store {
                     report.missing.insert(other.clone());
                 }
             }
+            wanted_later.extend(bodies_of(changes.values().map(|(_, entry)| entry)));
             let waiting = changes.into_values().map(|(signed, _)| signed);
             report.left.ops.extend(waiting);
         }
 
         report.added = accepted.len();
         let mut blobs = incoming.blobs;
-        let useful = self.useful_blobs(&accepted, &mut blobs);
-        if !report.left.ops.is_empty() {
-            report.left.blobs = blobs;
-        }
+        blobs.retain(|digest, blob| blob.digest() == *digest);
+        let new = accepted.iter().map(|(_, entry)| entry);
+        let wanted = bodies_of(self.entries().chain(new)).collect();
+        let useful = self.take_out(wanted, &mut blobs);
+        // Nothing else is kept in the memory. What nobody asks for could be very much.
+        let later = self.take_out(wanted_later, &mut blobs);
+        report.left.blobs = later.into_iter().map(|b| (b.digest(), b)).collect();
         self.commit(useful, accepted)?;
         Ok(report)
     }
@@ -601,22 +606,8 @@ impl Store {
             .collect()
     }
 
-    /// Take out the contents that accepted changes, or changes we already had, are waiting for.
-    fn useful_blobs(
-        &self,
-        accepted: &[(Signed, Entry)],
-        blobs: &mut HashMap<Digest, Blob>,
-    ) -> Vec<Blob> {
-        blobs.retain(|digest, blob| blob.digest() == *digest);
-        let mut wanted: Vec<Digest> = accepted
-            .iter()
-            .map(|(_, e)| e)
-            .chain(self.entries())
-            .filter_map(|e| match &e.op.action {
-                Action::Put { body, .. } => Some(body.clone()),
-                _ => None,
-            })
-            .collect();
+    /// Take out the contents that are wanted, and the files that belong to them.
+    fn take_out(&self, mut wanted: Vec<Digest>, blobs: &mut HashMap<Digest, Blob>) -> Vec<Blob> {
         let mut useful = Vec::new();
         let mut done = BTreeSet::new();
         while let Some(digest) = wanted.pop() {
@@ -645,6 +636,14 @@ impl Contents for Store {
     fn body(&self, digest: &Digest) -> Option<Arc<Body>> {
         self.blobs.body(digest)
     }
+}
+
+/// The contents that changes point to.
+fn bodies_of<'a>(changes: impl Iterator<Item = &'a Entry>) -> impl Iterator<Item = Digest> {
+    changes.filter_map(|entry| match &entry.op.action {
+        Action::Put { body, .. } => Some(body.clone()),
+        _ => None,
+    })
 }
 
 /// Collects changes while the lock is held.

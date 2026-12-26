@@ -37,6 +37,8 @@ const PACKS: &str = "packs/";
 const MAX_SMALL: u64 = 256 << 10;
 /// Read this much from the storage before the changes are taken in.
 const BATCH: u64 = 16 << 20;
+/// The same for the text that is in these files.
+const UNPACKED: usize = 64 << 20;
 /// Merge this computer's small packs when there are so many of them.
 const MANY_PACKS: usize = 40;
 const SMALL_PACK: u64 = 256 << 10;
@@ -476,10 +478,10 @@ impl<'a> Run<'a> {
                     .is_none_or(|bad| bad.size != f.size || bad.keys != keys || bad.after <= now)
             })
             .collect();
-        new.sort_by_key(|f| (f.size, f.name.clone()));
+        new.sort_by_key(|f| (claimed_size(f), f.name.clone()));
+        self.report.missing = self.notes.missing.clone();
         if new.is_empty() {
             self.report.unreadable = self.notes.bad.len();
-            self.report.missing = self.notes.missing.clone();
             return if gone.is_empty() {
                 Ok(())
             } else {
@@ -490,16 +492,12 @@ impl<'a> Run<'a> {
         let mut left = self.read_inbox()?;
         let mut rest = new.as_slice();
         while !rest.is_empty() {
-            let mut size = 0;
-            let count = rest
-                .iter()
-                .take_while(|f| {
-                    let first = size == 0;
-                    size += f.size;
-                    first || size <= BATCH
-                })
-                .count();
-            let (batch, later) = rest.split_at(count);
+            let mut size = 0_u64;
+            let fitting = rest.iter().take_while(|f| {
+                size = size.saturating_add(claimed_size(f));
+                size <= BATCH
+            });
+            let (batch, later) = rest.split_at(fitting.count().max(1));
             rest = later;
             left = self.read_batch(batch, left)?;
         }
@@ -517,6 +515,7 @@ impl<'a> Run<'a> {
             .filter(|(_, note)| note.waiting)
             .map(|(name, _)| name.clone())
             .collect();
+        let mut size = 0;
         for name in waiting {
             let data = files::read(&self.inbox(&name), MAX_SEALED)?;
             let pack = data
@@ -524,8 +523,14 @@ impl<'a> Run<'a> {
                 .and_then(|d| Pack::open(self.store.vault(), self.ring.keys(), d).ok());
             match pack {
                 Some(pack) => {
+                    size += pack.size();
                     left.ops.extend(pack.ops);
                     left.blobs.extend(pack.blobs);
+                    // Only keep what is still of use.
+                    if size > UNPACKED {
+                        left = self.take_in(Vec::new(), left)?;
+                        size = 0;
+                    }
                 }
                 // Read it from the storage again.
                 None => {
@@ -536,14 +541,18 @@ impl<'a> Run<'a> {
         Ok(left)
     }
 
+    /// Read some files, and take in what is in them. Returns what waits for something else.
     fn read_batch(
         &mut self,
         batch: &[&RemoteFile],
-        mut incoming: Incoming,
+        mut left: Incoming,
     ) -> Result<Incoming, SyncError> {
-        let names: Vec<&str> = batch.iter().map(|f| f.name.as_str()).collect();
-        let mut read = Vec::new();
-        for (file, data) in batch.iter().zip(fetch(self.remote, &names)) {
+        // They are in the memory together, so none may be larger than the storage says.
+        let wanted = batch.iter().map(|f| (f.name.as_str(), claimed_size(f)));
+        let wanted: Vec<(&str, u64)> = wanted.collect();
+        let mut packs = Vec::new();
+        let mut size = 0;
+        for (file, data) in batch.iter().zip(fetch(self.remote, &wanted)) {
             let data = match data {
                 Ok(data) => data,
                 // Its owner merged it with others a moment ago.
@@ -556,16 +565,39 @@ impl<'a> Run<'a> {
             };
             match Pack::open(self.store.vault(), self.ring.keys(), &data) {
                 Ok(pack) => {
-                    let note = PackNote::of(&pack, file.size, false);
-                    incoming.ops.extend(pack.ops);
-                    incoming.blobs.extend(pack.blobs);
-                    read.push((file.name.clone(), note, data));
+                    size += pack.size();
+                    packs.push((*file, data, pack));
                 }
                 Err(PackError::Newer) => return Err(SyncError::Newer),
                 Err(PackError::CantOpen | PackError::Damaged | PackError::OtherBrain) => {
                     self.note_bad(file);
                 }
             }
+            // A small file can become very large when it is unpacked.
+            if size > UNPACKED {
+                left = self.take_in(std::mem::take(&mut packs), left)?;
+                size = 0;
+            }
+        }
+        if packs.is_empty() {
+            self.save_notes()?;
+            return Ok(left);
+        }
+        self.take_in(packs, left)
+    }
+
+    /// Take in opened packs together with what waited so far. Returns what waits now.
+    fn take_in(
+        &mut self,
+        packs: Vec<(&RemoteFile, Vec<u8>, Pack)>,
+        mut incoming: Incoming,
+    ) -> Result<Incoming, SyncError> {
+        let mut read = Vec::new();
+        for (file, data, pack) in packs {
+            let note = PackNote::of(&pack, file.size, false);
+            incoming.ops.extend(pack.ops);
+            incoming.blobs.extend(pack.blobs);
+            read.push((file.name.clone(), note, data));
         }
         let result = self.store.ingest(incoming)?;
         if result.newer {
@@ -963,8 +995,17 @@ fn contents_of(store: &Store, action: &Action) -> Vec<Digest> {
     all
 }
 
-/// Fetch several files at the same time. The results are in the order of the names.
-fn fetch(remote: &dyn Remote, names: &[&str]) -> Vec<Result<Vec<u8>, RemoteError>> {
+/// How large a file can be, as far as the storage says. Zero means that it does not say it.
+fn claimed_size(file: &RemoteFile) -> u64 {
+    match file.size {
+        0 => MAX_SEALED,
+        size => size.min(MAX_SEALED),
+    }
+}
+
+/// Fetch several files at the same time, each with the largest size that is allowed. The results
+/// are in the order of the names.
+fn fetch(remote: &dyn Remote, names: &[(&str, u64)]) -> Vec<Result<Vec<u8>, RemoteError>> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(HashMap::new());
     std::thread::scope(|scope| {
@@ -972,8 +1013,10 @@ fn fetch(remote: &dyn Remote, names: &[&str]) -> Vec<Result<Vec<u8>, RemoteError
             scope.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(name) = names.get(i) else { break };
-                    let result = remote.get(name, MAX_SEALED);
+                    let Some((name, max)) = names.get(i) else {
+                        break;
+                    };
+                    let result = remote.get(name, *max);
                     results
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
