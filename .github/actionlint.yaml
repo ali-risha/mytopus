@@ -1,0 +1,7 @@
+# Settings for actionlint, which finds mistakes in the workflows: https://github.com/rhysd/actionlint
+
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      # GitHub added this key after actionlint 1.7.12 came out. A newer version will know it.
+      - unexpected key "cache-mode" for "(workflow|job)" section
