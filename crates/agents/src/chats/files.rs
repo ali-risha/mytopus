@@ -1,6 +1,7 @@
 //! Finds chat files. Links are never followed, neither for listing nor for reading, so that
 //! nothing in an agent's folder can lead Mytopus to files elsewhere.
 
+use std::collections::HashSet;
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -76,16 +77,21 @@ pub fn below(base: &Path, names: &[&str]) -> Result<Option<PathBuf>, AgentError>
     Ok(Some(folder))
 }
 
-/// Puts together the chats from several places. A place that can't be read must not hide the
-/// chats in the others, so its error only counts if there is no chat at all.
+/// Puts together the chats from several places, the most important place first. If a chat is in
+/// more than one, only the first one counts. A place that can't be read must not hide the chats
+/// in the others, so its error only counts if there is no chat at all.
 pub fn gather(
     places: impl IntoIterator<Item = Result<Vec<ChatRef>, AgentError>>,
 ) -> Result<Vec<ChatRef>, AgentError> {
-    let mut chats = Vec::new();
+    let mut chats: Vec<ChatRef> = Vec::new();
+    let mut seen = HashSet::new();
     let mut first_error = None;
     for place in places {
         match place {
-            Ok(found) => chats.extend(found),
+            Ok(mut found) => {
+                found.retain(|chat| seen.insert(chat.session.clone()));
+                chats.extend(found);
+            }
             Err(error) => {
                 first_error.get_or_insert(error);
             }

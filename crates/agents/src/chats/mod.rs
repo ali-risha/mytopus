@@ -17,6 +17,7 @@ mod copilot;
 mod database;
 mod dsh;
 mod files;
+mod hermes;
 mod lines;
 mod opencode;
 mod text;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<Box<dyn ChatReader>> {
         Box::new(claude_code::ClaudeCode),
         Box::new(codex::Codex),
         Box::new(antigravity::Antigravity),
+        Box::new(hermes::Hermes),
         Box::new(dsh::Dsh),
         Box::new(copilot::Copilot),
         Box::new(opencode::OpenCode),
