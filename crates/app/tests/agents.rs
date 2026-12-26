@@ -1,0 +1,367 @@
+//! Connecting agents, with a made-up one.
+
+mod common;
+
+use std::fs;
+
+use common::{AGENT, Computer};
+use mytopus_app::Code;
+use serde_json::{Value, json};
+
+fn listed(pc: &Computer) -> Value {
+    pc.ask("agents.list", json!({}))["agents"][0].clone()
+}
+
+fn disconnect(pc: &Computer) {
+    let preview = pc.ask("agents.preview", json!({"id": AGENT, "remove": true}));
+    let request = json!({"id": AGENT, "stamp": preview["stamp"]});
+    pc.ask("agents.disconnect", request);
+}
+
+#[test]
+fn an_agent_gets_what_the_brain_knows_and_gives_it_back() {
+    let pc = Computer::ready("Desk");
+    pc.save("instruction", "Language", "Answer in German.");
+    pc.save("fact", "Coffee", "No sugar in the coffee.");
+    pc.save("skill", "pdf", "---\nname: pdf\n---\nReads PDF files.");
+    let tool = r#"{"type":"stdio","command":"npx","args":["some-server"]}"#;
+    pc.save("tool", "files", tool);
+    pc.write_testy("RULES.md", "My own rule: be kind.\n");
+    pc.write_testy(
+        "tools.json",
+        r#"{"mine": {"type": "stdio", "command": "x", "args": [], "env": {}}}"#,
+    );
+    let before = pc.all_of_testy();
+
+    let agent = listed(&pc);
+    assert_eq!(
+        (&agent["installed"], &agent["connected"]),
+        (&json!(true), &json!(false))
+    );
+    let options = Computer::all_options();
+    let preview = pc.ask("agents.preview", json!({"id": AGENT, "options": options}));
+    let changes = preview["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 3, "{preview}");
+    assert_eq!(pc.all_of_testy(), before, "a preview changes nothing");
+    assert_eq!(
+        pc.fail(
+            "agents.connect",
+            json!({"id": AGENT, "options": options, "stamp": ""})
+        )
+        .code,
+        Code::Changed
+    );
+
+    // The person changes the file after looking at the preview.
+    let request = json!({"id": AGENT, "options": options, "stamp": preview["stamp"]});
+    pc.write_testy("RULES.md", "My own rule: be very kind.\n");
+    assert_eq!(pc.fail("agents.connect", request).code, Code::Changed);
+    let before = pc.all_of_testy();
+    pc.connect(&options);
+    let rules = pc.read_testy("RULES.md").unwrap();
+    assert!(rules.starts_with("My own rule: be very kind.\n"));
+    assert!(
+        rules.contains("Answer in German.") && rules.contains("No sugar in the coffee."),
+        "{rules}"
+    );
+    assert!(
+        pc.read_testy("skills/pdf/SKILL.md")
+            .unwrap()
+            .contains("Reads PDF files.")
+    );
+    let tools: Value = serde_json::from_str(&pc.read_testy("tools.json").unwrap()).unwrap();
+    assert_eq!(tools.as_object().unwrap().len(), 3);
+    let program = tools["mytopus"]["command"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(program).unwrap(), "the program");
+    let agent = listed(&pc);
+    assert_eq!(
+        (&agent["connected"], &agent["outdated"]),
+        (&json!(true), &json!(false))
+    );
+
+    // Changes in the brain arrive in the agent's files by themselves.
+    pc.save("fact", "Tea", "Milk first.");
+    pc.app.work_once();
+    assert!(pc.read_testy("RULES.md").unwrap().contains("Milk first."));
+    // What the person writes into the file in the meantime stays.
+    let edited = pc.read_testy("RULES.md").unwrap() + "And one more rule.\n";
+    pc.write_testy("RULES.md", &edited);
+    pc.save("fact", "Water", "Still, not sparkling.");
+    pc.app.work_once();
+    let rules = pc.read_testy("RULES.md").unwrap();
+    assert!(rules.contains("And one more rule.") && rules.contains("sparkling"));
+
+    // Fewer options take things away again.
+    let few = json!({"text": true, "skills": false, "tools": false, "extras": false, "start_note": false});
+    pc.connect(&few);
+    assert_eq!(pc.read_testy("skills/pdf/SKILL.md"), None);
+    assert_eq!(listed(&pc)["options"], few);
+
+    disconnect(&pc);
+    let mut expected = before;
+    expected.insert(
+        "RULES.md".into(),
+        "My own rule: be very kind.\nAnd one more rule.\n".into(),
+    );
+    let mut after = pc.all_of_testy();
+    let same = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    assert_eq!(
+        same(&after.remove("tools.json").unwrap()),
+        same(&expected.remove("tools.json").unwrap())
+    );
+    assert_eq!(after, expected);
+    assert_eq!(listed(&pc)["connected"], false);
+    let left = ["connections/testy.json", "backups/testy"];
+    assert!(
+        left.iter()
+            .all(|f| !pc.dir.path().join("home").join(f).exists())
+    );
+}
+
+#[test]
+fn what_an_agent_knows_comes_into_the_brain() {
+    let pc = Computer::ready("Desk");
+    pc.save("fact", "Known", "The sky  is BLUE.");
+    pc.write_testy("RULES.md", "Always answer briefly.\n");
+    pc.write_testy("memory/sky.md", "The sky is blue.");
+    pc.write_testy("memory/cat.md", "The cat is called Mia.");
+    pc.write_testy(
+        "skills/pdf/SKILL.md",
+        "---\nname: pdf\n---\nReads PDF files.",
+    );
+    pc.write_testy("skills/pdf/run.py", "print(1)");
+    pc.write_testy("themes/night.json", "{}");
+    pc.write_testy(
+        "tools.json",
+        r#"{"files": {"type": "stdio", "command": "npx", "args": ["some-server"], "env": {}}}"#,
+    );
+    let before = pc.all_of_testy();
+    let look = || pc.ask("agents.look", json!({"id": AGENT}))["found"].clone();
+    let found = look();
+    let found = found.as_array().unwrap();
+    let mut titles: Vec<String> = found
+        .iter()
+        .map(|f| format!("{} {} {}", f["kind"], f["title"], f["known"]).replace('"', ""))
+        .collect();
+    titles.sort();
+    let expected = [
+        "agent-file themes/night.json false",
+        "fact cat false",
+        "fact sky true",
+        "instruction Instructions from Testy false",
+        "skill pdf false",
+        "tool files false",
+    ];
+    assert_eq!(titles, expected);
+
+    let keys: Vec<&Value> = found.iter().map(|f| &f["key"]).collect();
+    let bring = |keys: &[&Value]| {
+        pc.ask(
+            "agents.bring_in",
+            json!({"id": AGENT, "area": "personal", "keys": keys}),
+        )
+    };
+    let answer = bring(&keys);
+    assert_eq!(answer["saved"], 5, "{answer}");
+    assert_eq!(answer["skipped"][0]["title"], "sky");
+    assert!(
+        look()
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["known"] == true)
+    );
+    assert_eq!(bring(&keys)["saved"], 0);
+    assert_eq!(pc.all_of_testy(), before, "bringing in only reads");
+    // The person chose them, so nothing waits.
+    assert_eq!(pc.state()["waiting"], 0);
+    let skill = pc.ask("items.list", json!({"kind": "skill"}))["items"][0].clone();
+    assert_eq!(
+        (&skill["by"]["who"], &skill["by"]["agent_name"]),
+        (&json!("import"), &json!("Testy"))
+    );
+    let skill = pc.ask("items.get", json!({"id": skill["id"]}));
+    assert_eq!(skill["files"][0]["text"], "print(1)");
+
+    // A different skill with the same name does not replace the one in the brain.
+    pc.write_testy("skills/pdf/SKILL.md", "Something else.");
+    let found = look();
+    let new = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["known"] == false)
+        .unwrap()
+        .clone();
+    let answer = bring(&[&new["key"]]);
+    assert_eq!(
+        (
+            &answer["saved"],
+            answer["skipped"].as_array().unwrap().len()
+        ),
+        (&json!(0), 1)
+    );
+
+    // On another computer, this agent gets its extras and skills back.
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    pc.ask("copy.set", json!({"place": place}));
+    pc.app.work_once();
+    let laptop = pc.invite("Laptop", &place);
+    laptop.connect(&Computer::all_options());
+    assert_eq!(laptop.read_testy("themes/night.json").unwrap(), "{}");
+    assert_eq!(laptop.read_testy("skills/pdf/run.py").unwrap(), "print(1)");
+    assert!(
+        laptop
+            .read_testy("RULES.md")
+            .unwrap()
+            .contains("Always answer briefly.")
+    );
+}
+
+#[test]
+fn a_damaged_file_stops_only_this_agent() {
+    let pc = Computer::ready("Desk");
+    pc.connect(&Computer::all_options());
+    pc.write_testy("tools.json", "{ damaged");
+    pc.save("fact", "Coffee", "No sugar.");
+    pc.app.work_once();
+    assert_eq!(pc.read_testy("tools.json").unwrap(), "{ damaged");
+    let agent = listed(&pc);
+    assert_eq!(agent["problem"]["code"], "agent_file");
+    assert!(
+        agent["problem"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("tools.json")
+    );
+    let state = pc.state();
+    let notices = state["notices"].as_array().unwrap();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n["message"].as_str().unwrap().contains("Testy")),
+        "{state}"
+    );
+    // The brain folder is up to date anyway.
+    assert!(
+        pc.dir
+            .path()
+            .join("user/Mytopus/personal/facts/coffee.md")
+            .is_file()
+    );
+    fs::remove_file(pc.testy("tools.json")).unwrap();
+    pc.app.work_once();
+    assert_eq!(listed(&pc)["problem"], Value::Null);
+    assert!(pc.read_testy("tools.json").is_some());
+}
+
+#[test]
+fn agents_that_mytopus_does_not_know() {
+    let pc = Computer::ready("Desk");
+    let other = pc.ask("agents.other", json!({"name": "  My  Agent "}));
+    assert_eq!(other["id"], "other-my-agent");
+    let text: Value = serde_json::from_str(other["text"].as_str().unwrap()).unwrap();
+    let entry = &text["mcpServers"]["mytopus"];
+    assert_eq!(entry["args"], json!(["mcp", "--agent", "other-my-agent"]));
+    assert!(std::path::Path::new(entry["command"].as_str().unwrap()).is_file());
+    let agents = pc.ask("agents.list", json!({}))["agents"].clone();
+    assert_eq!(
+        (&agents[1]["name"], &agents[1]["connected"]),
+        (&json!("My Agent"), &json!(true))
+    );
+    assert_eq!(agents[1]["options"], Value::Null);
+    for name in ["my agent", "Testy"] {
+        assert_eq!(
+            pc.fail("agents.other", json!({"name": name})).code,
+            Code::Exists
+        );
+    }
+    assert_eq!(
+        pc.fail("agents.other", json!({"name": " "})).code,
+        Code::Invalid
+    );
+    let preview = pc.fail("agents.preview", json!({"id": "other-my-agent"}));
+    assert_eq!(preview.code, Code::NotAllowed);
+    assert_eq!(
+        pc.fail("agents.preview", json!({"id": "../x"})).code,
+        Code::NotFound
+    );
+    assert_eq!(
+        pc.fail("agents.forget", json!({"id": AGENT})).code,
+        Code::NotAllowed
+    );
+    pc.ask("agents.forget", json!({"id": "other-my-agent"}));
+    assert_eq!(
+        pc.fail("agents.forget", json!({"id": "other-my-agent"}))
+            .code,
+        Code::NotFound
+    );
+}
+
+#[test]
+fn logins_of_tools_stay_on_the_computer() {
+    let pc = Computer::ready("Desk");
+    let tool = r#"{"type": "stdio", "command": "npx", "args": ["x"], "env": {"X_TOKEN": {"secret": "files/X_TOKEN"}}}"#;
+    pc.save("tool", "files", tool);
+    let list = || pc.ask("secrets.list", json!({}))["secrets"].clone();
+    assert_eq!(
+        list(),
+        json!([{"name": "files/X_TOKEN", "tools": ["files"], "saved": false}])
+    );
+    let value = format!("made-up {}", "z".repeat(20));
+    pc.ask(
+        "secrets.set",
+        json!({"name": "files/X_TOKEN", "value": value}),
+    );
+    assert_eq!(list()[0]["saved"], true);
+    let unknown = pc.fail("secrets.set", json!({"name": "other", "value": "x"}));
+    assert_eq!(unknown.code, Code::NotFound);
+    let empty = pc.fail(
+        "secrets.set",
+        json!({"name": "files/X_TOKEN", "value": " "}),
+    );
+    assert_eq!(empty.code, Code::Invalid);
+    pc.app.work_once();
+    // Only the keychain has it, which is a folder of its own in this test.
+    for file in walkdir::WalkDir::new(pc.dir.path()) {
+        let file = file.unwrap();
+        if file.file_type().is_file()
+            && !file.path().starts_with(pc.dir.path().join("home/secrets"))
+        {
+            let data = fs::read(file.path()).unwrap();
+            assert!(
+                !data.windows(value.len()).any(|w| w == value.as_bytes()),
+                "{file:?}"
+            );
+        }
+    }
+    pc.ask("secrets.delete", json!({"name": "files/X_TOKEN"}));
+    assert_eq!(list()[0]["saved"], false);
+}
+
+#[test]
+fn a_removed_computer_can_still_clean_up() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let desk = Computer::ready("Desk");
+    desk.save("fact", "Coffee", "No sugar in the coffee.");
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let laptop = desk.invite("Laptop", &place);
+    laptop.connect(&Computer::all_options());
+    assert!(laptop.read_testy("RULES.md").unwrap().contains("No sugar"));
+    let id = laptop.state()["computer"]["id"].clone();
+    desk.ask("computers.remove", json!({"id": id}));
+    desk.app.work_once();
+    laptop.app.work_once();
+    assert_eq!(laptop.state()["phase"], "removed");
+    disconnect(&laptop);
+    assert!(laptop.all_of_testy().is_empty());
+
+    // The uninstaller does the same for all agents at once.
+    desk.connect(&Computer::all_options());
+    assert!(desk.app.disconnect_all().unwrap().is_empty());
+    assert!(desk.all_of_testy().is_empty());
+    assert_eq!(listed(&desk)["connected"], false);
+}

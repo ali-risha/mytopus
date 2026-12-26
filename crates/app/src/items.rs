@@ -8,6 +8,7 @@ use mytopus_core::items::{Draft, View, Who};
 use mytopus_core::op::Kind;
 use mytopus_core::search::{Document, rank};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::error::{Answer, ApiError};
 use crate::show::{By, FileDiff, Item, MAX_SHOWN, kind_name, shown_text, what_name};
@@ -153,12 +154,15 @@ pub(crate) fn plain_words(text: &str) -> String {
 
 /// Tool connections are JSON. Say so before an agent stumbles over it, and keep the name right.
 pub(crate) fn tool_text(title: &str, text: &str) -> Answer<String> {
-    let mut tool: Tool = serde_json::from_str(text).map_err(|_| {
-        ApiError::invalid("This is not a tool connection that Mytopus understands.").hint(
-            "It needs a \"type\". For \"stdio\" it also needs a \"command\", for \"http\" a \"url\".",
-        )
-    })?;
-    tool.name = title.trim().to_owned();
+    let mut fields: BTreeMap<String, Value> = serde_json::from_str(text).unwrap_or_default();
+    fields.insert("name".into(), title.trim().into());
+    let tool: Tool = serde_json::to_value(fields)
+        .and_then(serde_json::from_value)
+        .map_err(|_| {
+            ApiError::invalid("This is not a tool connection that Mytopus understands.").hint(
+                "It needs a \"type\". For \"stdio\" it also needs a \"command\", for \"http\" a \"url\".",
+            )
+        })?;
     Ok(serde_json::to_string_pretty(&tool).expect("a tool is valid JSON"))
 }
 
