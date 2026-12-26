@@ -1,0 +1,8 @@
+{
+  "identifier": "print-on-mac",
+  "description": "Without this, the button that prints the recovery kit does nothing on a Mac",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["core:webview:allow-print"]
+}
