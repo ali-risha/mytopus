@@ -13,12 +13,6 @@ fn listed(pc: &Computer) -> Value {
     pc.ask("agents.list", json!({}))["agents"][0].clone()
 }
 
-fn disconnect(pc: &Computer) {
-    let preview = pc.ask("agents.preview", json!({"id": AGENT, "remove": true}));
-    let request = json!({"id": AGENT, "stamp": preview["stamp"]});
-    pc.ask("agents.disconnect", request);
-}
-
 #[test]
 fn an_agent_gets_what_the_brain_knows_and_gives_it_back() {
     let pc = Computer::ready("Desk");
@@ -98,7 +92,7 @@ fn an_agent_gets_what_the_brain_knows_and_gives_it_back() {
     assert_eq!(pc.read_testy("skills/pdf/SKILL.md"), None);
     assert_eq!(listed(&pc)["options"], few);
 
-    disconnect(&pc);
+    pc.disconnect_agent(AGENT);
     let mut expected = before;
     expected.insert(
         "RULES.md".into(),
@@ -128,7 +122,7 @@ fn what_an_agent_knows_comes_into_the_brain() {
     pc.write_testy("memory/cat.md", "The cat is called Mia.");
     pc.write_testy(
         "skills/pdf/SKILL.md",
-        "---\nname: pdf\n---\nReads PDF files.",
+        "---\r\nname: pdf\r\n---\r\nReads PDF files.\r\n",
     );
     pc.write_testy("skills/pdf/run.py", "print(1)");
     pc.write_testy("themes/night.json", "{}");
@@ -404,18 +398,29 @@ fn a_removed_computer_can_still_clean_up() {
     desk.save("fact", "Coffee", "No sugar in the coffee.");
     desk.ask("copy.set", json!({"place": place}));
     desk.app.work_once();
-    let laptop = desk.invite("Laptop", &place);
-    laptop.connect(&Computer::all_options());
-    assert!(laptop.read_testy("RULES.md").unwrap().contains("No sugar"));
-    let id = laptop.state()["computer"]["id"].clone();
-    desk.ask("computers.remove", json!({"id": id}));
-    desk.app.work_once();
-    laptop.app.work_once();
-    assert_eq!(laptop.state()["phase"], "removed");
-    disconnect(&laptop);
+    let removed = |name: &str| {
+        let pc = desk.invite(name, &place);
+        pc.connect(&Computer::all_options());
+        assert!(pc.read_testy("RULES.md").unwrap().contains("No sugar"));
+        let id = pc.state()["computer"]["id"].clone();
+        desk.ask("computers.remove", json!({"id": id}));
+        desk.app.work_once();
+        pc.app.work_once();
+        assert_eq!(pc.state()["phase"], "removed");
+        pc
+    };
+    let laptop = removed("Laptop");
+    laptop.disconnect_agent(AGENT);
     assert!(laptop.all_of_testy().is_empty());
 
-    // The uninstaller does the same for all agents at once.
+    // All agents at once.
+    let old = removed("Old computer");
+    let nothing_wrong = json!({"problems": []});
+    assert_eq!(old.ask("agents.disconnect_all", json!({})), nothing_wrong);
+    assert!(old.all_of_testy().is_empty());
+    assert_eq!(old.ask("agents.disconnect_all", json!({})), nothing_wrong);
+
+    // The uninstaller does the same.
     desk.connect(&Computer::all_options());
     assert!(desk.app.disconnect_all().unwrap().is_empty());
     assert!(desk.all_of_testy().is_empty());

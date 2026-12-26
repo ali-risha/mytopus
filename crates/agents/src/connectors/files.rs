@@ -118,11 +118,21 @@ pub(crate) fn guard(path: &Path, places: &[PathBuf]) -> Result<(), AgentError> {
 
 /// Makes a folder that only its owner can open, with all folders above it.
 pub(crate) fn make_private_folder(path: &Path) -> io::Result<()> {
+    // The real path of the folders that are already there. Windows can't create anything new
+    // through a linked folder.
+    let there = path.ancestors().skip(1).find(|folder| folder.is_dir());
+    let mut real = PathBuf::new();
+    let mut missing = path;
+    if let Some(there) = there {
+        real = fs::canonicalize(there)?;
+        missing = path.strip_prefix(there).unwrap_or(path);
+    }
+    real.extend(missing);
     let mut folder = fs::DirBuilder::new();
     folder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder.create(path)
+    folder.create(real)
 }
 
 /// A file that is written next to the one it will replace. It vanishes again if it does not get

@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 mytopus-core.workspace = true
 jsonc-parser.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 ruzstd.workspace = true
 saphyr-parser.workspace = true
 serde.workspace = true
@@ -31,3 +31,8 @@ winsafe.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+
+# A program of its own, because it stands in for Mytopus when an agent starts it.
+[[test]]
+name = "connect_start_note"
+harness = false

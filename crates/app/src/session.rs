@@ -434,7 +434,10 @@ impl Session {
                         "title": text("For a skill or a tool: its name."),
                         "text": text("The rule, the content of SKILL.md, or for a tool its connection as JSON, such as \
                                       {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[]} or \
-                                      {\"type\":\"http\",\"url\":\"https://…\"}."),
+                                      {\"type\":\"http\",\"url\":\"https://…\"}, with \"env\" or \"headers\" if it \
+                                      needs any. Never write a login into it. Name it instead, such as \
+                                      \"env\":{\"API_KEY\":{\"secret\":\"<title>/API_KEY\"}}, and the person enters it \
+                                      in the app."),
                         "files": {
                             "type": "object",
                             "additionalProperties": {"type": "string"},

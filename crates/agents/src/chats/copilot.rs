@@ -33,24 +33,22 @@ impl ChatReader for Copilot {
         let Some(sessions) = files::below(&base, &["session-state"])? else {
             return Ok(Vec::new());
         };
-        let mut chats: Vec<ChatRef> = Vec::new();
-        let mut old = Vec::new();
-        for entry in files::entries(&sessions) {
-            if !entry.is_folder {
-                let session = entry.name.strip_suffix(".jsonl");
-                old.extend(session.and_then(|session| files::chat(session, &entry.path)));
-            } else if let Some(mut chat) = files::chat(&entry.name, &entry.path.join(EVENTS)) {
-                if let Some(stamp) = files::stamp(&entry.path.join(WORKSPACE)) {
-                    chat.stamp = format!("{}-{stamp}", chat.stamp);
-                }
-                chats.push(chat);
+        let (folders, old): (Vec<_>, Vec<_>) = files::entries(&sessions)
+            .into_iter()
+            .partition(|entry| entry.is_folder);
+        let chats = files::find(&folders, |folder| {
+            let mut chat = files::chat(&folder.name, &folder.path.join(EVENTS))?;
+            if let Some(stamp) = files::stamp(&folder.path.join(WORKSPACE)) {
+                chat.stamp = format!("{}-{stamp}", chat.stamp);
             }
-        }
+            is_own(&chat.path).then_some(chat)
+        });
+        let old = files::find(&old, |file| {
+            let chat = files::chat(file.name.strip_suffix(".jsonl")?, &file.path)?;
+            is_own(&chat.path).then_some(chat)
+        });
         // A chat that was moved to the new layout can still have its old file.
-        old.retain(|old| !chats.iter().any(|chat| chat.session == old.session));
-        chats.extend(old);
-        chats.retain(|chat| is_own(&base, &chat.path));
-        Ok(chats)
+        files::gather([Ok(chats), Ok(old)])
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
@@ -72,8 +70,8 @@ impl ChatReader for Copilot {
 }
 
 /// Whether the person had this chat, and not one agent with another. The first line says so.
-fn is_own(base: &Path, path: &Path) -> bool {
-    let start = lines::first(base, path).unwrap_or(Value::Null);
+fn is_own(path: &Path) -> bool {
+    let start = lines::first(path).unwrap_or(Value::Null);
     text_at(&start, "/data/detachedFromSpawningParentSessionId").is_none()
 }
 

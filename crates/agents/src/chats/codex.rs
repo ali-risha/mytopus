@@ -78,23 +78,22 @@ impl ChatReader for Codex {
             }
         }
         let titles = titles(&base);
-        let chats = newest.into_values().filter_map(|rollout| {
+        let newest: Vec<_> = newest.into_values().collect();
+        Ok(files::find(&newest, |rollout| {
             let mut chat = files::chat(&rollout.chat, &rollout.path)?;
-            if meta(&base, &rollout.path).is_some_and(|meta| !is_own(&meta)) {
-                return None;
-            }
             if let Some(title) = titles.get(&rollout.chat) {
                 let title = files::fingerprint(title.as_bytes());
                 chat.stamp = format!("{}-{title}", chat.stamp);
             }
-            Some(chat)
-        });
-        Ok(chats.collect())
+            let is_own = meta(&chat.path).is_none_or(|meta| is_own(&meta));
+            is_own.then_some(chat)
+        }))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
         let base = machine.dir("CODEX_HOME", ".codex");
         let path = present_form(&chat.path);
+        files::check(&base, &path)?;
         let mut reading = Reading {
             chat: Builder::new(AGENT, &chat.session),
             line: 0,
@@ -201,9 +200,9 @@ fn present_form(path: &Path) -> PathBuf {
     }
 }
 
-/// What the first line of a file says about the chat.
-fn meta(base: &Path, path: &Path) -> Option<Value> {
-    let line = lines::first(base, path)?;
+/// What the first line of a file says about the chat. The way to the file must have been checked.
+fn meta(path: &Path) -> Option<Value> {
+    let line = lines::first(path)?;
     match text_at(&line, "/type") {
         Some("session_meta") => line.get("payload").cloned(),
         _ => None,
@@ -242,7 +241,7 @@ fn beginnings(base: &Path, path: &Path) -> Vec<Beginning> {
     let mut known = None;
     let mut current = path.to_path_buf();
     while found.len() < MOST_BEGINNINGS
-        && let Some(meta) = meta(base, &current)
+        && let Some(meta) = meta(&current)
         && let Some(id) = text_at(&meta, "/history_base/thread_id")
         && let Some(end) = meta
             .pointer("/history_base/end_ordinal_exclusive")
@@ -251,14 +250,18 @@ fn beginnings(base: &Path, path: &Path) -> Vec<Beginning> {
         let known = known.get_or_insert_with(|| rollouts(base).unwrap_or_default());
         let rollout = known.iter().filter(|rollout| rollout.id == id);
         let next = rollout.max_by_key(|rollout| rollout.age());
+        let next = next.map(|rollout| rollout.path.clone());
+        // A file that refers to itself, directly or not, was damaged or made to trick us.
+        let next = next.filter(|next| {
+            next != path && found.iter().all(|known| known.path.as_ref() != Some(next))
+        });
         found.push(Beginning {
-            path: next.map(|rollout| rollout.path.clone()),
+            path: next.clone(),
             end,
         });
         match next {
-            // A file that refers to itself, directly or not, was damaged or made to trick us.
-            Some(next) if next.path != path => current = next.path.clone(),
-            _ => break,
+            Some(next) => current = next,
+            None => break,
         }
     }
     found.reverse();
@@ -454,7 +457,9 @@ impl Reading {
             self.stretch.has_better = true;
             if let Some(number) = self.stretch.worse_from.take() {
                 self.chat.undo_from(number);
-                self.turns.retain(|turn| *turn <= number);
+                while self.turns.back().is_some_and(|turn| *turn > number) {
+                    self.turns.pop_back();
+                }
             }
         } else if self.stretch.has_better {
             return;

@@ -9,6 +9,8 @@ mod run_tool;
 mod status;
 mod ui;
 
+use std::env;
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -72,7 +74,7 @@ enum Event {
 }
 
 fn app() -> Answer<App> {
-    let program = std::env::current_exe().ok();
+    let program = env::current_exe().ok();
     let places = program.and_then(Places::of_this_computer);
     let places = places.ok_or_else(|| {
         ApiError::new(Code::Internal, "Mytopus can't find your personal folder.")
@@ -96,6 +98,12 @@ fn run(command: Command) -> Answer<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    // Some older agents leave out the arguments of a program that they start by themselves. That
+    // must not disturb them. A person in front of a terminal gets the help instead.
+    let is_seen = io::stdin().is_terminal() || io::stdout().is_terminal();
+    if env::args_os().len() < 2 && !is_seen {
+        return ExitCode::SUCCESS;
+    }
     match run(Cli::parse().command) {
         Ok(code) => code,
         Err(problem) => {

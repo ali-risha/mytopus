@@ -24,6 +24,13 @@ pub struct Computer {
 impl Computer {
     /// A computer on which Mytopus was just installed.
     pub fn new() -> Self {
+        Self::with(Known {
+            connectors: vec![Box::new(Testy)],
+            readers: vec![Box::new(Testy)],
+        })
+    }
+
+    pub fn with(known: Known) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
         fs::create_dir_all(path("user/.testy")).unwrap();
@@ -44,10 +51,6 @@ impl Computer {
                 vars: BTreeMap::new(),
             },
             program: path("program"),
-        };
-        let known = Known {
-            connectors: vec![Box::new(Testy)],
-            readers: vec![Box::new(Testy)],
         };
         Self {
             app: App::with_agents(places, known),
@@ -169,12 +172,22 @@ impl Computer {
 
     /// Connect the made-up agent. Returns the notes.
     pub fn connect(&self, options: &Value) -> Value {
-        let preview = self.ask("agents.preview", json!({"id": AGENT, "options": options}));
+        self.connect_agent(AGENT, options)
+    }
+
+    pub fn connect_agent(&self, agent: &str, options: &Value) -> Value {
+        let preview = self.ask("agents.preview", json!({"id": agent, "options": options}));
         let answer = self.ask(
             "agents.connect",
-            json!({"id": AGENT, "options": options, "stamp": preview["stamp"]}),
+            json!({"id": agent, "options": options, "stamp": preview["stamp"]}),
         );
         answer["notes"].clone()
+    }
+
+    pub fn disconnect_agent(&self, agent: &str) {
+        let preview = self.ask("agents.preview", json!({"id": agent, "remove": true}));
+        let request = json!({"id": agent, "stamp": preview["stamp"]});
+        self.ask("agents.disconnect", request);
     }
 }
 

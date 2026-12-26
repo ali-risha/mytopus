@@ -6,14 +6,16 @@
 //! do it. Where the title, the folder and the parent of a chat are stored is less certain, so a
 //! chat is also read without them.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::ErrorKind;
+use std::path::Path;
 
 use mytopus_core::chat::Chat;
 use serde_json::{Map, Value};
 
 use super::builder::Builder;
 use super::lines::{self, Collector, Line, Lines, Seen};
+use super::protobuf::{Field, Message};
 use super::text::{self, text_at};
 use super::{database, files, time};
 use crate::{AgentError, ChatReader, ChatRef, Machine};
@@ -68,30 +70,34 @@ impl ChatReader for Antigravity {
 
     fn list(&self, machine: &Machine) -> Result<Vec<ChatRef>, AgentError> {
         let base = machine.dir("GEMINI_HOME", ".gemini");
-        // The same chat can be in the folders of several apps.
-        let mut newest = BTreeMap::new();
+        let mut found = Vec::new();
         for app in APPS {
             let Some(app) = files::below(&base, &[app])? else {
                 continue;
             };
             let titles = titles(&base, &app);
-            for folder in files::folders(files::entries(&app.join("brain"))) {
-                let Some(mut chat) = transcript(&folder) else {
-                    continue;
-                };
+            let folders: Vec<_> = files::folders(files::entries(&app.join("brain"))).collect();
+            found.extend(files::find(&folders, |folder| {
+                let mut chat = transcript(folder)?;
                 if let Some(title) = titles.get(&chat.session) {
                     let title = files::fingerprint(title.as_bytes());
                     chat.stamp = format!("{}-{title}", chat.stamp);
                 }
-                let changed = files::changed(&chat.path);
-                let place = newest.entry(chat.session.clone()).or_insert((None, None));
-                if place.1.is_none() || place.0 < changed {
-                    *place = (changed, Some(chat));
-                }
-            }
+                // If the app is just busy with it, it is better to come back later than to take
+                // a subagent's chat for the person's.
+                let is_own = Origin::of(&app, &chat.session).is_ok_and(|origin| {
+                    let parent = origin.and_then(|origin| origin.parent);
+                    parent.is_none_or(|parent| parent == chat.session)
+                });
+                Some((chat, is_own))
+            }));
         }
-        let chats = newest.into_values().filter_map(|(_, chat)| chat);
-        Ok(chats.filter(|chat| is_own(&base, chat)).collect())
+        // The same chat can be in the folders of several apps, and one of them may know more.
+        let (own, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, is_own)| *is_own);
+        let others: HashSet<_> = others.into_iter().map(|(chat, _)| chat.session).collect();
+        let own = own.into_iter().map(|(chat, _)| chat);
+        let own = own.filter(|chat| !others.contains(&chat.session));
+        Ok(files::newest(own.collect()))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
@@ -103,12 +109,12 @@ impl ChatReader for Antigravity {
             uses: 0,
         };
         lines::read(&base, &chat.path, &mut reading)?;
-        if let Some(app) = app_of(&chat.path) {
+        if let Some(app) = app_of(&base, &chat.path) {
             if let Some(title) = titles(&base, app).get(&chat.session) {
                 reading.chat.title(title);
             }
             let folder = folder_in_history(&base, app, &chat.session)
-                .or_else(|| Origin::of(&base, app, &chat.session)?.folder);
+                .or_else(|| Origin::of(app, &chat.session).ok()??.folder);
             reading.chat.folder(&folder.unwrap_or_default());
         }
         Ok(reading.chat.finish())
@@ -124,16 +130,9 @@ fn transcript(folder: &files::Entry) -> Option<ChatRef> {
 }
 
 /// The app's folder, from the path of a transcript.
-fn app_of(transcript: &Path) -> Option<&Path> {
-    transcript.ancestors().nth(5)
-}
-
-/// Whether the person had this chat, and not one agent with another. If that can't be found
-/// out, the chat counts as the person's.
-fn is_own(base: &Path, chat: &ChatRef) -> bool {
-    let origin = app_of(&chat.path).and_then(|app| Origin::of(base, app, &chat.session));
-    let parent = origin.and_then(|origin| origin.parent);
-    parent.is_none_or(|parent| parent == chat.session)
+fn app_of<'a>(base: &Path, transcript: &'a Path) -> Option<&'a Path> {
+    let app = transcript.ancestors().nth(5)?;
+    (app.parent() == Some(base)).then_some(app)
 }
 
 /// The titles of all chats of one app.
@@ -146,9 +145,12 @@ fn titles(base: &Path, app: &Path) -> HashMap<String, String> {
         let mut titles = HashMap::new();
         let columns = database.columns("conversation_summaries")?;
         if columns.have(&["conversation_id", "title"]) {
-            let query = "SELECT conversation_id, substr(title, 1, 1000)
-                         FROM conversation_summaries LIMIT 200000";
-            database.each(query, [], |row| {
+            let query = format!(
+                "SELECT {}, substr(title, 1, 1000) FROM conversation_summaries LIMIT {}",
+                columns.id("conversation_id"),
+                database::MOST_CHATS
+            );
+            database.each(&query, [], |row| {
                 if let (Some(id), Some(title)) = (database::text(row, 0), database::text(row, 1)) {
                     titles.insert(id, title);
                 }
@@ -171,7 +173,7 @@ fn folder_in_history(base: &Path, app: &Path, session: &str) -> Option<String> {
             && text_at(&entry, "/conversationId") == Some(session)
             && let Some(folder) = text_at(&entry, "/workspace")
         {
-            return Some(path_of(folder));
+            return Some(files::folder_of(folder));
         }
     }
     None
@@ -179,57 +181,53 @@ fn folder_in_history(base: &Path, app: &Path, session: &str) -> Option<String> {
 
 /// Where a chat came from, as stored in the app's own database of this chat.
 struct Origin {
+    /// The chat that started this one, if it is a subagent's.
     parent: Option<String>,
     folder: Option<String>,
 }
 
 impl Origin {
-    fn of(base: &Path, app: &Path, session: &str) -> Option<Self> {
-        if !files::is_session(session) {
-            return None;
-        }
-        let path: PathBuf = app.join("conversations").join(format!("{session}.db"));
-        files::stamp(&path)?;
-        let data = database::read(base, &path, |database| {
+    /// Nothing if there is no such database, or if it says nothing about that. Fails if it can't
+    /// be read at the moment.
+    fn of(app: &Path, session: &str) -> Result<Option<Self>, AgentError> {
+        let databases = app.join("conversations");
+        let path = databases.join(format!("{session}.db"));
+        let data = database::read(&databases, &path, |database| {
             let columns = database.columns("trajectory_metadata_blob")?;
             if !columns.have(&["data"]) {
                 return Ok(None);
             }
             let query = format!(
                 "SELECT {} FROM trajectory_metadata_blob LIMIT 1",
-                columns.get("data")
+                database::facts("data")
             );
             database.one(&query, [], |row| {
                 Ok(row.get_ref(0)?.as_blob().ok().map(<[u8]>::to_vec))
             })
         });
-        Some(Self::from(&data.ok()???))
+        match data {
+            Ok(data) => Ok(data.flatten().map(|data| Self::from(&data))),
+            Err(AgentError::Io { path, source }) if source.kind() != ErrorKind::NotFound => {
+                Err(AgentError::Io { path, source })
+            }
+            Err(_) => Ok(None),
+        }
     }
 
-    /// The data is a message in the format Protocol Buffers. Its field 5 is the id of the chat
-    /// that started this one, and field 1 describes the folder.
+    /// Field 5 of the data is the id of the chat that started this one, and field 1 describes
+    /// the folder.
     fn from(data: &[u8]) -> Self {
-        let mut origin = Self {
-            parent: None,
-            folder: None,
-        };
-        for (number, value) in fields(data) {
-            match number {
-                5 => {
-                    let id = std::str::from_utf8(value).ok().filter(|id| is_uuid(id));
-                    origin.parent = id.map(ToString::to_string);
-                }
-                1 => {
-                    let addresses = fields(value).into_iter();
-                    let folder = addresses
-                        .filter_map(|(_, value)| std::str::from_utf8(value).ok())
-                        .find(|text| text.starts_with("file://"));
-                    origin.folder = folder.map(path_of);
-                }
-                _ => {}
-            }
+        let data = Message::new(data);
+        let place = data.message(1);
+        let mut addresses = place.fields().iter().filter_map(|(_, field)| match field {
+            Field::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
+            Field::Number(_) => None,
+        });
+        let folder = addresses.find(|text| text.starts_with("file://"));
+        Self {
+            parent: Some(data.text(5)).filter(|id| is_uuid(id)),
+            folder: folder.map(files::folder_of),
         }
-        origin
     }
 }
 
@@ -239,69 +237,6 @@ fn is_uuid(text: &str) -> bool {
             8 | 13 | 18 | 23 => byte == b'-',
             _ => byte.is_ascii_hexdigit(),
         })
-}
-
-/// The texts and nested messages in a Protocol Buffers message, with their field numbers. Stops
-/// where the data makes no sense.
-fn fields(mut data: &[u8]) -> Vec<(u64, &[u8])> {
-    let mut found = Vec::new();
-    while let Some((key, rest)) = varint(data) {
-        let part = match key & 7 {
-            0 => varint(rest).map(|(_, rest)| (None, rest)),
-            1 => rest.split_at_checked(8).map(|(_, rest)| (None, rest)),
-            2 => varint(rest).and_then(|(length, rest)| {
-                let (value, rest) = rest.split_at_checked(usize::try_from(length).ok()?)?;
-                Some((Some(value), rest))
-            }),
-            5 => rest.split_at_checked(4).map(|(_, rest)| (None, rest)),
-            _ => None,
-        };
-        let Some((value, rest)) = part else { break };
-        found.extend(value.map(|value| (key >> 3, value)));
-        data = rest;
-    }
-    found
-}
-
-/// A number of variable length: seven bits per byte, the lowest first.
-fn varint(data: &[u8]) -> Option<(u64, &[u8])> {
-    let mut number = 0;
-    for (place, byte) in data.iter().take(10).enumerate() {
-        number |= u64::from(byte & 0x7F) << (7 * place);
-        if byte & 0x80 == 0 {
-            return Some((number, data.get(place + 1..)?));
-        }
-    }
-    None
-}
-
-/// A folder from an address such as `file:///C:/Users/Ana%20M`. Anything else stays as it is.
-fn path_of(address: &str) -> String {
-    let Some(path) = address.strip_prefix("file://") else {
-        return address.to_string();
-    };
-    let mut bytes = Vec::new();
-    let mut rest = path.as_bytes();
-    while let [first, after @ ..] = rest {
-        let code = match rest {
-            [b'%', a, b, ..] => std::str::from_utf8(&[*a, *b])
-                .ok()
-                .and_then(|code| u8::from_str_radix(code, 16).ok()),
-            _ => None,
-        };
-        bytes.push(code.unwrap_or(*first));
-        rest = match code {
-            Some(_) => after.get(2..).unwrap_or_default(),
-            None => after,
-        };
-    }
-    let path = String::from_utf8_lossy(&bytes).into_owned();
-    match path.as_bytes() {
-        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => {
-            path.trim_start_matches('/').replace('/', "\\")
-        }
-        _ => path,
-    }
 }
 
 struct Reading {
@@ -424,16 +359,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn addresses_become_folders() {
-        assert_eq!(path_of("file:///home/ana/B%C3%BCcher"), "/home/ana/Bücher");
-        assert_eq!(path_of("file:///c%3A/Users/Ana%20M"), r"c:\Users\Ana M");
-        assert_eq!(path_of("file:///a%2"), "/a%2");
-        assert_eq!(path_of("file:///100%/%zz"), "/100%/%zz");
-        assert_eq!(path_of("/plain/path"), "/plain/path");
-    }
-
-    #[test]
-    fn damaged_protocol_buffers_do_no_harm() {
+    fn a_damaged_origin_names_no_parent() {
         let message = [&[0x2A, 36][..], b"0f0f0f0f-1111-4222-8333-444455556666"].concat();
         let parent = Origin::from(&message).parent;
         assert_eq!(
@@ -443,11 +369,6 @@ mod tests {
         for end in 0..message.len() {
             assert_eq!(Origin::from(&message[..end]).parent, None);
         }
-        assert!(fields(&[0xFF; 50]).is_empty());
-        assert!(fields(&[0x0A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]).is_empty());
-        assert_eq!(
-            fields(&[0x08, 5, 0x12, 1, b'x', 0x1D, 1, 2, 3, 4]),
-            [(2, &b"x"[..])]
-        );
+        assert_eq!(Origin::from(&[0x2A, 1, b'x']).parent, None);
     }
 }

@@ -5,9 +5,13 @@
 //! before them, and single JSON files in the folder `storage` from before there was a database.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use mytopus_core::chat::Chat;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use super::builder::Builder;
@@ -22,6 +26,8 @@ const AGENT: &str = "opencode";
 
 /// Most messages and parts of messages in one chat.
 const MOST_PARTS: usize = 2_000_000;
+/// How much text of one message is put together, in bytes. Far less than that is kept.
+const MOST_TEXT: usize = 64 * 1024 * 1024;
 /// Largest JSON file of the oldest format.
 const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
@@ -45,6 +51,9 @@ impl ChatReader for OpenCode {
         if chat.path.extension().is_some_and(|end| end == "json") {
             return read_files(&folder(machine), chat);
         }
+        if !databases(machine).contains(&chat.path) {
+            return Err(files::unknown(&chat.path, "it is not the agent's database"));
+        }
         let found = database::read(parent(&chat.path), &chat.path, |database| {
             for tables in [&NEW, &OLD] {
                 let mut builder = Builder::new(AGENT, &chat.session);
@@ -54,7 +63,8 @@ impl ChatReader for OpenCode {
             }
             Ok(None)
         })?;
-        found.ok_or_else(|| files::unknown(&chat.path, "this chat is no longer in it"))
+        // The person deleted the chat since it was listed.
+        found.ok_or_else(|| AgentError::Changed(chat.path.clone()))
     }
 }
 
@@ -90,7 +100,7 @@ struct Tables {
     /// Columns that this order needs.
     message_columns: &'static [&'static str],
     part_columns: &'static [&'static str],
-    add: fn(&mut Builder, &Message, Vec<Value>),
+    begin: fn(&mut Builder, &Message) -> Parts,
 }
 
 const NEW: Tables = Tables {
@@ -100,7 +110,7 @@ const NEW: Tables = Tables {
     order: "m.seq, p.ordinal",
     message_columns: &["id", "session_id", "type", "seq", "data"],
     part_columns: &["message_id", "ordinal", "data"],
-    add: add_new,
+    begin: begin_new,
 };
 
 const OLD: Tables = Tables {
@@ -110,13 +120,26 @@ const OLD: Tables = Tables {
     order: "m.time_created, m.id, p.id",
     message_columns: &["id", "session_id", "time_created", "data"],
     part_columns: &["id", "message_id", "data"],
-    add: add_old,
+    begin: begin_old,
 };
 
 struct Message {
     kind: String,
     data: Value,
     at: Option<String>,
+}
+
+/// What to do with the parts of a message. They are read one by one, because all together could
+/// be too large for the memory.
+enum Parts {
+    /// Of something the person wrote: the texts, and a mark for the first picture or file.
+    Typed {
+        text: String,
+        file: Option<&'static str>,
+    },
+    Answered,
+    /// Everything is in the message itself, or it is not kept.
+    Ignored,
 }
 
 /// All chats in a database, or `None` if it has no table that is known.
@@ -134,7 +157,8 @@ fn list_in(database: &Database, path: &Path) -> rusqlite::Result<Option<Vec<Chat
         let parts = database.counts(tables.parts, "session_id", &[])?;
         let columns = database.columns(tables.sessions)?;
         let query = format!(
-            "SELECT id, {}, {}, {}, {} FROM \"{}\" ORDER BY id LIMIT {}",
+            "SELECT {}, {}, {}, {}, {} FROM \"{}\" ORDER BY id LIMIT {}",
+            columns.id("id"),
             columns.get("parent_id"),
             columns.get("title"),
             columns.get("time_updated"),
@@ -254,20 +278,23 @@ impl Tables {
                     at: database::time_of(row, 2),
                 })
             })?;
-            let mut parts = Vec::new();
+            let Some(message) = message else { continue };
+            let mut parts = (self.begin)(chat, &message);
             for part in rows.iter().filter_map(|(_, part)| *part) {
-                parts.extend(database.one(&part_query, [part], |row| Ok(database::json(row, 0)))?);
+                if matches!(parts, Parts::Ignored) {
+                    break;
+                }
+                let part = database.one(&part_query, [part], |row| Ok(database::json(row, 0)))?;
+                parts.add(chat, &message, &part.flatten().unwrap_or(Value::Null));
             }
-            if let Some(message) = message {
-                (self.add)(chat, &message, parts.into_iter().flatten().collect());
-            }
+            parts.end(chat, &message);
         }
         Ok(true)
     }
 }
 
-/// Adds a message of the newest format. Its kind is stored beside it.
-fn add_new(chat: &mut Builder, message: &Message, parts: Vec<Value>) {
+/// Adds what is in a message of the newest format itself. Its kind is stored beside it.
+fn begin_new(chat: &mut Builder, message: &Message) -> Parts {
     let data = &message.data;
     let at = || message.at.clone();
     match message.kind.as_str() {
@@ -280,10 +307,12 @@ fn add_new(chat: &mut Builder, message: &Message, parts: Vec<Value>) {
             }
         }
         "assistant" => {
+            let mut parts = Parts::Answered;
             let inline = data.get("content").and_then(Value::as_array);
-            for part in parts.iter().chain(inline.into_iter().flatten()) {
-                answer_part(chat, part, at());
+            for part in inline.into_iter().flatten() {
+                parts.add(chat, message, part);
             }
+            return parts;
         }
         // A command that the person ran in the chat.
         "shell" => {
@@ -296,37 +325,47 @@ fn add_new(chat: &mut Builder, message: &Message, parts: Vec<Value>) {
         // Reminders, instructions, summaries, and changes of settings.
         _ => {}
     }
+    Parts::Ignored
 }
 
-/// Adds a message of one of the older formats, where everything is in its parts.
-fn add_old(chat: &mut Builder, message: &Message, parts: Vec<Value>) {
+/// In the older formats, everything is in the parts of a message.
+fn begin_old(_: &mut Builder, message: &Message) -> Parts {
     match text_at(&message.data, "/role") {
-        Some("user") => {
-            let typed = |part: &&Value| {
-                text_at(part, "/type") == Some("text")
-                    && !is_set(part, "/synthetic")
-                    && !is_set(part, "/ignored")
-            };
-            let texts = parts.iter().filter(typed);
-            let texts: Vec<&str> = texts.filter_map(|part| text_at(part, "/text")).collect();
-            let text = texts.join("\n");
-            let mut files = parts
-                .iter()
-                .filter(|part| text_at(part, "/type") == Some("file"));
-            match files.next() {
-                Some(file) if text.trim().is_empty() => {
-                    chat.user(attachment(file), message.at.clone());
-                }
-                _ => chat.user(&text, message.at.clone()),
-            }
-        }
+        Some("user") => Parts::Typed {
+            text: String::new(),
+            file: None,
+        },
         // A summary of the chat for the model is marked as such.
-        Some("assistant") if !is_set(&message.data, "/summary") => {
-            for part in &parts {
-                answer_part(chat, part, message.at.clone());
-            }
+        Some("assistant") if !is_set(&message.data, "/summary") => Parts::Answered,
+        _ => Parts::Ignored,
+    }
+}
+
+impl Parts {
+    fn add(&mut self, chat: &mut Builder, message: &Message, part: &Value) {
+        match self {
+            Self::Typed { text, file } => match text_at(part, "/type") {
+                Some("text") if !is_set(part, "/synthetic") && !is_set(part, "/ignored") => {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    if text.len() <= MOST_TEXT {
+                        text.push_str(text_at(part, "/text").unwrap_or_default());
+                    }
+                }
+                Some("file") => *file = file.or(Some(attachment(part))),
+                _ => {}
+            },
+            Self::Answered => answer_part(chat, part, message.at.clone()),
+            Self::Ignored => {}
         }
-        _ => {}
+    }
+
+    fn end(self, chat: &mut Builder, message: &Message) {
+        if let Self::Typed { text, file } = self {
+            let mark = file.filter(|_| text.trim().is_empty());
+            chat.user(mark.unwrap_or(&text), message.at.clone());
+        }
     }
 }
 
@@ -367,24 +406,36 @@ fn answer_part(chat: &mut Builder, part: &Value, at: Option<String>) {
     }
 }
 
-/// Lists chats of the oldest format. Each has a small file with its title and folder.
+/// The only fact that counts for the list: the chat of a subagent has a parent. The others are
+/// skipped, because some versions also kept every change of the person's files among them.
+#[derive(Deserialize)]
+struct Origin {
+    #[serde(rename = "parentID")]
+    parent: Option<IgnoredAny>,
+}
+
+/// Lists chats of the oldest format. Each has a file with facts, such as its title and folder.
 fn list_files(base: &Path) -> Result<Vec<ChatRef>, AgentError> {
     let Some(projects) = files::below(base, &["storage", "session"])? else {
         return Ok(Vec::new());
     };
     let messages = base.join("storage/message");
-    let chats = files::folders(files::entries(&projects))
+    let entries: Vec<_> = files::folders(files::entries(&projects))
         .flat_map(|project| files::entries(&project.path))
-        .filter_map(|entry| {
-            let session = entry.name.strip_suffix(".json")?;
-            let mut chat = files::chat(session, &entry.path)?;
-            let facts = json_file(base, &entry.path)?;
-            // The folder with the messages changes with every new one.
-            let changed = files::changed(&messages.join(session))?;
-            chat.stamp = format!("{}-{changed:?}", chat.stamp);
-            text_at(&facts, "/parentID").is_none().then_some(chat)
-        });
-    Ok(chats.collect())
+        .collect();
+    Ok(files::find(&entries, |entry| {
+        let session = entry.name.strip_suffix(".json")?;
+        let mut chat = files::chat(session, &entry.path)?;
+        // Every message has a file, which is written again when the answer is complete.
+        let messages = files::entries(&messages.join(session));
+        let newest = files::stamp(&messages.last()?.path);
+        chat.stamp = format!("{}-{}-{newest:?}", chat.stamp, messages.len());
+        // As in `lines::first`, the way to the file is not checked a second time.
+        let facts = File::open(&chat.path).ok()?;
+        let facts = BufReader::new(facts.take(LARGEST_FILE));
+        let origin: Origin = serde_json::from_reader(facts).ok()?;
+        origin.parent.is_none().then_some(chat)
+    }))
 }
 
 fn read_files(base: &Path, chat: &ChatRef) -> Result<Chat, AgentError> {
@@ -399,32 +450,36 @@ fn read_files(base: &Path, chat: &ChatRef) -> Result<Chat, AgentError> {
     builder.times(time(&facts, "/time/created"), time(&facts, "/time/updated"));
     let undone = text_at(&facts, "/revert/messageID");
 
+    // First only the order, then the content piece by piece, because it can be large.
     let folder = base.join("storage/message").join(&chat.session);
-    let messages = files::entries(&folder).into_iter().take(MOST_PARTS);
-    let mut messages: Vec<(u64, String, Message)> = messages
-        .filter_map(|entry| {
-            let id = entry.name.strip_suffix(".json")?.to_string();
-            let data = json_file(base, &entry.path)?;
+    let messages = files::entries(&folder).into_iter();
+    let mut messages: Vec<(u64, files::Entry)> = messages
+        .map(|entry| {
+            let data = json_file(base, &entry.path).unwrap_or(Value::Null);
             let created = data.pointer("/time/created").and_then(Value::as_u64);
-            let message = Message {
-                kind: String::new(),
-                at: time(&data, "/time/created"),
-                data,
-            };
-            Some((created.unwrap_or(0), id, message))
+            (created.unwrap_or(0), entry)
         })
         .collect();
-    messages.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    for (_, id, message) in messages {
-        if undone == Some(&id) {
+    messages.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
+    for (_, entry) in messages {
+        let Some(id) = entry.name.strip_suffix(".json") else {
+            continue;
+        };
+        if undone == Some(id) {
             break;
         }
-        let parts = files::entries(&base.join("storage/part").join(&id));
-        let parts = parts
-            .iter()
-            .filter_map(|entry| json_file(base, &entry.path))
-            .collect();
-        add_old(&mut builder, &message, parts);
+        let data = json_file(base, &entry.path).unwrap_or(Value::Null);
+        let message = Message {
+            kind: String::new(),
+            at: time(&data, "/time/created"),
+            data,
+        };
+        let mut parts = begin_old(&mut builder, &message);
+        for entry in files::entries(&base.join("storage/part").join(id)) {
+            let part = json_file(base, &entry.path).unwrap_or(Value::Null);
+            parts.add(&mut builder, &message, &part);
+        }
+        parts.end(&mut builder, &message);
     }
     Ok(builder.finish())
 }

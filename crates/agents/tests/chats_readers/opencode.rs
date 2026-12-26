@@ -145,6 +145,41 @@ fn a_chat_in_files() {
 }
 
 #[test]
+fn every_change_of_a_chat_in_files_changes_its_stamp() {
+    let home = Home::new();
+    let write = |path: &str, content: &str| {
+        home.write(
+            &format!(".local/share/opencode/storage/{path}.json"),
+            content,
+        )
+    };
+    for session in ["ses_1", "other"] {
+        write(&format!("session/p/{session}"), r#"{"id":"x"}"#);
+        write(&format!("message/{session}/msg_1"), "{}");
+        write(&format!("message/{session}/msg_2"), "{}");
+    }
+    let mut last = stamps(&home);
+    assert_eq!(last.len(), 2, "{last:?}");
+    assert_eq!(stamps(&home), last);
+    let complete = r#"{"time":{"completed":1746086402000}}"#;
+    for (path, content) in [
+        ("session/p/ses_1", Some(r#"{"id":"x","title":"y"}"#)),
+        ("message/ses_1/msg_2", Some(complete)),
+        ("message/ses_1/msg_3", Some("{}")),
+        ("message/ses_1/msg_1", None),
+    ] {
+        let file = write(path, content.unwrap_or("{}"));
+        if content.is_none() {
+            std::fs::remove_file(file).unwrap();
+        }
+        let now = stamps(&home);
+        assert_ne!(now["ses_1"], last["ses_1"], "{path}");
+        assert_eq!(now["other"], last["other"], "{path}");
+        last = now;
+    }
+}
+
+#[test]
 fn a_chat_in_both_formats_is_listed_once() {
     let home = Home::new();
     let agent = home.database(DATABASE, &sample(AGENT, "new.sql"));
@@ -260,8 +295,6 @@ fn an_unknown_database_is_reported() {
     let agent = home.database(DATABASE, &sample(AGENT, "new.sql"));
     let chat = &home.list(AGENT)[0];
     agent.execute_batch("DELETE FROM session_v2;").unwrap();
-    assert!(matches!(
-        home.read(AGENT, chat),
-        Err(AgentError::Unknown { .. })
-    ));
+    let error = home.read(AGENT, chat).unwrap_err();
+    assert!(matches!(error, AgentError::Changed(_)), "{error}");
 }

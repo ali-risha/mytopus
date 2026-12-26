@@ -30,16 +30,16 @@ impl ChatReader for Dsh {
         let Some(sessions) = files::below(&base, &["sessions"])? else {
             return Ok(Vec::new());
         };
-        let chats = files::folders(files::entries(&sessions))
+        let folders: Vec<_> = files::folders(files::entries(&sessions))
             .flat_map(|project| files::folders(files::entries(&project.path)))
             // Being deleted at this moment.
             .filter(|folder| !folder.name.contains("~deleting-"))
-            .filter_map(|folder| {
-                let session = decoded(&folder.name).unwrap_or(folder.name);
-                let chat = newest(&session, files::entries(&folder.path))?;
-                is_own(&base, &chat.path).then_some(chat)
-            });
-        Ok(chats.collect())
+            .collect();
+        Ok(files::newest(files::find(&folders, |folder| {
+            let session = decoded(&folder.name).unwrap_or_else(|| folder.name.clone());
+            let chat = newest_format(&session, &files::entries(&folder.path))?;
+            is_own(&chat.path).then_some(chat)
+        })))
     }
 
     fn read(&self, machine: &Machine, chat: &ChatRef) -> Result<Chat, AgentError> {
@@ -67,9 +67,9 @@ fn decoded(name: &str) -> Option<String> {
 
 /// The file with the newest format. When the program is updated, it writes a new file and leaves
 /// the old one where it is.
-fn newest(session: &str, entries: Vec<files::Entry>) -> Option<ChatRef> {
-    let version = |entry: &files::Entry| {
-        let name = entry.name.strip_prefix("session.")?;
+fn newest_format(session: &str, entries: &[files::Entry]) -> Option<ChatRef> {
+    let version = |name: &str| {
+        let name = name.strip_prefix("session.")?;
         let name = name.strip_suffix(".zstd").unwrap_or(name);
         if name == "jsonl" {
             return Some(0);
@@ -78,15 +78,18 @@ fn newest(session: &str, entries: Vec<files::Entry>) -> Option<ChatRef> {
         version.parse::<u32>().ok()
     };
     let files = entries.iter().filter(|entry| !entry.is_folder);
-    files
-        .filter_map(|entry| Some((version(entry)?, files::changed(&entry.path), entry)))
-        .max_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)))
-        .and_then(|(_, _, entry)| files::chat(session, &entry.path))
+    let files = files.filter_map(|file| Some((version(&file.name)?, &file.path)));
+    let newest = files.max_by(|(version, path), (other_version, other_path)| {
+        // The same format can be there twice, packed and not packed.
+        let by_time = || files::changed(path).cmp(&files::changed(other_path));
+        version.cmp(other_version).then_with(by_time)
+    });
+    files::chat(session, newest?.1)
 }
 
 /// Whether the person had this chat, and not one agent with another. The first line says so.
-fn is_own(base: &Path, path: &Path) -> bool {
-    let Some(header) = lines::first(base, path) else {
+fn is_own(path: &Path) -> bool {
+    let Some(header) = lines::first(path) else {
         return true;
     };
     let depth = header.get("delegationDepth").and_then(Value::as_u64);

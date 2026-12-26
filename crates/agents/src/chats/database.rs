@@ -14,11 +14,11 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
@@ -36,12 +36,22 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// From this try on, a database that can't be read beside the agent is copied instead.
 const COPY_FROM: u32 = 3;
 
-/// Largest database that is copied. SQLite never keeps data at this position, but locks it, and
-/// Windows then refuses to read it.
-const MOST_COPIED: u64 = 1024 * 1024 * 1024;
+/// Largest database that is copied. Every chat that is read needs a new copy, so that must not
+/// take long.
+const MOST_COPIED: u64 = 256 * 1024 * 1024;
+
+/// Longest time for one visit to a database. Even one with many gigabytes needs only a few
+/// seconds. But a database can be built so that a query would go on for years.
+const LONGEST_VISIT: Duration = Duration::from_secs(5 * 60);
+/// After how many steps of a query SQLite looks at the clock. That is less than a millisecond.
+const STEPS: i32 = 10_000;
 
 /// Largest single value that is read, in bytes. A message with pictures in it can be large.
 const LARGEST_VALUE: usize = 64 * 1024 * 1024;
+/// Largest value with facts about a chat, such as its folder, in bytes.
+const LARGEST_FACTS: usize = 1024 * 1024;
+/// Longest id, in bytes. The ids of all chats are in memory at the same time.
+const LONGEST_ID: usize = 800;
 /// Most chats that are looked at in one database.
 pub const MOST_CHATS: usize = 200_000;
 
@@ -55,10 +65,13 @@ pub fn read<T>(
     path: &Path,
     work: impl Fn(&Database) -> rusqlite::Result<T>,
 ) -> Result<T, AgentError> {
+    files::check_way(base, path)?;
     let mut last_error = None;
     for attempt in 0..TRIES {
-        thread::sleep(PAUSE * attempt * attempt);
-        let state = State::of(base, path)?;
+        if attempt > 0 {
+            thread::sleep(PAUSE * attempt * attempt);
+        }
+        let state = State::of(path)?;
         let way = match state.way() {
             Way::Shared if attempt >= COPY_FROM => Way::Copy,
             way => way,
@@ -73,7 +86,7 @@ pub fn read<T>(
             }
         };
         // Beside a running agent, SQLite itself takes care that the state is fixed.
-        if way != Way::Shared && State::of(base, path)? != state {
+        if way != Way::Shared && State::of(path)? != state {
             continue;
         }
         match result {
@@ -106,34 +119,37 @@ struct State {
     /// The first 100 bytes, with a counter that goes up with every change.
     header: Vec<u8>,
     size: u64,
-    stamp: Option<String>,
+    stamp: String,
     /// Size, stamp and header of the `-wal` file.
-    wal: Option<(u64, Option<String>, Vec<u8>)>,
+    wal: Option<(u64, String, Vec<u8>)>,
+    /// Whether there is an `-shm` file. Without a `-wal` file, it does not matter.
     has_shm: bool,
     journal_in_use: bool,
 }
 
 impl State {
-    fn of(base: &Path, path: &Path) -> Result<Self, AgentError> {
-        let size = files::check(base, path)?.len();
+    /// An agent can have thousands of databases, so this looks at no more files than it has to.
+    fn of(path: &Path) -> Result<Self, AgentError> {
+        let data = files::check_file(path)?;
         let header = start_of(path, 100)?;
         if !header.is_empty() && !header.starts_with(HEADER) {
             return Err(files::unknown(path, "it is not a database"));
         }
-        let wal = beside(path, "-wal");
-        let wal = match size_of(&wal)? {
-            Some(size) => Some((size, files::stamp(&wal), start_of(&wal, 32)?)),
-            None => None,
-        };
+        let (mut wal, mut has_shm) = (None, false);
+        let path_of_wal = beside(path, "-wal");
+        if let Some(data) = look(&path_of_wal)? {
+            let header = start_of(&path_of_wal, 32)?;
+            wal = Some((data.len(), files::stamp_of(&data), header));
+            has_shm = look(&beside(path, "-shm"))?.is_some();
+        }
         let journal = beside(path, "-journal");
-        let journal_in_use =
-            size_of(&journal)?.is_some() && start_of(&journal, 8)? == JOURNAL_IN_USE;
+        let journal_in_use = look(&journal)?.is_some() && start_of(&journal, 8)? == JOURNAL_IN_USE;
         Ok(Self {
             header,
-            size,
-            stamp: files::stamp(path),
+            size: data.len(),
+            stamp: files::stamp_of(&data),
             wal,
-            has_shm: size_of(&beside(path, "-shm"))?.is_some(),
+            has_shm,
             journal_in_use,
         })
     }
@@ -149,21 +165,19 @@ impl State {
 }
 
 /// The path of a file that SQLite keeps beside a database.
-fn beside(path: &Path, end: &str) -> PathBuf {
+pub fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(end);
     PathBuf::from(name)
 }
 
-/// The size of a file beside a database, or nothing if it is not there. A link would make SQLite
-/// read a file that has nothing to do with the agent.
-fn size_of(path: &Path) -> Result<Option<u64>, AgentError> {
-    match fs::symlink_metadata(path) {
-        Ok(data) if data.is_file() => Ok(Some(data.len())),
-        Ok(data) if data.file_type().is_symlink() => Err(AgentError::Link(path.to_path_buf())),
-        Ok(_) => Err(files::unknown(path, "it is not a file")),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(files::io_error(path, e)),
+/// Looks at a file beside a database, or returns nothing if it is not there. A link would make
+/// SQLite read a file that has nothing to do with the agent.
+fn look(path: &Path) -> Result<Option<Metadata>, AgentError> {
+    match files::check_file(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(AgentError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -235,13 +249,12 @@ fn is_damage(error: &rusqlite::Error) -> bool {
 }
 
 fn explain(path: &Path, error: &rusqlite::Error) -> AgentError {
-    match is_damage(error) {
-        true => files::unknown(
-            path,
-            "the database is damaged or was made by an unknown version",
-        ),
-        false => busy(path),
-    }
+    let why = match error.sqlite_error_code() {
+        Some(ErrorCode::OperationInterrupted) => "reading the database takes far too long",
+        _ if is_damage(error) => "the database is damaged or was made by an unknown version",
+        _ => return busy(path),
+    };
+    files::unknown(path, why)
 }
 
 fn busy(path: &Path) -> AgentError {
@@ -296,7 +309,16 @@ impl Database {
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
         connection.pragma_update(None, "cell_size_check", true)?;
         connection.pragma_update(None, "query_only", true)?;
-        Ok(Self { connection })
+        let mut database = Self { connection };
+        database.stop_after(LONGEST_VISIT)?;
+        Ok(database)
+    }
+
+    /// Stops the queries as soon as the time is over, beginning now.
+    fn stop_after(&mut self, time: Duration) -> rusqlite::Result<()> {
+        let start = Instant::now();
+        let is_over = move || start.elapsed() > time;
+        self.connection.progress_handler(STEPS, Some(is_over))
     }
 
     /// Runs `work` in one transaction, so that all its queries see the same state.
@@ -320,6 +342,19 @@ impl Database {
             })?;
         }
         Ok(Columns(names))
+    }
+
+    /// Whether a table has these columns, and values can be looked up by `key`. In a table that
+    /// was made to waste time, SQLite would have to go through all rows each time.
+    pub fn is_store(&self, table: &str, key: &str, value: &str) -> rusqlite::Result<bool> {
+        if !self.columns(table)?.have(&[key, value]) {
+            return Ok(false);
+        }
+        let index =
+            "SELECT 1 FROM pragma_index_list(?1) AS list, pragma_index_info(list.name) AS part
+                     WHERE list.\"unique\" = 1 AND list.partial = 0
+                     AND part.seqno = 0 AND part.name = ?2";
+        Ok(self.one(index, [table, key], |_| Ok(()))?.is_some())
     }
 
     /// Whether nothing was ever stored in it.
@@ -348,7 +383,8 @@ impl Database {
             let _ = write!(values, ", {function}(\"{column}\")");
         }
         let query = format!(
-            "SELECT \"{chat}\", {values} FROM \"{table}\" GROUP BY \"{chat}\" LIMIT {MOST_CHATS}"
+            "SELECT {}, {values} FROM \"{table}\" GROUP BY \"{chat}\" LIMIT {MOST_CHATS}",
+            columns.id(chat)
         );
         self.each(&query, [], |row| {
             if let Some(chat) = text(row, 0) {
@@ -407,11 +443,34 @@ impl Columns {
             false => "NULL".to_string(),
         }
     }
+
+    /// SQL for a column with ids. It gives `NULL` instead of a value that is too long for that.
+    pub fn id(&self, name: &str) -> String {
+        match self.have(&[name]) {
+            true => id(&format!("\"{name}\"")),
+            false => "NULL".to_string(),
+        }
+    }
 }
 
 /// SQL that gives `NULL` instead of a value that is too large to be read safely.
 pub fn limited(value: &str) -> String {
-    format!("CASE WHEN octet_length({value}) <= {LARGEST_VALUE} THEN {value} END")
+    at_most(LARGEST_VALUE, value)
+}
+
+/// SQL that gives `NULL` instead of a value that can't be just a few facts about a chat. Such
+/// values of several chats can be in memory at the same time.
+pub fn facts(value: &str) -> String {
+    at_most(LARGEST_FACTS, value)
+}
+
+/// SQL that gives `NULL` instead of a value that is too long for an id.
+pub fn id(value: &str) -> String {
+    at_most(LONGEST_ID, value)
+}
+
+fn at_most(bytes: usize, value: &str) -> String {
+    format!("CASE WHEN octet_length({value}) <= {bytes} THEN {value} END")
 }
 
 /// The path as SQLite wants it when there are parameters. Everything unusual is written as a
@@ -657,7 +716,7 @@ mod tests {
         // Without the `-shm` file, the database can only be read as a copy.
         fs::remove_file(beside(&path, "-shm")).unwrap();
         let before = content(folder.path());
-        assert_eq!(State::of(folder.path(), &path).unwrap().way(), Way::Copy);
+        assert_eq!(State::of(&path).unwrap().way(), Way::Copy);
         assert_eq!(values(&path).unwrap(), ["in the log"]);
         assert_eq!(content(folder.path()), before);
     }
@@ -687,7 +746,7 @@ mod tests {
         for _ in 0..20 {
             agent.run("INSERT INTO t VALUES (hex(randomblob(4000)));");
         }
-        assert_eq!(State::of(folder.path(), &path).unwrap().way(), Way::Wait);
+        assert_eq!(State::of(&path).unwrap().way(), Way::Wait);
         let error = values(&path).unwrap_err();
         assert!(
             error.to_string().contains("the agent is busy with it"),
@@ -773,6 +832,47 @@ mod tests {
     }
 
     #[test]
+    fn a_query_without_end_is_stopped() {
+        let connection = Connection::open_in_memory().unwrap();
+        let mut database = Database { connection };
+        database.stop_after(PAUSE).unwrap();
+        let ask = |query| database.one(query, [], |row| row.get::<_, i64>(0));
+        assert_eq!(ask("SELECT 5").unwrap(), Some(5));
+        let endless =
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT max(x) FROM n";
+        // Neither the first query nor another one after it may run on.
+        for _ in 0..2 {
+            let error = explain(Path::new("a.db"), &ask(endless).unwrap_err());
+            assert!(error.to_string().contains("far too long"), "{error}");
+        }
+        // Nor may a row of small ones.
+        assert!((0..STEPS).any(|_| ask("SELECT 5").is_err()));
+    }
+
+    #[test]
+    fn a_store_needs_an_index() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE a(key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+                 CREATE TABLE b(key TEXT PRIMARY KEY, value BLOB);
+                 CREATE TABLE c(key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
+                 CREATE TABLE d(key TEXT, value BLOB);
+                 CREATE TABLE e(key TEXT, value BLOB, UNIQUE (value, key));
+                 CREATE TABLE f(key TEXT, value BLOB);
+                 CREATE UNIQUE INDEX part ON f(key) WHERE value = 1;",
+            )
+            .unwrap();
+        let database = Database { connection };
+        let found = ["a", "b", "c", "d", "e", "f", "g"].map(|table| {
+            let is_store = database.is_store(table, "key", "value");
+            is_store.unwrap()
+        });
+        assert_eq!(found, [true, true, true, false, false, false, false]);
+        assert!(!database.is_store("a", "key", "data").unwrap());
+    }
+
+    #[test]
     fn counts_follow_the_rows_of_each_chat() {
         let connection = Connection::open_in_memory().unwrap();
         let database = Database { connection };
@@ -793,6 +893,9 @@ mod tests {
         assert_eq!(counts()["b"], before["b"]);
         run("INSERT INTO t VALUES ('b', 1);");
         assert_ne!(counts()["b"], before["b"]);
+        // No id is that long.
+        run("INSERT INTO t VALUES (hex(zeroblob(1000)), 1);");
+        assert_eq!(counts().len(), 2);
     }
 
     #[test]

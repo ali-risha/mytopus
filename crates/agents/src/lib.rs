@@ -25,7 +25,9 @@ pub enum AgentError {
     #[error("{0} was changed by another program in the meantime. Nothing was changed.")]
     Changed(PathBuf),
     /// A link points out of the agent's folder.
-    #[error("{0} is a link to another place. Mytopus does not write through links.")]
+    #[error(
+        "{0} is a link to another place. Mytopus does not follow links out of the folder of an agent."
+    )]
     Link(PathBuf),
     #[error("{path}: {source}")]
     Io {
@@ -41,13 +43,39 @@ pub struct Skill {
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
-/// A setting of a tool connection. Secrets are only ever named, never held here.
+/// A setting of a tool connection. Secrets are only ever named, never held here. As JSON, it is
+/// the text itself, or `{"secret": "label"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(from = "WrittenSetting", into = "WrittenSetting")]
 pub enum Setting {
     Plain(String),
     /// Label of a secret that each computer keeps in its own keychain.
     Secret(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrittenSetting {
+    Plain(String),
+    Secret { secret: String },
+}
+
+impl From<WrittenSetting> for Setting {
+    fn from(setting: WrittenSetting) -> Self {
+        match setting {
+            WrittenSetting::Plain(text) => Self::Plain(text),
+            WrittenSetting::Secret { secret } => Self::Secret(secret),
+        }
+    }
+}
+
+impl From<Setting> for WrittenSetting {
+    fn from(setting: Setting) -> Self {
+        match setting {
+            Setting::Plain(text) => Self::Plain(text),
+            Setting::Secret(secret) => Self::Secret { secret },
+        }
+    }
 }
 
 /// How to reach a tool (an MCP server).
@@ -85,7 +113,7 @@ pub struct Wanted {
     pub text: String,
     pub skills: Vec<Skill>,
     /// Tool connections other than Mytopus itself. A tool that needs a secret is written as
-    /// `<program> run-tool <name>`, so no secret ever lands in an agent's file.
+    /// `<program> run-tool --agent <agent> <name>`, so no secret ever lands in an agent's file.
     pub tools: Vec<Tool>,
     /// Add the start-of-chat hook where the agent has one.
     pub hooks: bool,

@@ -90,7 +90,8 @@ impl ChatReader for Hermes {
             }
             Ok((!parts.is_empty()).then(|| reading.chat.finish()))
         })?;
-        found.ok_or_else(|| files::unknown(&chat.path, "this chat is no longer in it"))
+        // The person deleted the chat since it was listed.
+        found.ok_or_else(|| AgentError::Changed(chat.path.clone()))
     }
 }
 
@@ -184,11 +185,8 @@ impl Sessions {
         if !columns.have(&["id"]) || !messages.have(&["id", "session_id", "role", "content"]) {
             return Ok(None);
         }
-        let names = [
-            "id",
-            "parent_session_id",
-            "source",
-            "end_reason",
+        let kept = ["id", "parent_session_id", "source", "end_reason"];
+        let others = [
             "started_at",
             "ended_at",
             "model_config",
@@ -199,8 +197,9 @@ impl Sessions {
             "transcript_revision",
         ];
         let query = format!(
-            "SELECT {} FROM sessions ORDER BY {}, id LIMIT {}",
-            names.map(|name| columns.get(name)).join(", "),
+            "SELECT {}, {} FROM sessions ORDER BY {}, id LIMIT {}",
+            kept.map(|name| columns.id(name)).join(", "),
+            others.map(|name| columns.get(name)).join(", "),
             columns.get("started_at"),
             database::MOST_CHATS
         );

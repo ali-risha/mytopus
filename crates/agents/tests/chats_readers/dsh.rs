@@ -1,6 +1,7 @@
+use mytopus_agents::AgentError;
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
-use crate::support::{Home, assert_nothing_hidden, facts, said, sample};
+use crate::support::{Home, assert_nothing_hidden, facts, make_older, said, sample};
 
 const AGENT: &str = "dsh";
 const FOLDER: &str = ".dsh/sessions/--home-sara--";
@@ -55,6 +56,24 @@ fn a_current_chat() {
 }
 
 #[test]
+fn a_damaged_file_keeps_its_beginning() {
+    let home = Home::new();
+    let whole = packed(&sample(AGENT, "v4.jsonl"));
+    let path = format!("{FOLDER}/a/session.v4.jsonl.zstd");
+    home.write(&path, &whole);
+    let mut expected = said(&home.read_one(AGENT));
+    home.write(&path, [&whole[..], b"damaged", &whole].concat());
+    let note = "mytopus: Mytopus could not read some messages here, because the file of this chat \
+                is damaged.";
+    expected.push(note.to_string());
+    assert_eq!(said(&home.read_one(AGENT)), expected);
+
+    home.write(&path, "nothing of this is packed");
+    let error = home.read(AGENT, &home.list(AGENT)[0]);
+    assert!(matches!(error, Err(AgentError::Unknown { .. })));
+}
+
+#[test]
 fn an_old_chat() {
     let home = Home::new();
     let sample = sample(AGENT, "v1.jsonl");
@@ -82,6 +101,20 @@ fn an_old_chat() {
             ]
         );
     }
+}
+
+#[test]
+fn a_chat_in_two_folders_is_listed_once() {
+    let home = Home::new();
+    let write = |folder: &str, text: &str| {
+        let line = format!(
+            r#"{{"type":"user/message","data":{{"source":{{"kind":"user"}},"content":"{text}"}}}}"#
+        );
+        home.write(&format!(".dsh/sessions/{folder}/a/session.v4.jsonl"), line)
+    };
+    write("x", "new");
+    make_older(&write("y", "old"));
+    assert_eq!(said(&home.read_one(AGENT)), ["user: new"]);
 }
 
 #[test]

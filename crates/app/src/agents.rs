@@ -13,6 +13,7 @@ use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Wanted};
 use mytopus_core::chats::Chats;
 use mytopus_core::files;
 use mytopus_core::folder;
+use mytopus_core::guard::clean;
 use mytopus_core::ids::hex;
 use mytopus_core::items::{BrainError, Draft, View, Who};
 use mytopus_core::keychain;
@@ -100,6 +101,18 @@ pub(crate) struct DisconnectRequest {
 #[derive(Debug, Serialize)]
 pub(crate) struct Notes {
     notes: Vec<String>,
+}
+
+/// What did not work, by the name of the agent.
+#[derive(Debug, Serialize)]
+pub(crate) struct Problems {
+    problems: Vec<AgentProblem>,
+}
+
+#[derive(Debug, Serialize)]
+struct AgentProblem {
+    agent: String,
+    problem: ApiError,
 }
 
 #[derive(Debug, Serialize)]
@@ -286,7 +299,9 @@ impl Thing {
         Self {
             kind,
             title,
-            text,
+            // The brain keeps it this way, so it is recognized later. For example, files on
+            // Windows have other line endings.
+            text: clean(&text),
             files,
             path: found.origin,
         }
@@ -489,10 +504,32 @@ impl Inner {
         self.places.home.join("backups").join(agent)
     }
 
-    fn write_plan(&self, agent: &str, plan: &Plan, wanted: String) -> Answer<()> {
-        if !plan.changes.is_empty() {
+    fn apply(&self, agent: &str, plan: &Plan) -> Answer<()> {
+        if !plan.changes.is_empty() || !plan.cleanup.is_empty() {
             apply(plan, &self.backups(agent))?;
         }
+        Ok(())
+    }
+
+    /// Some agents also read the skills of others, and get only what they don't find there. So
+    /// what they need can be different after another agent was connected or disconnected.
+    fn look_at_others_again(&self, agent: &str) -> Answer<()> {
+        for connector in &self.known.connectors {
+            let id = connector.id();
+            if id == agent || !self.connection_file(id).is_file() {
+                continue;
+            }
+            let mut connection = self.connection(id)?;
+            if !connection.wanted.is_empty() {
+                connection.wanted.clear();
+                self.save_connection(id, &connection)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_plan(&self, agent: &str, plan: &Plan, wanted: String) -> Answer<()> {
+        self.apply(agent, plan)?;
         self.save_connection(
             agent,
             &Connection {
@@ -632,6 +669,7 @@ impl Inner {
         Config::change(home, |config| {
             config.agents.insert(id.into(), request.options)
         })?;
+        self.look_at_others_again(id)?;
         Status::change(home, |status| status.agents.remove(id))?;
         if starts_keeping {
             self.note_chats(Some(id))?;
@@ -654,9 +692,7 @@ impl Inner {
 
     fn disconnect(&self, connector: &dyn Connector, plan: &Plan) -> Answer<()> {
         let (id, home) = (connector.id(), &self.places.home);
-        if !plan.changes.is_empty() {
-            apply(plan, &self.backups(id))?;
-        }
+        self.apply(id, plan)?;
         Config::change(home, |config| config.agents.remove(id))?;
         Status::change(home, |status| {
             status.agents.remove(id);
@@ -664,6 +700,7 @@ impl Inner {
         })?;
         let record = self.connection_file(id);
         files::remove(&record).map_err(|e| ApiError::file(&record, &e))?;
+        self.look_at_others_again(id)?;
         // The next connection starts with a new backup.
         let backups = self.backups(id);
         match fs::remove_dir_all(&backups) {
@@ -672,9 +709,23 @@ impl Inner {
         }
     }
 
+    pub(crate) fn agents_disconnect_all(&self) -> Answer<Problems> {
+        let problems = self.disconnect_all()?;
+        self.signal.changed();
+        let problems = problems.into_iter();
+        Ok(Problems {
+            problems: problems
+                .map(|(agent, problem)| AgentProblem { agent, problem })
+                .collect(),
+        })
+    }
+
     /// Take everything back that Mytopus wrote for any agent, for example before it is
     /// uninstalled. Returns what did not work, by the name of the agent.
     pub(crate) fn disconnect_all(&self) -> Answer<Vec<(String, ApiError)>> {
+        if !self.places.home.is_dir() {
+            return Ok(Vec::new());
+        }
         let _lock = self.hold_connections()?;
         let config = Config::load(&self.places.home)?;
         let mut problems = Vec::new();
@@ -1001,6 +1052,7 @@ impl Inner {
         // If something fails here, the work in the background tries again and reports it.
         let _ = self.own_brain(|brain| {
             let _ = folder::sync(brain.store, &self.places.brain);
+            let _ = self.record_history(brain);
             self.refresh_agents(brain)
         });
     }

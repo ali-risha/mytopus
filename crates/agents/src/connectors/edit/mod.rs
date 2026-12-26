@@ -35,7 +35,7 @@ pub(crate) fn decode(data: &[u8]) -> Edit<(bool, &str)> {
             LARGEST_FILE / 1024 / 1024
         ));
     }
-    let text = std::str::from_utf8(data).map_err(|_| "it is not plain text (UTF-8)")?;
+    let text = std::str::from_utf8(data).map_err(|_| "it is not plain text")?;
     Ok(match text.strip_prefix(START_MARK) {
         Some(rest) => (true, rest),
         None => (false, text),

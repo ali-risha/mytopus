@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+
 use super::agent::Agent;
 use super::edit::{Format, Settings, settings};
 use super::files::{self, unknown};
@@ -71,10 +73,15 @@ impl<'a> Draft<'a> {
         }
     }
 
-    /// Reads a file that may be changed later.
+    /// Reads a file that may be changed later. Some agents keep everything in one settings file, so
+    /// what another layer is going to write counts as already there.
     pub fn read(&self, path: &Path) -> Result<Option<Vec<u8>>, AgentError> {
         files::guard(path, &self.plan.places)?;
-        files::read(path)
+        let mut changes = self.plan.changes.iter();
+        match changes.find(|change| change.path == path) {
+            Some(change) => Ok(change.after.clone()),
+            None => files::read(path),
+        }
     }
 
     /// Whether the way to a file leads through a link out of the agent's folder.
@@ -109,7 +116,8 @@ impl<'a> Draft<'a> {
         }
     }
 
-    /// Plans one change, unless the file already is as wanted.
+    /// Plans one change, unless the file already is as wanted. `before` is what [`Draft::read`]
+    /// returned. Two changes of the same file become one.
     pub fn change(
         &mut self,
         path: &Path,
@@ -117,14 +125,22 @@ impl<'a> Draft<'a> {
         after: Option<Vec<u8>>,
         why: String,
     ) {
-        if before != after {
-            self.plan.changes.push(Change {
-                path: path.to_owned(),
-                before,
-                after,
-                why,
-            });
+        if before == after {
+            return;
         }
+        let changes = &mut self.plan.changes;
+        if let Some(first) = changes.iter_mut().find(|change| change.path == path) {
+            first.after = after;
+            first.why = format!("{}. {why}", first.why);
+            changes.retain(|change| change.before != change.after);
+            return;
+        }
+        changes.push(Change {
+            path: path.to_owned(),
+            before,
+            after,
+            why,
+        });
     }
 
     /// The same for a file that holds only what Mytopus wrote.
@@ -139,6 +155,22 @@ impl<'a> Draft<'a> {
             self.plan.own.push(path.to_owned());
         }
         self.change(path, before, after, why);
+    }
+
+    /// Remembers the entries of one layer in a settings file. `is_its` tells the names that the
+    /// layer uses, because another one can have entries in the same file.
+    pub fn set_entries(
+        &mut self,
+        path: &Path,
+        is_its: fn(&str) -> bool,
+        ours: impl IntoIterator<Item = (String, Value)>,
+    ) {
+        let entries = self.record.entries.entry(path.to_owned()).or_default();
+        entries.retain(|name, _| !is_its(name));
+        entries.extend(ours);
+        if entries.is_empty() {
+            self.record.entries.remove(path);
+        }
     }
 
     /// What Mytopus created in a file, besides its own entries.
@@ -178,12 +210,13 @@ impl<'a> Draft<'a> {
     pub fn finish(mut self) -> Result<Plan, AgentError> {
         let mut folders: BTreeSet<PathBuf> = self.last.folders.iter().cloned().collect();
         folders.extend(self.new_folders()?);
+        let mut in_common = BTreeSet::new();
         if let Some(shared) = self.shared.take() {
             folders.extend(shared.folders().iter().cloned());
-            let (theirs, rest) = folders.into_iter().partition(|folder| shared.needs(folder));
-            folders = rest;
+            let needed = folders.iter().filter(|folder| shared.needs(folder));
+            in_common = needed.cloned().collect();
             let path = shared.path();
-            let (before, after) = shared.finish(theirs);
+            let (before, after) = shared.finish(in_common.clone());
             let why = "Notes which skills in this folder come from Mytopus".to_owned();
             self.change_own(&path, before, after, why);
         }
@@ -194,12 +227,17 @@ impl<'a> Draft<'a> {
             .map(|(path, _)| path)
             .chain(self.record.files.keys())
             .collect();
-        let (needed, unused) = folders
+        let (needed, mut unused): (Vec<PathBuf>, Vec<PathBuf>) = folders
             .into_iter()
             .partition(|folder| files.iter().any(|file| file.starts_with(folder)));
         self.record.folders = needed;
+        // Other agents still have skills in these.
+        unused.retain(|folder| !in_common.contains(folder));
         self.plan.cleanup = unused;
-        self.plan.record = self.record;
+        if !self.removing {
+            self.plan.record = self.record;
+        }
+        // After a removal nothing is ours any more. What has to stay is in the notes.
         Ok(self.plan)
     }
 
