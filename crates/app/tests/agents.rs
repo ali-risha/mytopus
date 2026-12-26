@@ -122,7 +122,7 @@ fn what_an_agent_knows_comes_into_the_brain() {
     pc.write_testy("memory/cat.md", "The cat is called Mia.");
     pc.write_testy(
         "skills/pdf/SKILL.md",
-        "---\nname: pdf\n---\nReads PDF files.",
+        "---\r\nname: pdf\r\n---\r\nReads PDF files.\r\n",
     );
     pc.write_testy("skills/pdf/run.py", "print(1)");
     pc.write_testy("themes/night.json", "{}");

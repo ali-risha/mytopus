@@ -18,7 +18,7 @@ use mytopus_core::items::{BrainError, Draft, View, Who};
 use mytopus_core::keychain;
 use mytopus_core::names::slug;
 use mytopus_core::op::Kind;
-use mytopus_core::screen::redact;
+use mytopus_core::screen::{redact, screen};
 use mytopus_core::store::{Lock, lock, now_ms};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -286,7 +286,9 @@ impl Thing {
         Self {
             kind,
             title,
-            text,
+            // The brain keeps it this way, so it is recognized later. For example, files on
+            // Windows have other line endings.
+            text: screen(&text).text,
             files,
             path: found.origin,
         }
