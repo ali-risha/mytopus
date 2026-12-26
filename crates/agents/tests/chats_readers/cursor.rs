@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::support::{Home, assert_nothing_hidden, check, facts, said, sample};
+use crate::support::{Home, assert_nothing_hidden, check, facts, reader, said, sample};
 
 const AGENT: &str = "cursor";
 const LARGE: &str = ".config/Cursor/User/globalStorage/state.vscdb";
@@ -716,6 +716,24 @@ fn a_chat_in_several_places_is_listed_once() {
 }
 
 #[test]
+fn copies_do_not_stand_in_for_a_busy_database() {
+    let home = Home::new();
+    drop(home.database(LARGE, &sample(AGENT, "new.sql")));
+    for session in ["c1", "c2"] {
+        let path = format!(".cursor/projects/x/agent-transcripts/{session}.jsonl");
+        home.write(&path, sample(AGENT, "transcript.jsonl"));
+    }
+    assert_eq!(home.sessions(AGENT), ["c1"]);
+    let change = home.start_change(LARGE);
+    let error = reader(AGENT).list(&home.machine).unwrap_err();
+    assert!(error.to_string().contains("busy"), "{error}");
+    std::fs::remove_file(change).unwrap();
+    // A damaged database stays damaged. Then a copy is better than nothing.
+    home.write(LARGE, "damaged");
+    assert_eq!(home.sessions(AGENT), ["c1", "c2"]);
+}
+
+#[test]
 fn chats_of_subagents_are_hidden_in_all_places() {
     let home = Home::new();
     let folder = ".cursor/projects/x/agent-transcripts";
@@ -902,6 +920,6 @@ fn an_unknown_database_is_reported() {
     agent
         .execute_batch("CREATE TABLE cursorDiskKV (key, value);")
         .unwrap();
-    let error = crate::support::reader(AGENT).list(&home.machine);
+    let error = reader(AGENT).list(&home.machine);
     assert!(matches!(error, Err(AgentError::Unknown { .. })));
 }

@@ -42,24 +42,31 @@ impl ChatReader for Cursor {
     }
 
     fn list(&self, machine: &Machine) -> Result<Vec<ChatRef>, AgentError> {
-        let mut subagents = HashSet::new();
         let folders = folders(machine);
         // The most complete copy of a chat comes first.
-        let places = hosts(machine)
-            .into_iter()
-            .map(|host| pieces::list_app(&host))
-            .chain([bubbles::list(&app(machine))])
-            .chain(
-                folders
-                    .iter()
-                    .map(|folder| pieces::list_command_line(folder)),
-            )
-            .chain(folders.iter().map(|folder| transcripts::list(folder)));
-        let mut chats = files::gather(places.map(|found| {
-            let found = found?;
-            subagents.extend(found.subagents);
-            Ok(found.chats)
-        }))?;
+        let mut places: Vec<_> = hosts(machine)
+            .iter()
+            .map(|host| pieces::list_app(host))
+            .collect();
+        places.push(bubbles::list(&app(machine)));
+        places.extend(folders.iter().map(|base| pieces::list_command_line(base)));
+        places.extend(folders.iter().map(|base| transcripts::list(base)));
+
+        let mut subagents = HashSet::new();
+        let mut found = Vec::new();
+        for place in places {
+            found.push(match place {
+                Ok(place) => {
+                    subagents.extend(place.subagents);
+                    Ok(place.chats)
+                }
+                // The app may just be busy. The other places must not stand in for this one then,
+                // because their copies can be older, and they know less about subagents.
+                Err(error @ AgentError::Io { .. }) => return Err(error),
+                Err(error) => Err(error),
+            });
+        }
+        let mut chats = files::gather(found)?;
         chats.retain(|chat| !subagents.contains(&chat.session));
         Ok(chats)
     }
