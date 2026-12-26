@@ -50,11 +50,14 @@ impl Blob {
         Digest::of(&self.salt, &self.data)
     }
 
-    /// One line of JSON, for the shared file and for packs.
+    /// One line of JSON, for the shared file and for packs. Text stays readable, unless base64 is
+    /// shorter: a file full of zeros counts as text, too, and would take six times its size.
     pub fn to_line(&self) -> String {
-        let (text, base64) = match std::str::from_utf8(&self.data) {
-            Ok(text) => (Some(text.to_owned()), None),
-            Err(_) => (None, Some(BASE64_STANDARD.encode(&self.data))),
+        let text = std::str::from_utf8(&self.data).ok();
+        let max = self.data.len().div_ceil(3) * 4;
+        let (text, base64) = match text.filter(|text| json_len(text) <= max) {
+            Some(text) => (Some(text.to_owned()), None),
+            None => (None, Some(BASE64_STANDARD.encode(&self.data))),
         };
         serde_json::to_string(&Line {
             blob: self.digest(),
@@ -94,6 +97,16 @@ impl std::fmt::Debug for Blob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Blob({} bytes)", self.data.len())
     }
+}
+
+/// How long a text is as a JSON string.
+fn json_len(text: &str) -> usize {
+    let len = |byte| match byte {
+        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+        0..=0x1f => 6,
+        _ => 1,
+    };
+    text.bytes().map(len).sum()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -359,6 +372,26 @@ mod tests {
             }
         }
         assert!(!a.has(&Blob::new(b"short".to_vec()).digest()));
+    }
+
+    /// Otherwise a pack could become larger than what the others read of it.
+    #[test]
+    fn lines_are_not_much_longer_than_their_content() {
+        let zeros = vec![0; MAX_BLOB];
+        let quotes = vec![b'"'; 3000];
+        for data in [zeros, quotes, vec![1; 3000], vec![0xff; 3000], Vec::new()] {
+            let blob = Blob::new(data);
+            let line = blob.to_line();
+            assert!(line.len() <= blob.data.len() * 4 / 3 + 200);
+            assert!(Blob::from_line(&line) == Some((blob.digest(), blob)));
+        }
+        let text = Blob::new(b"{\"text\":\"A person can read this.\\n\"}".to_vec());
+        assert!(text.to_line().contains("A person can read this."));
+        for byte in 0..=0x7f {
+            let text = char::from(byte).to_string();
+            let json = serde_json::to_string(&text).unwrap();
+            assert_eq!(json_len(&text), json.len() - 2, "{byte}");
+        }
     }
 
     #[test]
