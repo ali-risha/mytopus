@@ -10,18 +10,29 @@ import { button } from './ui.js';
 
 /**
  * `node` is where the text can be seen. If the clipboard can't be used directly, the text is selected there and copied
- * like by hand.
+ * like by hand. `done` is what to say then. Returns whether it worked.
  */
-export async function copyText(text, node) {
+export async function copyText(text, node, done = t('copied')) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
     if (!copyByHand(text, node)) {
       tell(t('copied.failed'), { level: 'warn' });
-      return;
+      return false;
     }
   }
-  tell(t('copied'));
+  tell(done);
+  return true;
+}
+
+/** Take a copied key out of the clipboard again, because every program can read what is in there. */
+export async function clearCopied() {
+  try {
+    await navigator.clipboard.writeText('');
+    tell(t('copied.cleared'));
+  } catch {
+    tell(t('copied.not_cleared'), { level: 'warn' });
+  }
 }
 
 /** Browsers only do it if something is selected. What they take is exactly `text` anyway, not what the page looks like. */

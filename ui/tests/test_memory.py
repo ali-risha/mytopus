@@ -141,6 +141,23 @@ def test_history(memory):
     assert (saved["text"], saved["tags"]) == ("We publish on Fridays at 10:00.", ["release"])
 
 
+def test_go_back_although_somebody_was_faster(open_app):
+    """An older version never takes the place of something that the person has not seen."""
+    app = open_app(path="#/memory", prepare=in_the_background)
+    app.expects("items.save")
+    open_item(app, "Release day is Thursday")
+    history = app.page.locator(".version")
+    history.nth(1).locator("summary").click()
+    app.sees("Go back to this version")
+    app.program.put(app.item("Release day is Thursday"), agent("codex", "Codex"), text="We publish on Mondays.")
+    app.click("Go back to this version")
+    app.news("Somebody changed this in the meantime. Look at the newest version first.")
+    expect(detail(app).locator(".lines").first).to_have_text("We publish on Mondays.")
+    app.click("Go back to this version")
+    app.news("The older version is used again.")
+    expect(detail(app).locator(".lines").first).to_have_text("We publish on Fridays at 10:00.")
+
+
 def test_long_history(open_app):
     def prepare(app):
         one = app.program.add("fact", "personal", "Often changed", "0", person(), app.program.ago(DAY))
@@ -275,6 +292,19 @@ def test_somebody_else_was_faster(memory, button):
     memory.title("Tasks")
 
 
+def test_what_somebody_else_changed_is_not_mine(memory):
+    """The person has written nothing yet, so there is nothing that they could lose."""
+    open_item(memory, "Short answers")
+    memory.click("Edit")
+    memory.program.put(memory.item("Short answers"), agent("codex", "Codex"), title="Very short answers", text="Three sentences at most.")
+    memory.look()
+    expect(memory.page.locator(".rows").get_by_text("Very short answers")).to_be_visible()
+    memory.settle()
+    memory.click("Cancel")
+    expect(memory.dialog).to_have_count(0)
+    expect(detail(memory).locator(".lines").first).to_have_text("Three sentences at most.")
+
+
 def test_nothing_written_is_lost_by_accident(memory):
     memory.link("New entry").click()
     memory.field("Text").fill("A long thought")
@@ -394,6 +424,23 @@ def test_move_and_undo(memory):
     expect(detail(memory).locator(".detail-kind")).to_contain_text("Bakery website")
     memory.page.locator("#news").get_by_role("button", name="Undo").click()
     expect(detail(memory).locator(".detail-kind")).to_contain_text("Personal")
+
+
+@pytest.mark.parametrize("late", ["items.list", "items.get", "state"])
+@pytest.mark.parametrize("button", ["Delete", "Erase for good"])
+def test_the_focus_when_something_is_gone(memory, button, late):
+    """Whichever answer comes first: the focus goes to the title, not to a row that disappears a moment later."""
+    open_item(memory, "Short answers")
+    memory.fold("More").click()
+    memory.settle()
+    memory.program.slow[late] = 0.7
+    memory.click(button)
+    if button != "Delete":
+        memory.dialog.get_by_role("button", name=button).click()
+    memory.has_focus("Memory")
+    expect(memory.page.locator(".rows").get_by_role("link", name="Short answers")).to_have_count(0)
+    memory.settle()
+    memory.has_focus("Memory")
 
 
 def test_erase_for_good(memory):

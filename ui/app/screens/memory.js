@@ -74,8 +74,14 @@ export class Memory extends Screen {
     if (id === NEW) {
       return h('section', { class: 'detail', key: NEW }, h('h2', { tabindex: -1, focus: justArrived() }, t('memory.new.title')), h(Editor, { areas, area: wanted.area || 'personal', done: (saved) => (saved ? goInstead('memory', saved) : go('memory')) }));
     }
-    if (id) return h(Detail, { key: id, id, areas });
+    if (id) return h(Detail, { key: id, id, areas, leave: () => this.leaveGone() });
     return h('div', { class: 'detail-empty' }, h('p', null, t('memory.choose')));
+  }
+
+  /** What was open is gone. The list can still have its row for a moment, but that must not get the focus. */
+  leaveGone() {
+    this.lastOpen = null;
+    goInstead('memory');
   }
 
   search(areas) {
@@ -303,7 +309,7 @@ class Detail extends Screen {
     });
   }
 
-  history({ item, files, versions }) {
+  history({ item, files, versions, heads }) {
     const sorted = [...versions].sort((a, b) => b.at - a.at);
     const rest = sorted.length - this.versions;
     return h(
@@ -313,7 +319,7 @@ class Detail extends Screen {
       h(
         'ol',
         { role: 'list' },
-        sorted.slice(0, this.versions).map((version) => h(Version, { key: version.version, version, item, hasFiles: files.length > 0, changed: () => this.one.load() })),
+        sorted.slice(0, this.versions).map((version) => h(Version, { key: version.version, version, item, heads, hasFiles: files.length > 0, changed: () => this.one.load() })),
       ),
       rest > 0 &&
         button(t('memory.history.more', { n: rest }), () => {
@@ -340,7 +346,7 @@ class Detail extends Screen {
     const ids = [item.id];
     await act('items.delete', { ids });
     tell(say('deleted', { title: item.title }), { undo: () => act('items.restore', { ids }) });
-    goInstead('memory');
+    this.props.leave();
   }
 
   async restore(item) {
@@ -367,7 +373,7 @@ class Detail extends Screen {
       act: () => act('items.erase', { id: item.id }),
     });
     if (!answer) return;
-    goInstead('memory');
+    this.props.leave();
     if (answer.still_seen.length === 0) {
       tell(t('erase.done'));
       return;
@@ -419,9 +425,16 @@ class Version extends Part {
     ];
   }
 
+  /** The older version takes the place of what the person sees now, and of nothing newer. */
   async use({ title, text }, item) {
-    await act('items.save', { id: item.id, kind: item.kind, area: item.area, title, text, tags: item.tags });
-    tell(t('memory.history.used'));
-    await this.props.changed();
+    const { heads, changed } = this.props;
+    try {
+      await act('items.save', { id: item.id, kind: item.kind, area: item.area, title, text, tags: item.tags, heads });
+      tell(t('memory.history.used'));
+    } catch (error) {
+      if (error.code !== 'changed') throw error;
+      tell(t('memory.history.changed'), { level: 'warn' });
+    }
+    await changed();
   }
 }

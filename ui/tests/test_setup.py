@@ -547,7 +547,7 @@ def test_type_the_name_and_the_letters_at_once(open_app):
     app.title("Your recovery kit")
     app.click("I have saved it")
     expect(app.field("Type the last 6 letters")).to_have_accessible_description(
-        "Is it really saved? Open the kit that you saved, on paper or in the file, and look there."
+        "Is it really saved? Open the kit that you saved, on paper, in the file or in your password manager, and look there."
     )
     type_and_return(app, app.program.next_key[-6:])
     app.title("Which agents should share the memory?")

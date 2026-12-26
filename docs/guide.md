@@ -98,7 +98,11 @@ you really know that it is there.
 
 If you stop before that, the first page reminds you with the button **Save my recovery kit**.
 
-**Try it.** Go to **Computers** and choose **Test a recovery kit**. This changes nothing.
+If you used **Copy**, paste the key at once. When you go on, Mytopus clears the clipboard. Does Windows show you a list
+when you press the Windows key and V? Then delete the key there, too.
+
+**Try it.** Go to **Computers** and choose **Test a recovery kit**. Mytopus opens your copy with it, so you know that it
+would really bring everything back. This changes nothing.
 
 **Make a new one** if you lost it, or if somebody else could have seen it. Go to **Computers** and choose
 **Make a new recovery kit**. The old one works until the new one is saved and checked. After that, it opens nothing new
@@ -444,9 +448,14 @@ You need two things: your copy and your recovery kit.
    there.
 2. Install Mytopus, open it, and choose **Use my recovery kit**.
 3. Give the computer a name, and choose the place of your copy.
-4. Type in the key from your kit, or open the saved file.
-5. When everything is back, go to **Computers** and remove those that are gone.
-6. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
+4. Type in the key from your kit, or open the saved file. If Mytopus says **Not everything is here yet**, your cloud
+   drive may still be copying. Wait until it is done, then click **Look again**.
+5. Mytopus asks about each of your old computers. Those that you don't have any more are shut out: they get nothing new,
+   and nothing new is taken from them. If you have only set up the same computer again, choose **It is this computer, set
+   up again**.
+6. If somebody else could have one of them, change the password of your cloud drive or server, and those of your tools.
+   The computer still knows them.
+7. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
 
 ### You removed a computer, but still have it
 
@@ -495,6 +504,7 @@ The first page says when something needs you, and what you can do. These are the
 | *Some changes from … are still on their way.* | The copy is not complete yet. Turn on the computer with this name, and wait until its cloud drive has uploaded everything. |
 | *Somebody put changes into the storage that are not from your computers.* | Somebody else can write into the place of your copy. Mytopus did not use these changes. Change the password of this place. |
 | **Mytopus can't open your brain right now** | Your keys are in the password store of your computer, and it can't be opened. Sign out of the computer and sign in again. |
+| **Mytopus can't read your brain on this computer any more** | Some of its files are damaged. Click **Set up this computer again**, and take your recovery kit or another computer. The copy and your other computers are not affected. |
 | **This computer needs a newer Mytopus** | Install the newest version. |
 
 Did nothing help? [Tell us](../../../issues). Please don't write anything private there, because everybody can read it.

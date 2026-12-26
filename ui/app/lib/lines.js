@@ -6,7 +6,7 @@
 
 import { h, Part } from './dom.js';
 import { countHidden } from './hidden.js';
-import { startOf, t } from './text.js';
+import { fileSize, startOf, t } from './text.js';
 import { theirs } from './theirs.js';
 import { button, icon, note } from './ui.js';
 
@@ -15,6 +15,9 @@ const NEXT = 1000;
 const LONG_LINE = 2000;
 const EMPTY_LINES = 4;
 const FIRST_FILES = 20;
+
+/** What the program says instead of a file that is too long, or not a text. */
+const NOT_SHOWN = /^\((\d+) bytes, can't be shown\)$/;
 
 const asLines = (text) => text.split('\n').map((s) => ({ t: ' ', s }));
 
@@ -116,6 +119,16 @@ const count = (lines, sign) => lines.reduce((sum, line) => sum + (line.t === sig
 /** Whether some of it is not shown at first. */
 export const isLong = (diff) => diff.length > FIRST_FILES || diff.some(({ lines }) => !isShort(rowsOf(lines)));
 
+/** How many bytes the new version of a file has, if it can't be shown. Otherwise null. */
+function sizeOfHidden(lines) {
+  const last = lines.at(-1);
+  const found = lines.length <= 2 && last?.t === '+' ? NOT_SHOWN.exec(last.s) : null;
+  return found && Number(found[1]);
+}
+
+/** Whether nobody can see here what is new in this file. */
+export const isNotShown = (lines) => sizeOfHidden(lines) !== null;
+
 /** The number of hidden characters in what is new. */
 const hiddenIn = (diff) =>
   diff.reduce((sum, { lines }) => sum + lines.reduce((n, line) => n + (line.t === '-' ? 0 : countHidden(line.s)), 0), 0);
@@ -148,26 +161,25 @@ export class Changes extends Part {
   }
 
   file({ file, lines }, index, real, mono) {
+    const size = sizeOfHidden(lines);
     const added = count(lines, '+');
     const gone = count(lines, '-');
     const allNew = added === lines.length;
+    const about = allNew ? t('lines.all_new', { n: added }) : t('lines.count', { added, gone });
     return h(
       'section',
       { class: 'change', key: index },
-      h(
-        'p',
-        { class: 'change-head' },
-        file !== null && theirs(file, 'strong', { class: 'path' }),
-        h('span', null, allNew ? t('lines.all_new', { n: added }) : t('lines.count', { added, gone })),
-      ),
-      h(Lines, {
-        lines,
-        className: `${mono ? 'mono' : ''} ${allNew ? 'all-new' : ''}`,
-        onall: () => {
-          this.done.add(index);
-          this.check(real);
-        },
-      }),
+      h('p', { class: 'change-head' }, file !== null && theirs(file, 'strong', { class: 'path' }), h('span', null, size === null ? about : fileSize(size))),
+      size === null
+        ? h(Lines, {
+            lines,
+            className: `${mono ? 'mono' : ''} ${allNew ? 'all-new' : ''}`,
+            onall: () => {
+              this.done.add(index);
+              this.check(real);
+            },
+          })
+        : note('warn', t('lines.not_shown'), t('lines.not_shown.hint')),
     );
   }
 
