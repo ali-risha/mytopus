@@ -177,6 +177,7 @@ class Program:
         self.next_key = None
         self.old_computers = []  # what the recovery kit finds in the copy
         self.missing = [[]]  # whose changes have not all arrived there, for one look after the other
+        self.unread = [False]  # whether there are files that can't be read yet, also for one look after the other
         self.opened = None  # the place of the copy that the kit has opened
         self.kit_problem = None  # why the kit can't open the copy
 
@@ -420,7 +421,7 @@ class Program:
         if read != self.key:
             raise Problem("wrong", "This recovery kit does not fit the brain in this place.", "Check whether you have a newer recovery kit, or choose another place.")
         self.opened = place
-        return {"computers": self.old_computers, "missing": next_of(self.missing)}
+        return {"computers": self.old_computers, "missing": next_of(self.missing), "incomplete": next_of(self.unread)}
 
     def do_setup_recover(self, computer_name, remove):
         if self.opened is None:

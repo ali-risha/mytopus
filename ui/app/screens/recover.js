@@ -21,6 +21,13 @@ const ANSWERS = new Map([
   ['this', 'recover.this'],
 ]);
 
+// Why the copy has to be opened once more, for the errors that mean this: what has happened, and what to do.
+const ONCE_MORE = new Map([
+  ['not_ready', ['recover.again', 'recover.again.hint']],
+  ['not_found', ['recover.again', 'recover.again.hint']],
+  ['changed', ['recover.changed', 'recover.changed.hint']],
+]);
+
 /** A step of the set-up, see there. Once the brain is here, `next()` gets the names of the computers that are lost. */
 export class RecoverStep extends Part {
   step = 'key';
@@ -29,13 +36,15 @@ export class RecoverStep extends Part {
   computers = [];
   /** The names of computers of which not everything has arrived in the copy. */
   missing = [];
+  /** There are also files that nobody can read yet, so they could be from any computer. */
+  isUnread = false;
   /** What the person said about each computer, by its id. */
   answers = new Map();
   isIncomplete = false;
   /** What the page is waiting for while the program opens the copy. */
   opening = null;
-  /** The copy was open already, but the program knows nothing of it any more, or has opened another one. */
-  isAgain = false;
+  /** The copy was open already, but it has to be opened again. The two texts say why, see ONCE_MORE. */
+  again = null;
   problem = null;
   group = newId();
 
@@ -55,13 +64,15 @@ export class RecoverStep extends Part {
   }
 
   type(back) {
+    const { again } = this;
     return h(
       'form',
-      { key: 'key', onsubmit: () => this.go(), ref: startInField },
+      // With a reason to type it again, it is a new page, so that it begins in the field and a screen reader says why.
+      { key: `key ${again}`, onsubmit: () => this.go(), ref: startInField },
       stepHead(t('setup.key'), t('setup.key.text'), false),
-      this.isAgain && h('div', { id: 'key-again' }, note('warn', t('recover.again'), t('recover.again.hint'))),
+      again && h('div', { id: 'key-again' }, note('warn', ...again.map((text) => t(text)))),
       h(KeyField, {
-        about: this.isAgain ? 'key-again' : ABOUT_PAGE,
+        about: again ? 'key-again' : ABOUT_PAGE,
         start: this.key,
         ref: (field) => {
           this.field = field;
@@ -73,12 +84,14 @@ export class RecoverStep extends Part {
   }
 
   notAll() {
-    const { missing } = this;
+    const { missing, isUnread } = this;
+    const hasNames = missing.length > 0;
     return h(
       'div',
       { key: 'missing', class: 'stack' },
-      stepHead(t('recover.missing'), t('recover.missing.text', { n: missing.length })),
-      h('ul', { class: 'names' }, missing.map((name, index) => h('li', { key: index }, theirs(name)))),
+      stepHead(t('recover.missing'), hasNames ? t('recover.missing.text', { n: missing.length }) : t('recover.unread')),
+      hasNames && h('ul', { class: 'names' }, missing.map((name, index) => h('li', { key: index }, theirs(name)))),
+      hasNames && isUnread && h('p', null, t('recover.unread')),
       h('p', null, t('recover.missing.wait')),
       h('p', null, t('recover.missing.later')),
       this.state(),
@@ -142,8 +155,8 @@ export class RecoverStep extends Part {
     return this.problem && trouble(this.problem);
   }
 
-  goTo(step, isAgain = false) {
-    Object.assign(this, { step, isAgain, isIncomplete: false, opening: null, problem: null });
+  goTo(step, again = null) {
+    Object.assign(this, { step, again, isIncomplete: false, opening: null, problem: null });
     window.scrollTo(0, 0);
     this.update();
   }
@@ -186,10 +199,10 @@ export class RecoverStep extends Part {
     else this.fail(problem);
   }
 
-  async see({ computers, missing }) {
+  async see({ computers, missing, incomplete: isUnread }) {
     const wasMissing = this.step === 'missing';
-    Object.assign(this, { computers, missing });
-    if (missing.length === 0) {
+    Object.assign(this, { computers, missing, isUnread });
+    if (missing.length === 0 && !isUnread) {
       await this.ask();
       return;
     }
@@ -217,7 +230,7 @@ export class RecoverStep extends Part {
     try {
       await call('setup.recover', { computer_name: name, remove });
     } catch (error) {
-      if (error.code === 'not_ready' || error.code === 'not_found') this.goTo('key', true);
+      if (ONCE_MORE.has(error.code)) this.goTo('key', ONCE_MORE.get(error.code));
       else this.fail(error);
       return;
     }

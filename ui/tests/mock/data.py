@@ -428,6 +428,7 @@ def hostile_new():
     program.old_computers = [{**one, "id": title, "this": False, "removed": False} for one, title in zip(program.computers, TITLES)]
     program.computers = program.computers[:1]
     program.missing = [TITLES, []]
+    program.unread = [True, False]
     return program
 
 

@@ -228,7 +228,7 @@ METHODS = {
     "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO)}, {"kit": KIT}),
     "setup.recover_open": (
         {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "put_aside": Optional(YES_NO)},
-        {"computers": [COMPUTER], "missing": [TEXT]},
+        {"computers": [COMPUTER], "missing": [TEXT], "incomplete": YES_NO},
     ),
     "setup.recover": ({"computer_name": TEXT, "remove": [TEXT]}, {}),
     "setup.join_start": (

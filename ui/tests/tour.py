@@ -108,7 +108,11 @@ def nobody_agrees(app):
 
 
 def still_copying(app):
-    app.program.missing = [["Desktop"]]
+    app.program.missing, app.program.unread = [["Desktop"]], [True]
+
+
+def files_without_a_name(app):
+    app.program.unread = [True]
 
 
 def started_again(app):
@@ -283,6 +287,7 @@ TOUR = [
     Stop("set-up, not added", steps=(*TO_NUMBER, click("No, stop"), title("This computer was not added")), scene="new"),
     Stop("set-up, the key", steps=RECOVER, scene="new"),
     Stop("set-up, not all here", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=still_copying),
+    Stop("set-up, files without a name", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=files_without_a_name),
     Stop("set-up, old computers", steps=(*ANSWERED, sees("Could somebody else have it now?")), scene="new"),
     Stop("set-up, not answered", steps=(*OLD_COMPUTERS, click("Next"), sees("Choose an answer.")), scene="new"),
     Stop("set-up, the key once more", steps=(*ANSWERED, started_again, click("Next"), sees("Your copy has to be opened once more.")), scene="new"),

@@ -242,7 +242,7 @@ def test_several_computers(start, tmp_path):
     assert phone.refused("setup.recover_open", key="AGE-SECRET-KEY-PQ-1XXXX", place=place) == "wrong"
     found = phone.ask("setup.recover_open", key=kit["key"], place=place)
     old = {one["name"]: one["id"] for one in found["computers"]}
-    assert (set(old), found["missing"]) == ({"Desk", "Laptop"}, [])
+    assert (set(old), found["missing"], found["incomplete"]) == ({"Desk", "Laptop"}, [], False)
     assert phone.ask("state")["phase"] == "new"
     assert phone.refused("setup.recover", computer_name="Phone", remove=["nobody"]) == "not_found"
     phone.ask("setup.recover", computer_name="Phone", remove=[old["Laptop"]])
@@ -406,7 +406,8 @@ def restored(computer, key, place):
         computer.ask("setup.recover_open", key=key, place=place)
         computer.ask("setup.recover", computer_name="Laptop", remove=[])
     except Refused as problem:
-        assert problem.code == "wrong"
+        # Nothing of the new kit is there yet, or only a part of it.
+        assert problem.code in ("wrong", "busy")
         return False
     return True
 
