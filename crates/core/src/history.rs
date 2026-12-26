@@ -19,7 +19,7 @@ use std::io::{self, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
@@ -31,6 +31,10 @@ use crate::guard::clean;
 use crate::names::{PathProblem, check_rel_path};
 
 const BRANCH: &str = "refs/heads/main";
+/// All Git programs respect this lock.
+const BRANCH_LOCK: &str = "refs/heads/main.lock";
+/// Git programs need it only for a moment, so an older one is left over from a crash.
+const LONGEST_LOCK: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3_000 });
 const PACKS: &str = "objects/pack";
 /// Unfinished files. What is in here at the start of a call is left over from a crash.
 const TEMP: &str = "tmp";
@@ -257,6 +261,11 @@ impl History {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )?;
         sweep(&self.dir.join(TEMP), &[])?;
+        let lock = self.dir.join(BRANCH_LOCK);
+        let time = fs::metadata(&lock).and_then(|lock| lock.modified());
+        if time.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > LONGEST_LOCK)) {
+            remove(&lock)?;
+        }
         let config = self.read("config")?.unwrap_or_default();
         if !config.contains("[core]") {
             self.write("config", CONFIG)?;
@@ -320,17 +329,14 @@ impl History {
             .find_map(|line| parse_id(line.strip_suffix(BRANCH)?.trim_end())))
     }
 
-    /// Let the branch point to another commit, in the way that all Git programs respect.
+    /// Let the branch point to another commit.
     fn move_branch(&self, from: Option<Id>, to: Id) -> Result<(), HistoryError> {
-        let branch = self.dir.join(BRANCH);
-        let lock = branch.with_extension("lock");
-        let mut tries = 0;
+        let lock = self.dir.join(BRANCH_LOCK);
+        let start = Instant::now();
         let mut file = loop {
             match create(&lock) {
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                    tries += 1;
-                    if tries > 20 {
-                        // Git programs need it only for a moment. A crash has left this one.
+                    if start.elapsed() > LONGEST_LOCK {
                         remove(&lock)?;
                     }
                     thread::sleep(Duration::from_millis(50));
@@ -346,7 +352,7 @@ impl History {
         write_data(&mut file, format!("{}\n", hex(&to)).as_bytes())?;
         file.sync_all()?;
         drop(file);
-        rename(&lock, &branch)?;
+        rename(&lock, &self.dir.join(BRANCH))?;
         sync_folder(&self.dir.join("refs/heads"));
         Ok(())
     }
