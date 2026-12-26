@@ -192,9 +192,21 @@ impl VaultKey {
 
     /// Encrypt this key for one device or for the recovery kit.
     pub fn wrap(&self, holder: &PublicKey) -> Result<Vec<u8>, KeyError> {
-        // A plain age key file, so that the official program can use the opened file directly.
-        let file = Zeroizing::new(format!("{}\n", self.text.expose_secret()));
-        holder.seal(file.as_bytes())
+        holder.seal(self.key_file().as_bytes())
+    }
+
+    /// A plain age key file, so that the official program can use it directly.
+    fn key_file(&self) -> Zeroizing<String> {
+        Zeroizing::new(format!("{}\n", self.text.expose_secret()))
+    }
+
+    /// Whether this can be the key, encrypted for somebody else. Only the holder can know it for
+    /// sure. But a file that was cut off never has the right length, nor has one that is something
+    /// else.
+    pub(crate) fn may_be_in(&self, data: &[u8]) -> bool {
+        // After the head come 16 random bytes, the content, and 16 bytes that protect it.
+        let expected = 16 + self.key_file().len() + 16;
+        data.starts_with(b"age-encryption.org/v1\n") && size_after_head(data) == Some(expected)
     }
 
     pub fn unwrap(holder: &SecretKey, data: &[u8]) -> Result<Self, KeyError> {
@@ -218,11 +230,34 @@ fn seal(recipient: &impl age::Recipient, data: &[u8]) -> Result<Vec<u8>, KeyErro
     age::encrypt(recipient, data).map_err(|_| KeyError::BadKey)
 }
 
+/// Room for the head of an encrypted file. A file of Mytopus has one receiver, and that takes about
+/// 1,900 bytes.
+const MAX_HEAD: usize = 4096;
+
+/// Where the last line of the head of an encrypted file starts. It begins with three hyphens, and no
+/// other line does. `None` if it does not come soon enough.
+///
+/// The library reads the head again from its start with every further line. So a file that names
+/// very many receivers would keep a computer busy for hours, and it takes no key to write one.
+fn end_of_head(data: &[u8]) -> Option<usize> {
+    let start = &data[..data.len().min(MAX_HEAD)];
+    let place = start.windows(4).position(|part| part == b"\n---")?;
+    Some(place + 1)
+}
+
+/// How many bytes of an encrypted file come after its head.
+fn size_after_head(data: &[u8]) -> Option<usize> {
+    let last_line = &data[end_of_head(data)?..];
+    let end = last_line.iter().position(|byte| *byte == b'\n')?;
+    Some(last_line.len() - end - 1)
+}
+
 fn open(
     identity: &impl age::Identity,
     data: &[u8],
     max: u64,
 ) -> Result<Zeroizing<Vec<u8>>, KeyError> {
+    end_of_head(data).ok_or(KeyError::CantOpen)?;
     let decryptor = age::Decryptor::new_buffered(data).map_err(|_| KeyError::CantOpen)?;
     let reader = decryptor
         .decrypt(std::iter::once(identity as &dyn age::Identity))
@@ -395,6 +430,34 @@ mod tests {
         assert!(a.open(b"", 100).is_err());
     }
 
+    /// The library adds a receiver of random length to every file, so one try is not enough.
+    #[test]
+    fn the_head_of_a_real_file_is_far_below_the_limit() {
+        let head = |file: &[u8]| end_of_head(file).unwrap();
+        let (key, vault) = (SecretKey::generate(), VaultKey::generate());
+        for _ in 0..200 {
+            let files = [
+                key.public().seal(b"content").unwrap(),
+                vault.seal(b"content").unwrap(),
+            ];
+            assert!(files.iter().all(|file| head(file) < MAX_HEAD * 2 / 3));
+        }
+        assert!(head(&PairCode::generate().seal(b"content").unwrap()) < MAX_HEAD / 2);
+    }
+
+    #[test]
+    fn a_file_with_very_many_receivers_is_refused_at_once() {
+        let key = SecretKey::generate();
+        let sealed = key.public().seal(b"content").unwrap();
+        let first = b"age-encryption.org/v1\n";
+        let mut many = first.to_vec();
+        many.extend(b"-> x\n\n".repeat(5_000_000));
+        many.extend(&sealed[first.len()..]);
+        let start = std::time::Instant::now();
+        assert_eq!(key.open(&many, 100).unwrap_err(), KeyError::CantOpen);
+        assert!(start.elapsed().as_secs() < 5);
+    }
+
     #[test]
     fn vault_key_wrapping() {
         let (device, other, vault) = (
@@ -408,6 +471,21 @@ mod tests {
         assert!(VaultKey::unwrap(&other, &wrapped).is_err());
         let sealed = vault.seal(b"pack").unwrap();
         assert_eq!(opened.open(&sealed, 10).unwrap().as_slice(), b"pack");
+    }
+
+    #[test]
+    fn a_wrapped_key_that_was_cut_off_is_noticed_without_opening_it() {
+        let (holder, vault) = (SecretKey::generate().public(), VaultKey::generate());
+        // The head has a random length.
+        for _ in 0..20 {
+            let mut wrapped = vault.wrap(&holder).unwrap();
+            assert!(vault.may_be_in(&wrapped) && VaultKey::generate().may_be_in(&wrapped));
+            assert!((0..wrapped.len()).all(|len| !vault.may_be_in(&wrapped[..len])));
+            assert!((1..wrapped.len()).all(|from| !vault.may_be_in(&wrapped[from..])));
+            wrapped.push(0);
+            assert!(!vault.may_be_in(&wrapped));
+        }
+        assert!(!vault.may_be_in(&holder.seal(b"something else").unwrap()));
     }
 
     #[test]

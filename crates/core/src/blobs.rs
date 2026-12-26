@@ -25,7 +25,11 @@ use crate::state::Contents;
 pub const MAX_BLOB: usize = 8 << 20;
 /// Texts up to this size share one file.
 const SMALL: usize = 16 << 10;
-const MAX_SMALL_FILE: u64 = 1 << 30;
+/// When the shared file is so large, further texts get files of their own. Every Mytopus program
+/// keeps it in its memory, and a stolen computer could send very many texts.
+const SHARED_FULL: u64 = 256 << 20;
+/// Largest part of a file that is read at once.
+const MAX_LINES: u64 = 1 << 30;
 
 /// One content with its salt.
 #[derive(Clone, PartialEq, Eq)]
@@ -75,6 +79,15 @@ impl Blob {
         };
         (blob.data.len() <= MAX_BLOB && blob.digest() == line.blob).then_some((line.blob, blob))
     }
+
+    /// Read a file of its own: the salt, then the content.
+    fn from_file(data: &[u8]) -> Option<Self> {
+        let (salt, data) = data.split_first_chunk()?;
+        Some(Self {
+            salt: *salt,
+            data: data.to_vec(),
+        })
+    }
 }
 
 impl std::fmt::Debug for Blob {
@@ -101,6 +114,8 @@ pub struct Blobs {
     number: u64,
     /// How many bytes of the shared file were read.
     read: u64,
+    /// The shared file has damaged lines.
+    has_junk: bool,
     small: HashMap<Digest, Blob>,
     bodies: Mutex<HashMap<Digest, Option<Arc<Body>>>>,
 }
@@ -112,6 +127,7 @@ impl Blobs {
             dir: dir.to_owned(),
             number: 0,
             read: 0,
+            has_junk: false,
             small: HashMap::new(),
             bodies: Mutex::default(),
         };
@@ -145,18 +161,22 @@ impl Blobs {
         if newest != self.number {
             self.number = newest;
             self.read = 0;
+            self.has_junk = false;
             self.small.clear();
             self.cache().clear();
         }
-        let Some((text, end)) = read_new_lines(&self.small_file(self.number), self.read)? else {
+        let Some((lines, end)) = read_new_lines(&self.small_file(self.number), self.read)? else {
             return Ok(());
         };
         self.read = end;
-        for line in text.lines() {
-            // A damaged line is left out. Its content then counts as missing, and comes back from
-            // the storage or from another device.
-            if let Some((digest, blob)) = Blob::from_line(line) {
-                self.small.insert(digest, blob);
+        for line in lines.split(|byte| *byte == b'\n').filter(|l| !l.is_empty()) {
+            // A damaged line is left out. Its content then counts as missing, and the next sync
+            // gets it from the storage.
+            match std::str::from_utf8(line).ok().and_then(Blob::from_line) {
+                Some((digest, blob)) => {
+                    self.small.insert(digest, blob);
+                }
+                None => self.has_junk = true,
             }
         }
         Ok(())
@@ -167,26 +187,32 @@ impl Blobs {
         self.dir.join(folder).join(name)
     }
 
+    /// Whether a content is here. One that somebody found to be damaged counts as missing, so that
+    /// the next sync gets it from the storage.
     pub fn has(&self, digest: &Digest) -> bool {
-        self.small.contains_key(digest) || self.own_file(digest).is_file()
+        let file = self.own_file(digest);
+        self.small.contains_key(digest) || (file.is_file() && !damage_note(&file).is_file())
     }
 
+    /// Read a content. `None` if it is missing or damaged.
     pub fn get(&self, digest: &Digest) -> io::Result<Option<Blob>> {
         if let Some(blob) = self.small.get(digest) {
             return Ok(Some(blob.clone()));
         }
-        let Some(mut data) = files::read(&self.own_file(digest), MAX_BLOB as u64 + 32)? else {
-            return Ok(None);
+        let file = self.own_file(digest);
+        let blob = match files::read(&file, MAX_BLOB as u64 + 32) {
+            Ok(None) => return Ok(None),
+            Ok(Some(data)) => Blob::from_file(&data).filter(|blob| blob.digest() == *digest),
+            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => None,
+            Err(e) => return Err(e),
         };
-        if data.len() < 32 {
-            return Ok(None);
-        }
-        let content = data.split_off(32);
-        let blob = Blob {
-            salt: data.try_into().expect("exactly 32 bytes are left"),
-            data: content,
+        // An empty file next to it tells all other programs. If it can't be written, the next one
+        // that reads the content tries again.
+        let _ = match blob {
+            Some(_) => files::remove(&damage_note(&file)),
+            None => files::replace(&damage_note(&file), b""),
         };
-        Ok((blob.digest() == *digest).then_some(blob))
+        Ok(blob)
     }
 
     /// Store contents. They are safely on the disk when this returns. The caller must hold the
@@ -199,13 +225,15 @@ impl Blobs {
             if self.has(&digest) {
                 continue;
             }
-            if blob.data.len() <= SMALL && std::str::from_utf8(&blob.data).is_ok() {
+            let has_room = self.read + (lines.len() as u64) < SHARED_FULL;
+            if has_room && blob.data.len() <= SMALL && std::str::from_utf8(&blob.data).is_ok() {
                 lines.push_str(&blob.to_line());
                 lines.push('\n');
                 small.push((digest, blob));
             } else {
-                let content = [blob.salt.as_slice(), &blob.data].concat();
-                files::replace(&self.own_file(&digest), &content)?;
+                let file = self.own_file(&digest);
+                files::replace(&file, &[blob.salt.as_slice(), &blob.data].concat())?;
+                files::remove(&damage_note(&file))?;
             }
         }
         if !lines.is_empty() {
@@ -221,17 +249,21 @@ impl Blobs {
         Ok(())
     }
 
-    /// Delete contents for good. The caller must hold the brain's lock.
+    /// Delete contents for good, also damaged ones. Returns whether there was anything to delete.
+    /// The caller must hold the brain's lock.
     pub fn erase(&mut self, digests: &BTreeSet<Digest>) -> io::Result<bool> {
         let mut found = false;
         for digest in digests {
-            let path = self.own_file(digest);
-            if path.is_file() {
-                files::remove(&path)?;
+            let file = self.own_file(digest);
+            if file.is_file() {
+                files::remove(&file)?;
+                files::remove(&damage_note(&file))?;
                 found = true;
             }
         }
-        if digests.iter().any(|d| self.small.contains_key(d)) {
+        // Nobody can say what is in a damaged line, so it could be one of these contents.
+        let may_be_junk = self.has_junk && !digests.is_empty();
+        if may_be_junk || digests.iter().any(|d| self.small.contains_key(d)) {
             found = true;
             self.small.retain(|digest, _| !digests.contains(digest));
             let lines: String = self.small.values().map(|b| b.to_line() + "\n").collect();
@@ -242,8 +274,11 @@ impl Blobs {
             }
             self.number = next;
             self.read = lines.len() as u64;
+            self.has_junk = false;
         }
-        self.cache().clear();
+        if found {
+            self.cache().clear();
+        }
         Ok(found)
     }
 
@@ -264,9 +299,14 @@ impl Contents for Blobs {
     }
 }
 
+/// The empty file that says that a content is damaged.
+fn damage_note(file: &Path) -> PathBuf {
+    file.with_extension("damaged")
+}
+
 /// Read the complete lines that were added to a file after position `from`. Returns them with
 /// the position after the last line break, or `None` if there is nothing new.
-pub(crate) fn read_new_lines(path: &Path, from: u64) -> io::Result<Option<(String, u64)>> {
+pub(crate) fn read_new_lines(path: &Path, from: u64) -> io::Result<Option<(Vec<u8>, u64)>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
@@ -277,19 +317,18 @@ pub(crate) fn read_new_lines(path: &Path, from: u64) -> io::Result<Option<(Strin
     if len <= from {
         return Ok(None);
     }
-    if len - from > MAX_SMALL_FILE {
+    if len - from > MAX_LINES {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
     file.seek(SeekFrom::Start(from))?;
-    let mut bytes = Vec::with_capacity((len - from) as usize);
-    file.take(MAX_SMALL_FILE).read_to_end(&mut bytes)?;
-    let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else {
+    let mut lines = Vec::with_capacity((len - from) as usize);
+    file.take(MAX_LINES).read_to_end(&mut lines)?;
+    let Some(end) = lines.iter().rposition(|b| *b == b'\n') else {
         return Ok(None);
     };
-    bytes.truncate(end + 1);
-    let end = from + bytes.len() as u64;
-    let text = String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
-    Ok(Some((text, end)))
+    lines.truncate(end + 1);
+    let end = from + lines.len() as u64;
+    Ok(Some((lines, end)))
 }
 
 #[cfg(test)]
@@ -363,9 +402,78 @@ mod tests {
             .unwrap()
             .replace("\"one\"", "\"0ne\"");
         fs::write(&path, text).unwrap();
-        let b = Blobs::open(dir.path()).unwrap();
+        let mut b = Blobs::open(dir.path()).unwrap();
         assert!(!b.has(&one.digest()));
         assert!(b.has(&two.digest()));
+        b.add(vec![one.clone()]).unwrap();
+        assert!(Blobs::open(dir.path()).unwrap().has(&one.digest()));
+
+        // One byte that is no text must not make all the others unreadable.
+        let mut bytes = fs::read(&path).unwrap();
+        let place = bytes.windows(5).position(|part| part == b"\"two\"");
+        bytes[place.unwrap() + 1] = 0xff;
+        fs::write(&path, bytes).unwrap();
+        let mut c = Blobs::open(dir.path()).unwrap();
+        assert!(c.has(&one.digest()) && !c.has(&two.digest()));
+        // What is left of the damaged lines goes with the next content that is erased.
+        assert!(c.erase(&BTreeSet::from([two.digest()])).unwrap());
+        let [left] = &walk(dir.path())[..] else {
+            panic!("only one file should be left");
+        };
+        assert_eq!(fs::read_to_string(left).unwrap(), one.to_line() + "\n");
+    }
+
+    #[test]
+    fn a_damaged_file_counts_as_missing_until_it_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Blobs::open(dir.path()).unwrap();
+        let large = Blob::new(vec![b'x'; SMALL + 1]);
+        let id = large.digest();
+        a.add(vec![large.clone()]).unwrap();
+        let other = Blobs::open(dir.path()).unwrap();
+        let file = a.own_file(&id);
+        let good = fs::read(&file).unwrap();
+        let mut changed = good.clone();
+        changed[100] ^= 1;
+        let too_long = [good.clone(), vec![0; MAX_BLOB]].concat();
+        for bad in [
+            &changed,
+            &good[..good.len() / 2],
+            &good[..10],
+            b"",
+            &too_long,
+        ] {
+            fs::write(&file, bad).unwrap();
+            assert_eq!(a.get(&id).unwrap(), None);
+            // Another program finds out without reading the file.
+            assert!(!a.has(&id) && !other.has(&id));
+            a.add(vec![large.clone()]).unwrap();
+            assert!(a.has(&id) && other.has(&id));
+            assert_eq!(other.get(&id).unwrap().as_ref(), Some(&large));
+        }
+        // The disk could not be read for a moment. Then the content was never lost.
+        fs::write(&file, b"").unwrap();
+        assert_eq!(a.get(&id).unwrap(), None);
+        fs::write(&file, &good).unwrap();
+        assert_eq!(a.get(&id).unwrap().as_ref(), Some(&large));
+        assert!(other.has(&id));
+        // Erasing takes a damaged content as well.
+        fs::write(&file, &changed).unwrap();
+        assert_eq!(a.get(&id).unwrap(), None);
+        assert!(a.erase(&BTreeSet::from([id])).unwrap());
+        assert_eq!(walk(dir.path()), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_full_shared_file_does_not_grow_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Blobs::open(dir.path()).unwrap();
+        a.read = SHARED_FULL;
+        let text = Blob::new(b"text".to_vec());
+        a.add(vec![text.clone()]).unwrap();
+        assert!(!a.small_file(0).exists());
+        let b = Blobs::open(dir.path()).unwrap();
+        assert_eq!(b.get(&text.digest()).unwrap(), Some(text));
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {
