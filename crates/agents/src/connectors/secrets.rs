@@ -51,10 +51,54 @@ pub enum Ready {
 /// Fills in the logins. `login` looks one up by its label. The error is the label of a login that
 /// is missing, or that belongs to another tool: a tool only ever gets its own.
 pub fn fill_in(tool: &Tool, login: impl Fn(&str) -> Option<String>) -> Result<Ready, String> {
-    let own = format!("{}/", tool.name);
+    let own = label(&tool.name, "");
     each_text(tool, &mut |label| {
         login(label).filter(|_| label.starts_with(&own))
     })
+}
+
+/// A label in this tool that belongs to another one, if there is any. Nobody needs such a thing,
+/// except for getting at a login that is not theirs.
+pub fn foreign_label(tool: &Tool) -> Option<String> {
+    let own = label(&tool.name, "");
+    labels(tool).into_iter().find(|l| !l.starts_with(&own))
+}
+
+/// The same tool with another name. The labels of its own logins change with it.
+pub fn rename(tool: &Tool, name: &str) -> Tool {
+    let (old, new) = (label(&tool.name, ""), label(name, ""));
+    let relabel = |found: &str| match found.strip_prefix(&old) {
+        Some(rest) => format!("{new}{rest}"),
+        None => found.to_owned(),
+    };
+    let in_text = |text: &String| {
+        let mut relabel = |found: &str| Some(format!("{OPEN}{}{CLOSE}", relabel(found)));
+        fill_text(text, &mut relabel).unwrap_or_else(|_| text.clone())
+    };
+    let in_settings = |settings: &BTreeMap<String, Setting>| {
+        let change = |(name, setting): (&String, &Setting)| {
+            let setting = match setting {
+                Setting::Plain(text) => Setting::Plain(in_text(text)),
+                Setting::Secret(label) => Setting::Secret(relabel(label)),
+            };
+            (name.clone(), setting)
+        };
+        settings.iter().map(change).collect()
+    };
+    Tool {
+        name: name.into(),
+        transport: match &tool.transport {
+            Transport::Stdio { command, args, env } => Transport::Stdio {
+                command: in_text(command),
+                args: args.iter().map(in_text).collect(),
+                env: in_settings(env),
+            },
+            Transport::Http { url, headers } => Transport::Http {
+                url: in_text(url),
+                headers: in_settings(headers),
+            },
+        },
+    }
 }
 
 type Lookup<'a> = &'a mut dyn FnMut(&str) -> Option<String>;
@@ -157,6 +201,31 @@ mod tests {
             };
             assert!(fill_in(&tool, |_| Some("x".into())) == Err("b/TOKEN".to_owned()));
         }
+    }
+
+    #[test]
+    fn a_new_name_changes_only_the_own_labels() {
+        let entry = json!({
+            "command": "npx",
+            "args": ["--key=abc", "https://me:pw@example.com"],
+            "env": {"A_TOKEN": "x", "B": "1"},
+        });
+        let old = read_tool("old", &entry).unwrap();
+        let new = rename(&old, "new");
+        assert_eq!(new, read_tool("new", &entry).unwrap());
+        assert_eq!(foreign_label(&new), None);
+        // This sign ends a label in a text, so it is left out there.
+        let odd = rename(&old, "o}dd");
+        assert_eq!(foreign_label(&odd), None);
+        assert!(fill_in(&odd, |label| Some(label.into())).is_ok());
+        // Whoever only writes another name does not get the login of that tool.
+        let mut thief = old.clone();
+        thief.name = "thief".into();
+        assert_eq!(foreign_label(&thief), Some("old/A_TOKEN".into()));
+        assert_eq!(
+            foreign_label(&rename(&thief, "x")),
+            Some("old/A_TOKEN".into())
+        );
     }
 
     #[test]

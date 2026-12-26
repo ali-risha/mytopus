@@ -10,7 +10,7 @@ use mytopus_core::keychain;
 use mytopus_core::remote::Remote;
 use mytopus_core::store::now_ms;
 use mytopus_core::sync::{self, Place as Found, SyncError, look};
-use mytopus_storage::Place;
+use mytopus_storage::{HostKey, Place};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -31,6 +31,9 @@ pub(crate) struct CheckRequest {
     place: Shown,
     #[serde(default)]
     secret: Option<Zeroizing<String>>,
+    /// The fingerprint of an SSH server that the person has just confirmed.
+    #[serde(default)]
+    trust: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -38,7 +41,15 @@ pub(crate) struct Checked {
     ok: bool,
     has_brain: bool,
     same_brain: bool,
+    /// How an SSH server proves who it is, if the person has to confirm that first.
+    server_keys: Vec<ServerKey>,
     problem: Option<ApiError>,
+}
+
+#[derive(Debug, Serialize)]
+struct ServerKey {
+    kind: &'static str,
+    fingerprint: String,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +58,13 @@ pub(crate) struct SetRequest {
     place: Option<Shown>,
     #[serde(default)]
     secret: Option<Zeroizing<String>>,
+}
+
+/// Whether this computer knows the key of an SSH server.
+enum Known {
+    Yes,
+    New(Vec<ServerKey>),
+    Changed(Vec<ServerKey>),
 }
 
 /// Make the folder of a place, if there is none yet. Returns whether that was needed.
@@ -127,16 +145,59 @@ impl Inner {
             ok: false,
             has_brain: false,
             same_brain: false,
+            server_keys: Vec::new(),
             problem: None,
         };
         result.problem = self.check_place(request, &mut result).err();
-        result.ok = result.problem.is_none();
+        result.ok = result.problem.is_none() && result.server_keys.is_empty();
         Ok(result)
+    }
+
+    /// Without the right key, somebody in between could pretend to be the server. They could not
+    /// read the brain, but they could hold back changes. So the person confirms the key once.
+    fn knows_server(&self, host: &str, port: u16, confirmed: Option<&str>) -> Answer<Known> {
+        let folder = place::state_folder(&self.places.home);
+        let keys = HostKey::fetch(host, port)?;
+        let known = HostKey::trusted(&folder, host, port)?;
+        if known.as_ref().is_some_and(|key| keys.contains(key)) {
+            return Ok(Known::Yes);
+        }
+        let is_confirmed = |key: &&HostKey| confirmed == Some(key.fingerprint().as_str());
+        if let Some(key) = keys.iter().find(is_confirmed) {
+            key.trust(&folder)?;
+            return Ok(Known::Yes);
+        }
+        let shown = keys.iter().map(|key| ServerKey {
+            kind: key.kind(),
+            fingerprint: key.fingerprint(),
+        });
+        let shown = shown.collect();
+        Ok(match known {
+            None => Known::New(shown),
+            Some(_) => Known::Changed(shown),
+        })
     }
 
     fn check_place(&self, request: CheckRequest, result: &mut Checked) -> Answer<()> {
         let config = Config::load(&self.places.home)?;
         let place = place::settle(request.place, &self.places)?;
+        if let Place::Sftp { host, port, .. } = &place {
+            match self.knows_server(host, *port, request.trust.as_deref())? {
+                Known::Yes => {}
+                Known::New(keys) => {
+                    result.server_keys = keys;
+                    return Ok(());
+                }
+                Known::Changed(keys) => {
+                    result.server_keys = keys;
+                    let message = "This server shows another key than before.";
+                    return Err(ApiError::new(Code::Changed, message).hint(
+                        "Maybe it was set up anew. But somebody could also pretend to be your server. \
+                         Go on only if its owner or provider names you the new key.",
+                    ));
+                }
+            }
+        }
         let secret = self.secret_for(&place, request.secret, &config)?;
         let is_new = make_folder(&place)?;
         let checked = (|| {

@@ -1,0 +1,474 @@
+/* The frame: first for narrow windows, with a bar at the top. In wider ones the list of screens is always there.
+   The widths are measured in rem of the window, so enlarged text gets the narrow layout as well. */
+
+#app {
+  container: window / inline-size;
+}
+
+.app {
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-family: var(--font-title);
+  font-size: var(--title);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.brand img {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+}
+
+.skip {
+  position: fixed;
+  z-index: 30;
+  inset-block-start: var(--s2);
+  inset-inline-start: var(--s2);
+  padding: var(--s2) var(--s4);
+  border: 0;
+  border-radius: var(--round);
+  background: var(--action);
+  color: var(--on-action);
+  font-weight: 600;
+}
+
+.skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.topbar {
+  position: sticky;
+  z-index: 10;
+  inset-block-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-block-end: 1px solid var(--line);
+  background: var(--sky);
+}
+
+.side {
+  display: none;
+  background: var(--sky);
+}
+
+.side .brand {
+  display: none;
+}
+
+.app[data-menu='open'] .side {
+  display: flex;
+  flex-direction: column;
+  min-block-size: calc(100dvh - 3.6rem);
+}
+
+.app[data-menu='open'] .content {
+  display: none;
+}
+
+.side nav {
+  flex: 1;
+  padding: var(--s3);
+}
+
+.side li.apart {
+  margin-block-start: var(--s3);
+  padding-block-start: var(--s3);
+  border-block-start: 1px solid var(--line);
+}
+
+.side nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-block-size: 2.25rem;
+  padding: var(--s1) var(--s3);
+  border-radius: var(--round);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.side nav a:hover {
+  background: var(--action-soft);
+}
+
+.side nav a[aria-current='page'] {
+  background: var(--here);
+  color: var(--action);
+  font-weight: 600;
+}
+
+/* A mark beside the open screen, because a colour alone says nothing to some people. */
+.side nav a[aria-current='page']::before {
+  position: absolute;
+  inset-block: 0.5rem;
+  inset-inline-start: 0;
+  border-inline-start: 0.1875rem solid var(--action);
+  border-radius: 1rem;
+  content: '';
+}
+
+.nav-text {
+  flex: 1;
+  line-height: 1.2;
+}
+
+/* The water at the bottom tells how the copy is doing. */
+.water {
+  position: relative;
+  display: flex;
+  gap: var(--s3);
+  margin-block-start: var(--s4);
+  padding: var(--s2) var(--s4) var(--s3);
+  background: var(--sea);
+  color: var(--on-sea);
+  font-size: var(--text-s);
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.water:hover {
+  color: var(--on-sea);
+}
+
+.water:hover strong {
+  text-decoration: underline;
+}
+
+.water strong {
+  display: block;
+  font-size: var(--text);
+}
+
+.water:focus-visible {
+  outline-color: var(--on-sea);
+  outline-offset: -5px;
+}
+
+/* The edge of the sea */
+.water::before,
+.weather-sea::before,
+.setup-sea::before {
+  position: absolute;
+  inset-block-end: calc(100% - 1px);
+  inset-inline: 0;
+  block-size: 0.625rem;
+  background: var(--sea);
+  -webkit-mask: url('../icons/wave.svg') 0 0 / 3rem 0.625rem repeat-x;
+  mask: url('../icons/wave.svg') 0 0 / 3rem 0.625rem repeat-x;
+  content: '';
+}
+
+/* It only moves while the copy is brought up to date. */
+.water.moving::before {
+  animation: flow 1.6s linear infinite;
+}
+
+@keyframes flow {
+  to {
+    -webkit-mask-position: 3rem 0;
+    mask-position: 3rem 0;
+  }
+}
+
+.content {
+  container: main / inline-size;
+  min-inline-size: 0;
+}
+
+.banner {
+  padding: var(--s3) var(--s4) 0;
+}
+
+.screen {
+  display: grid;
+  align-content: start;
+  gap: var(--s5);
+  padding: var(--s5) var(--s4) var(--s7);
+}
+
+.screen > * {
+  min-inline-size: 0;
+}
+
+.head {
+  display: grid;
+  gap: var(--s2);
+}
+
+.head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+
+.head-row h1 {
+  flex: 1 1 auto;
+}
+
+.intro {
+  max-inline-size: var(--readable);
+  color: var(--muted);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  justify-self: start;
+  min-block-size: 2rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.stopped {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--s4);
+  max-inline-size: 36rem;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  margin-inline: auto;
+  padding: var(--s5) var(--s4);
+  text-align: center;
+}
+
+.stopped .drawing {
+  inline-size: 12rem;
+}
+
+.stopped .note {
+  text-align: start;
+}
+
+@container window (min-width: 43rem) {
+  .app {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+  }
+
+  .topbar {
+    display: none;
+  }
+
+  .side,
+  .app[data-menu='open'] .side {
+    position: sticky;
+    inset-block-start: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    block-size: 100vh;
+    block-size: 100dvh;
+    min-block-size: 0;
+  }
+
+  .side .brand {
+    display: flex;
+    padding-block: var(--s4) var(--s1);
+    padding-inline: var(--s5) var(--s4);
+  }
+
+  .app[data-menu='open'] .content {
+    display: block;
+  }
+
+  .screen {
+    padding: var(--s5) var(--s5) var(--s7);
+  }
+
+  .banner {
+    padding-inline: var(--s5);
+  }
+}
+
+@container window (min-width: 62rem) {
+  .app {
+    grid-template-columns: 16.5rem minmax(0, 1fr);
+  }
+
+  .screen {
+    padding: var(--s6) var(--s6) var(--s7);
+  }
+
+  .banner {
+    padding: var(--s5) var(--s6) 0;
+  }
+}
+
+/* A low window still shows the whole list of screens. */
+@media (max-height: 36rem) {
+  .side nav {
+    padding-block: var(--s1);
+  }
+
+  .side nav a {
+    min-block-size: 2.125rem;
+  }
+
+  .side li.apart {
+    margin-block-start: var(--s2);
+    padding-block-start: var(--s2);
+  }
+
+  .water {
+    margin-block-start: var(--s3);
+  }
+}
+
+.screen.narrow > * {
+  max-inline-size: 56rem;
+}
+
+/* ---- a list with a reading pane ---- */
+
+.split-list,
+.split-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  min-inline-size: 0;
+}
+
+.has-split:not([data-open]) .split-detail,
+.has-split[data-open] .split-list {
+  display: none;
+}
+
+.detail {
+  display: grid;
+  gap: var(--s4);
+  min-inline-size: 0;
+}
+
+.detail > * {
+  min-inline-size: 0;
+}
+
+.detail-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  color: var(--muted);
+}
+
+.detail section {
+  display: grid;
+  gap: var(--s2);
+}
+
+.detail-empty {
+  display: none;
+}
+
+/* When only one thing can be seen, its title is enough. The title of the screen stays for screen readers. */
+@container window (max-width: 70.49rem) {
+  .has-split[data-open] {
+    gap: 0;
+  }
+
+  .has-split[data-open] > .head {
+    position: absolute;
+    overflow: hidden;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+
+  .has-split[data-open] > .head .button {
+    display: none;
+  }
+}
+
+/* The side, and room for a list and a page beside each other */
+@container window (min-width: 70.5rem) {
+  /* Both parts scroll for themselves, like in other desktop apps. */
+  .content.is-split {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    block-size: 100vh;
+    block-size: 100dvh;
+  }
+
+  .content.is-split > .screen {
+    display: flex;
+    flex-direction: column;
+    grid-row: 2;
+    min-block-size: 0;
+    padding-block-end: 0;
+  }
+
+  .has-split > .nothing {
+    overflow-y: auto;
+  }
+
+  .split {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
+    gap: var(--s5);
+    min-block-size: 0;
+  }
+
+  /* What is shown beside the list is marked in it. */
+  .row.is-open {
+    background: var(--action-soft);
+  }
+
+  .row.is-open::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    border-inline-start: 0.25rem solid var(--action);
+    content: '';
+  }
+
+  .has-split:not([data-open]) .split-detail,
+  .has-split[data-open] .split-list,
+  .split-list,
+  .split-detail {
+    display: grid;
+    overflow-y: auto;
+    padding-block-end: var(--s6);
+    scrollbar-gutter: stable;
+  }
+
+  .split-list > *,
+  .split-detail > * {
+    min-inline-size: 0;
+  }
+
+  .split-detail .back:not(.always) {
+    display: none;
+  }
+
+  .split-detail > .detail {
+    padding: var(--s5);
+    border: 1px solid var(--line);
+    border-radius: var(--round-l);
+    background: var(--surface);
+  }
+
+  .detail-empty {
+    display: grid;
+    place-content: center;
+    min-block-size: 14rem;
+    border: 1px dashed var(--line);
+    border-radius: var(--round-l);
+    color: var(--muted);
+  }
+}

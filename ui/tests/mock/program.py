@@ -1,0 +1,1010 @@
+"""A pretend Mytopus program: it answers like the real one, but everything lives in memory and is invented.
+
+It keeps to docs/app-api.md strictly. A request that is not in the contract is refused and written to `complaints`,
+and the tests fail when that list is not empty.
+"""
+
+import base64
+import difflib
+import hashlib
+import random
+import threading
+import time
+
+from .contract import ERROR_CODES, METHODS, check_answer, check_request
+
+MINUTE = 60_000
+HOUR = 60 * MINUTE
+DAY = 24 * HOUR
+KEY_START = "-".join(["AGE", "SECRET", "KEY", "PQ", "1"])
+KEY_LETTERS = "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L"
+CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+EVERYTHING = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+NOTHING = dict.fromkeys(EVERYTHING, False)
+
+
+class Problem(Exception):
+    """An error as the contract describes it."""
+
+    def __init__(self, code, message, hint=None):
+        super().__init__(message)
+        assert code in ERROR_CODES, code
+        self.body = {"code": code, "message": message, "hint": hint}
+
+
+def person(computer="Laptop"):
+    return {"who": "person", "agent": None, "agent_name": None, "session": None, "computer": computer}
+
+
+def agent(agent_id, name, session=None, computer="Laptop", who="agent"):
+    return {"who": who, "agent": agent_id, "agent_name": name, "session": session, "computer": computer}
+
+
+def changed_lines(old, new):
+    """The lines of a Diff: what is the same is left out, except for three lines around every change."""
+    a, b = old.split("\n") if old else [], new.split("\n") if new else []
+    if not a:
+        return [{"t": "+", "s": line} for line in b]
+    if not b:
+        return [{"t": "-", "s": line} for line in a]
+    out = []
+    for group in difflib.SequenceMatcher(None, a, b).get_grouped_opcodes(3):
+        if group[0][1] > 0:
+            out.append({"t": "…", "s": ""})
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                out += [{"t": " ", "s": line} for line in a[i1:i2]]
+            else:
+                out += [{"t": "-", "s": line} for line in a[i1:i2]]
+                out += [{"t": "+", "s": line} for line in b[j1:j2]]
+        last = group[-1][2]
+    if out and last < len(a):
+        out.append({"t": "…", "s": ""})
+    return out
+
+
+def pretend_qr(text):
+    """A picture that looks like a QR code. The real program draws a real one."""
+    size = 33
+    dice = random.Random(text)
+    dark = {(x, y) for x in range(size) for y in range(size) if dice.random() < 0.48}
+    for left, top in ((0, 0), (size - 7, 0), (0, size - 7)):
+        for x in range(-1, 8):
+            for y in range(-1, 8):
+                spot = (left + x, top + y)
+                ring = max(abs(x - 3), abs(y - 3))
+                dark.discard(spot)
+                if ring in (0, 1, 3) and 0 <= spot[0] < size and 0 <= spot[1] < size:
+                    dark.add(spot)
+    path = "".join(f"M{x + 2} {y + 2}h1v1h-1z" for x, y in sorted(dark))
+    side = size + 4
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}" shape-rendering="crispEdges">'
+        f'<path fill="#fff" d="M0 0h{side}v{side}H0z"/><path d="{path}"/></svg>'
+    )
+
+
+class Program:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.dice = random.Random()
+        self.token = base64.urlsafe_b64encode(self.dice.randbytes(24)).decode().rstrip("=")
+        self.calls = []  # every request: (method, params)
+        self.complaints = []  # what was not as in the contract
+        self.errors = {}  # method: list of problems, one is used up by each call
+        self.always = {}  # method: problem for every call
+        self.slow = {}  # method: seconds
+        self.count = 0
+
+        self.version = "0.1.0"
+        self.os = "windows"
+        self.phase = "ready"
+        self.revision = 1
+        self.computer = {"id": "computer-1", "name": "Laptop"}
+        self.kit_saved = True
+        self.before_setup = {name for name in METHODS if name == "state" or name == "copy.check" or name.startswith(("setup.", "settings."))}
+        self.notices = []
+        self.brain_folder = "C:\\Users\\sam\\Mytopus"
+        self.data_folder = "C:\\Users\\sam\\.mytopus"
+        self.keychain = "system"
+        self.settings = {"theme": "system", "language": "en", "approve_on_each_computer": False}
+
+        self.items = {}
+        self.log = []
+        self.areas = [self.new_area("personal", "Personal", all_agents=True, built_in=True)]
+        self.agents = []
+        self.connect_notes = []
+        self.secrets = []  # name, tools, value or None
+        self.known = {}  # agent id: what the agent already knows
+        self.chats = {}
+        self.warnings = []
+        self.computers = [
+            {"id": "computer-1", "name": "Laptop", "this": True, "added": self.ago(90 * DAY), "last_seen": self.ago(0), "removed": False}
+        ]
+        self.key = self.new_key()
+        self.next_key = None
+
+        self.place = None
+        self.place_label = None
+        self.copied = None
+        self.copy_busy_until = 0
+        self.copy_problem = None
+        self.suggestions = []
+        self.brains = {}  # folder or address: "same" or "other"
+
+        self.join_answers = ["waiting", "ready"]
+        self.add_answers = [("waiting", None), ("asking", "New laptop")]
+        self.add_until = 0
+        self.still_seen = []
+        self.stamp = 0
+
+    # ---- helpers for the invented data ----
+
+    @staticmethod
+    def now():
+        return int(time.time() * 1000)
+
+    def ago(self, span):
+        return self.now() - int(span)
+
+    def new_id(self, name):
+        self.count += 1
+        return f"{name}-{self.count}"
+
+    @staticmethod
+    def new_other(agent_id, name, last_used=None):
+        """An agent whose files Mytopus does not know. The person connected it by hand."""
+        return {
+            "id": agent_id,
+            "name": name,
+            "installed": True,
+            "connected": True,
+            "options": None,
+            "last_used": last_used,
+            "outdated": False,
+            "notes": [],
+            "problem": None,
+            "changes": [],
+        }
+
+    def new_key(self):
+        return KEY_START + "".join(self.dice.choice(KEY_LETTERS) for _ in range(58))
+
+    @staticmethod
+    def new_area(area_id, title, all_agents=False, agents=(), chats="nothing", folders=(), built_in=False):
+        return {
+            "id": area_id,
+            "title": title,
+            "all_agents": all_agents,
+            "agents": list(agents),
+            "chats": chats,
+            "folders": list(folders),
+            "built_in": built_in,
+        }
+
+    def add(self, kind, area, title, text, by=None, at=None, tags=(), files=(), fields=None, waiting=False, reasons=(), logged=True):
+        """A new item. Returns its id."""
+        item_id = self.new_id("item")
+        self.items[item_id] = {"kind": kind, "fields": dict(fields or {}), "versions": [], "current": None, "choice": []}
+        self.put(item_id, by or person(), at, "created", waiting, reasons, logged, title=title, text=text, area=area, tags=list(tags), files=[dict(f) for f in files])
+        return item_id
+
+    def put(self, item_id, by, at=None, what="changed", waiting=False, reasons=(), logged=True, **content):
+        """A new version of an item. Returns the id of the version."""
+        item = self.items[item_id]
+        before = self.shown(item) if item["versions"] else {}
+        version = {
+            "title": "",
+            "text": "",
+            "area": "personal",
+            "tags": [],
+            "files": [],
+            **{name: before[name] for name in ("title", "text", "area", "tags", "files") if name in before},
+            **content,
+            "version": self.new_id("version"),
+            "at": self.now() if at is None else at,
+            "by": by,
+            "what": what,
+            "waiting": waiting,
+            "rejected": False,
+            "reasons": list(reasons),
+            "undone": False,
+            "before": item["current"],
+        }
+        item["versions"].append(version)
+        if not waiting:
+            item["current"] = version["version"]
+            if logged:
+                self.log.append((version["at"], item_id, version["version"]))
+        self.revision += 1
+        return version["version"]
+
+    def add_chat(self, agent_id, name, title, messages, area="personal", folder=None, started=None, only_summary=False, computer="Laptop", has_times=True):
+        chat_id = self.new_id("chat")
+        started = self.ago(2 * HOUR) if started is None else started
+        lines = []
+        for i, message in enumerate(messages):
+            role, text, *tool = message
+            lines.append({"role": role, "text": text, "at": started + i * 40_000 if has_times else None, "tool": tool[0] if tool else None})
+        self.chats[chat_id] = {
+            "id": chat_id,
+            "agent": agent_id,
+            "agent_name": name,
+            "title": title,
+            "area": area,
+            "folder": folder,
+            "started": started if has_times else None,
+            "ended": started + len(lines) * 40_000 if has_times else None,
+            "only_summary": only_summary,
+            "computer": computer,
+            "lines": lines,
+        }
+        return chat_id
+
+    # ---- the one function that the screens use ----
+
+    def call(self, method, params):
+        time.sleep(self.slow.get(method, 0))
+        with self.lock:
+            self.calls.append((method, params))
+            wrong = check_request(method, params)
+            if wrong:
+                self.complaints += wrong
+                raise Problem("invalid", "The request makes no sense.")
+            if self.errors.get(method):
+                raise self.errors[method].pop(0)
+            if method in self.always:
+                raise self.always[method]
+            if self.phase != "ready" and method not in self.before_setup:
+                raise Problem("not_ready", "Nothing is set up yet.", "Set up Mytopus first.")
+            answer = getattr(self, "do_" + method.replace(".", "_"))(**params)
+            answer = {} if answer is None else answer
+            self.complaints += [f"answer: {d}" for d in check_answer(method, answer)]
+            return answer
+
+    def called(self, method):
+        """The requests for one method, for the tests."""
+        with self.lock:
+            return [params for name, params in self.calls if name == method]
+
+    # ---- start ----
+
+    def do_state(self):
+        busy = self.now() < self.copy_busy_until
+        return {
+            "version": self.version,
+            "os": self.os,
+            "phase": self.phase,
+            "revision": self.revision,
+            "computer": self.computer if self.phase == "ready" else None,
+            "waiting": len(self.waiting_versions()) + len(self.choices()),
+            "kit_saved": self.kit_saved,
+            "copy": {
+                "on": self.place is not None,
+                "label": self.place_label,
+                "last": None if self.place is None else self.copied,
+                "busy": busy,
+                "problem": self.copy_problem,
+            },
+            "notices": self.notices,
+        }
+
+    def do_setup_look(self):
+        return {
+            "computer_name": "Sam's laptop",
+            "brain_folder": self.brain_folder,
+            "keychain": self.keychain,
+            "agents": [{"id": a["id"], "name": a["name"], "installed": a["installed"]} for a in self.agents],
+            "places": self.suggestions,
+        }
+
+    def start(self, computer_name):
+        if not computer_name.strip():
+            raise Problem("invalid", "The computer needs a name.", "Type a name, for example Laptop.")
+        self.phase = "ready"
+        self.revision += 1
+        self.computer = {"id": "computer-1", "name": computer_name}
+        self.computers[0]["name"] = computer_name
+
+    def do_setup_create(self, computer_name):
+        self.start(computer_name)
+        self.kit_saved = False
+        self.next_key = self.key
+        return {"kit": self.kit(self.key)}
+
+    def do_setup_recover(self, key, place, computer_name, secret=None):
+        self.need_brain(place, secret)
+        if "".join(key.split()).upper() != self.key:
+            raise Problem("wrong", "This isn't the recovery key of this brain.", "Compare every group with your kit.")
+        self.start(computer_name)
+        self.use_place(place)
+
+    def do_setup_join_start(self, code, place, computer_name, secret=None):
+        letters = "".join(c for c in code.upper() if c.isalnum())
+        if len(letters) != 25:
+            raise Problem("wrong", "This code isn't complete.", "A code has 25 letters and digits.")
+        self.need_brain(place, secret)
+        self.joining = (computer_name, place)
+        self.join_left = list(self.join_answers)
+
+    def do_setup_join_status(self):
+        state = self.join_left.pop(0) if len(self.join_left) > 1 else self.join_left[0]
+        if state == "ready":
+            self.start(self.joining[0])
+            self.use_place(self.joining[1])
+        return {"state": state}
+
+    # ---- memory ----
+
+    def version_of(self, item, version):
+        for candidate in item["versions"]:
+            if candidate["version"] == version:
+                return candidate
+        raise Problem("not_found", "This version doesn't exist any more.")
+
+    def shown(self, item):
+        """The version that a person sees: the current one, or the waiting one of a new item."""
+        return self.version_of(item, item["current"]) if item["current"] else item["versions"][-1]
+
+    def find(self, item_id):
+        if item_id not in self.items:
+            raise Problem("not_found", "This doesn't exist any more.", "It may have been erased on another computer.")
+        return self.items[item_id]
+
+    def view(self, item_id):
+        item = self.items[item_id]
+        now = self.shown(item)
+        return {
+            "id": item_id,
+            "kind": item["kind"],
+            "area": now["area"],
+            "title": now["title"],
+            "preview": now["text"][:200],
+            "tags": now["tags"],
+            "at": now["at"],
+            "by": now["by"],
+            "waiting": any(v["waiting"] for v in item["versions"]),
+            "conflict": bool(item["choice"]),
+            "deleted": now["what"] == "deleted",
+        }
+
+    def do_items_list(self, area=None, kind=None, query=None, deleted=False, offset=0, limit=50):
+        words = (query or "").casefold().split()
+        found = []
+        for item_id, item in self.items.items():
+            now = self.shown(item)
+            if item["kind"] == "area":
+                continue
+            if (now["what"] == "deleted") != deleted or (area and now["area"] != area) or (kind and item["kind"] != kind):
+                continue
+            text = f"{now['title']} {now['text']} {' '.join(now['tags'])}".casefold()
+            if all(word in text for word in words):
+                found.append((now["at"], item_id))
+        found.sort(key=lambda entry: entry[0], reverse=True)
+        limit = min(limit, 200)
+        return {"items": [self.view(item_id) for _, item_id in found[offset : offset + limit]], "total": len(found)}
+
+    def do_items_get(self, id):
+        item = self.find(id)
+        now = self.shown(item)
+        return {
+            "item": self.view(id),
+            "text": now["text"],
+            "files": [
+                {"path": f["path"], "size": f.get("size", len((f["text"] or "").encode())), "text": f["text"]} for f in now["files"]
+            ],
+            "fields": item["fields"],
+            "heads": item["choice"] or [now["version"]],
+            "versions": [
+                {
+                    "version": v["version"],
+                    "at": v["at"],
+                    "by": v["by"],
+                    "what": v["what"],
+                    "current": v["version"] == item["current"],
+                    "waiting": v["waiting"],
+                    "rejected": v["rejected"],
+                }
+                for v in reversed(item["versions"])
+            ],
+        }
+
+    def diff_of(self, item, version):
+        before = self.version_of(item, version["before"]) if version["before"] else {"text": "", "files": []}
+        main = "SKILL.md" if item["kind"] == "skill" else None
+        out = []
+        lines = changed_lines(before["text"], version["text"])
+        if lines or not version["files"]:
+            out.append({"file": main, "lines": lines})
+        old = {f["path"]: f["text"] or "" for f in before["files"]}
+        for file in version["files"]:
+            if old.get(file["path"]) != file["text"] and file["text"] is not None:
+                out.append({"file": file["path"], "lines": changed_lines(old.get(file["path"], ""), file["text"])})
+        return out
+
+    def do_items_version(self, id, version):
+        item = self.find(id)
+        found = self.version_of(item, version)
+        return {"title": found["title"], "text": found["text"], "diff": self.diff_of(item, found)}
+
+    def do_items_save(self, kind, area, title, text, id=None, tags=None, files=None, heads=None, even_if_secret=False):
+        if not title.strip():
+            raise Problem("invalid", "The title is empty.", "Write a short title.")
+        if "password:" in text and not even_if_secret:
+            raise Problem(
+                "secret",
+                "This text looks like it has a password in it.",
+                "Agents can read what is saved here. Keep passwords in a password manager instead.",
+            )
+        content = {"title": title, "text": text, "area": area}
+        if tags is not None:
+            content["tags"] = tags
+        if id is None:
+            return {"id": self.add(kind, area, title, text, person(), tags=tags or (), files=files or ())}
+        item = self.find(id)
+        if heads is not None and heads != (item["choice"] or [self.shown(item)["version"]]):
+            raise Problem("changed", "Somebody changed this while you were writing.", "Look at the new version, then decide.")
+        if files is not None:
+            kept = {f["path"]: f for f in self.shown(item)["files"]}
+            kept.update({f["path"]: f for f in files})
+            content["files"] = list(kept.values())
+        item["choice"] = []
+        self.put(id, person(), **content)
+        return {"id": id}
+
+    def do_items_delete(self, ids):
+        for item_id in ids:
+            self.find(item_id)
+            self.put(item_id, person(), what="deleted")
+
+    def do_items_restore(self, ids):
+        for item_id in ids:
+            self.find(item_id)
+            self.put(item_id, person(), what="changed")
+
+    def do_items_move(self, ids, area):
+        self.need_area(area)
+        for item_id in ids:
+            self.find(item_id)
+            self.put(item_id, person(), area=area)
+
+    def do_items_erase(self, id):
+        self.find(id)
+        del self.items[id]
+        self.log = [entry for entry in self.log if entry[1] != id]
+        self.revision += 1
+        return {"still_seen": self.still_seen}
+
+    # ---- waiting ----
+
+    def waiting_versions(self):
+        return [(item_id, v) for item_id, item in self.items.items() for v in item["versions"] if v["waiting"]]
+
+    def choices(self):
+        return [item_id for item_id, item in self.items.items() if item["choice"]]
+
+    def do_waiting_list(self):
+        items = []
+        for item_id, version in self.waiting_versions():
+            item = self.items[item_id]
+            items.append(
+                {
+                    "id": item_id,
+                    "version": version["version"],
+                    "kind": item["kind"],
+                    "area": version["area"],
+                    "title": version["title"],
+                    "by": version["by"],
+                    "at": version["at"],
+                    "is_new": item["current"] is None,
+                    "reasons": version["reasons"],
+                    "text": version["text"],
+                    "diff": self.diff_of(item, version),
+                }
+            )
+        choices = []
+        for item_id in self.choices():
+            item = self.items[item_id]
+            versions = [self.version_of(item, v) for v in item["choice"]]
+            choices.append(
+                {
+                    "id": item_id,
+                    "kind": item["kind"],
+                    "area": versions[-1]["area"],
+                    "title": versions[-1]["title"],
+                    "versions": [
+                        {"version": v["version"], "by": v["by"], "at": v["at"], "text": v["text"], "diff": self.diff_of(item, v)}
+                        for v in versions
+                    ],
+                }
+            )
+        return {"items": items, "choices": choices}
+
+    def waiting_version(self, item_id, version):
+        found = self.version_of(self.find(item_id), version)
+        if not found["waiting"]:
+            raise Problem("changed", "This was already decided.", "Maybe you said yes or no on another computer.")
+        return found
+
+    def do_waiting_approve(self, id, version, text=None):
+        found = self.waiting_version(id, version)
+        found["waiting"] = False
+        self.items[id]["current"] = found["version"]
+        self.log.append((self.now(), id, found["version"]))
+        if text is not None:
+            self.put(id, person(), text=text)
+        self.revision += 1
+
+    def do_waiting_reject(self, id, version):
+        found = self.waiting_version(id, version)
+        found["waiting"], found["rejected"] = False, True
+        self.revision += 1
+
+    def do_waiting_choose(self, id, version=None, text=None):
+        item = self.find(id)
+        if not item["choice"]:
+            raise Problem("changed", "This was already decided.")
+        if (version is None) == (text is None):
+            raise Problem("invalid", "Choose one version or write a text.")
+        wanted = self.version_of(item, version)["text"] if version else text
+        item["choice"] = []
+        self.put(id, person(), text=wanted)
+
+    # ---- what happened ----
+
+    def do_activity_list(self, before=None, limit=20):
+        entries = [e for e in sorted(self.log, key=lambda e: e[0], reverse=True) if before is None or e[0] < before]
+        groups = []
+        for at, item_id, version_id in entries:
+            item = self.items[item_id]
+            version = self.version_of(item, version_id)
+            by = version["by"]
+            mark = (by["who"], by["agent"], by["session"], by["computer"])
+            if not groups or groups[-1][0] != mark:
+                if len(groups) == limit:
+                    break
+                groups.append((mark, {"key": f"{version_id}", "by": by, "from": at, "to": at, "changes": []}))
+            group = groups[-1][1]
+            group["from"] = at
+            group["changes"].append(
+                {
+                    "id": item_id,
+                    "version": version_id,
+                    "kind": item["kind"],
+                    "area": version["area"],
+                    "title": version["title"],
+                    "what": version["what"],
+                    "at": at,
+                    "can_undo": item["current"] == version_id and not version["undone"],
+                }
+            )
+        shown = sum(len(g["changes"]) for _, g in groups)
+        return {"groups": [g for _, g in groups], "more": shown < len(entries)}
+
+    def undo(self, item_id, version_id):
+        item = self.find(item_id)
+        version = self.version_of(item, version_id)
+        if item["current"] != version_id or version["undone"]:
+            raise Problem("changed", "This was changed again since then.", "Open it to see its history.")
+        version["undone"] = True
+        if version["before"]:
+            old = self.version_of(item, version["before"])
+            content = {name: old[name] for name in ("title", "text", "area", "tags", "files")}
+            self.put(item_id, person(), what="deleted" if old["what"] == "deleted" else "changed", **content)
+        else:
+            self.put(item_id, person(), what="deleted")
+
+    def do_activity_undo(self, id, version):
+        self.undo(id, version)
+
+    def do_activity_undo_chat(self, agent, session):
+        undone, left = 0, []
+        for _, item_id, version_id in list(self.log):
+            version = self.version_of(self.items[item_id], version_id)
+            by = version["by"]
+            if by["agent"] != agent or by["session"] != session or version["undone"]:
+                continue
+            try:
+                self.undo(item_id, version_id)
+                undone += 1
+            except Problem as problem:
+                left.append({"id": item_id, "title": version["title"], "why": problem.body["message"]})
+        return {"undone": undone, "left": left}
+
+    # ---- areas ----
+
+    def need_area(self, area_id):
+        for area in self.areas:
+            if area["id"] == area_id:
+                return area
+        raise Problem("not_found", "This area doesn't exist any more.")
+
+    def do_areas_list(self):
+        out = []
+        for area in self.areas:
+            counts = {}
+            for item in self.items.values():
+                now = self.shown(item)
+                if item["kind"] != "area" and now["area"] == area["id"] and now["what"] != "deleted":
+                    counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+            out.append({**area, "counts": counts})
+        return {"areas": out}
+
+    def do_areas_save(self, title, id=None, project=False, **rest):
+        if not title.strip():
+            raise Problem("invalid", "The area needs a name.")
+        if id is None:
+            area_id = ("projects/" if project else "") + "-".join(title.casefold().split())
+            if any(a["id"] == area_id for a in self.areas):
+                raise Problem("exists", "There is already an area with this name.", "Choose another name.")
+            area = self.new_area(area_id, title)
+            self.areas.append(area)
+        else:
+            area = self.need_area(id)
+        area.update({"title": title, **rest})
+        self.revision += 1
+        return {"id": area["id"]}
+
+    def do_areas_delete(self, id, move_to=None):
+        area = self.need_area(id)
+        if area["built_in"]:
+            raise Problem("not_allowed", "This area always stays.")
+        if move_to is not None:
+            self.need_area(move_to)
+        for item_id, item in list(self.items.items()):
+            if item["kind"] != "area" and self.shown(item)["area"] == id:
+                if move_to is None:
+                    self.put(item_id, person(), what="deleted")
+                else:
+                    self.put(item_id, person(), area=move_to)
+        self.areas.remove(area)
+        self.revision += 1
+
+    # ---- agents ----
+
+    def need_agent(self, agent_id):
+        for one in self.agents:
+            if one["id"] == agent_id:
+                return one
+        raise Problem("not_found", "Mytopus doesn't know this agent.")
+
+    def need_known(self, agent_id):
+        """An agent whose files Mytopus can change."""
+        one = self.need_agent(agent_id)
+        if one["connected"] and one["options"] is None:
+            raise Problem("not_allowed", "Mytopus doesn't know the files of this agent.")
+        return one
+
+    def do_agents_list(self):
+        return {"agents": [{k: v for k, v in a.items() if k != "changes"} for a in self.agents]}
+
+    def do_agents_other(self, name):
+        if not name.strip():
+            raise Problem("invalid", "The agent needs a name.")
+        if any(a["name"].casefold() == name.strip().casefold() for a in self.agents):
+            raise Problem("exists", "This agent is already in the list.", "Look for it above.")
+        agent_id = self.new_id("other")
+        self.agents.append(self.new_other(agent_id, name.strip()))
+        self.revision += 1
+        return {"id": agent_id, "text": '{\n  "mytopus": {\n    "command": "mytopus",\n    "args": ["serve", "--agent", "' + agent_id + '"]\n  }\n}'}
+
+    def do_agents_forget(self, id):
+        one = self.need_agent(id)
+        if one["options"] is not None or not one["connected"]:
+            raise Problem("not_allowed", "This agent can only be disconnected.")
+        self.agents.remove(one)
+        self.revision += 1
+
+    # ---- passwords of tool connections ----
+
+    def do_secrets_list(self):
+        return {"secrets": [{"name": s["name"], "tools": s["tools"], "saved": s["value"] is not None} for s in self.secrets]}
+
+    def need_secret(self, name):
+        for one in self.secrets:
+            if one["name"] == name:
+                return one
+        raise Problem("not_found", "No connection needs this any more.")
+
+    def do_secrets_set(self, name, value):
+        if not value:
+            raise Problem("invalid", "The password is empty.")
+        self.need_secret(name)["value"] = value
+        self.revision += 1
+
+    def do_secrets_delete(self, name):
+        self.need_secret(name)["value"] = None
+        self.revision += 1
+
+    def do_agents_preview(self, id, options=None, remove=False):
+        one = self.need_known(id)
+        options = options or EVERYTHING
+        has = one["options"] if one["connected"] else NOTHING
+        changes = []
+        for change in one["changes"]:
+            part = change["part"]
+            if remove or (has[part] and not options[part]):
+                lines = [{"t": {"+": "-"}.get(line["t"], line["t"]), "s": line["s"]} for line in change["lines"] if line["t"] != "-"]
+                what = "removed" if change["what"] == "new" else "changed"
+            elif options[part] and (not has[part] or one["outdated"]):
+                lines, what = change["lines"], change["what"]
+            else:
+                continue
+            changes.append({"path": change["path"], "why": change["why"], "what": what, "diff": [{"file": None, "lines": lines}]})
+        return {"changes": changes, "notes": one["notes"] if not remove else [], "stamp": self.stamp_for(id, remove)}
+
+    def stamp_for(self, agent_id, remove):
+        return hashlib.sha256(f"{agent_id} {remove} {self.stamp}".encode()).hexdigest()[:16]
+
+    def check_stamp(self, agent_id, remove, stamp):
+        if stamp != self.stamp_for(agent_id, remove):
+            raise Problem("changed", "The files of this agent changed in the meantime.", "Look at the changes again.")
+
+    def do_agents_connect(self, id, options, stamp):
+        self.check_stamp(id, False, stamp)
+        self.need_known(id).update({"connected": True, "options": options, "outdated": False, "problem": None})
+        self.revision += 1
+        return {"notes": self.connect_notes}
+
+    def do_agents_disconnect(self, id, stamp):
+        self.check_stamp(id, True, stamp)
+        self.need_known(id).update({"connected": False, "options": None})
+        self.revision += 1
+        return {"notes": []}
+
+    def do_agents_look(self, id):
+        self.need_agent(id)
+        return {"found": self.known.get(id, [])}
+
+    def do_agents_bring_in(self, id, area, keys):
+        one = self.need_agent(id)
+        self.need_area(area)
+        saved, skipped = 0, []
+        for found in self.known.get(id, []):
+            if found["key"] not in keys:
+                continue
+            if found["problem"] or found["known"]:
+                skipped.append({"title": found["title"], "why": found["problem"] or "It was already here."})
+                continue
+            self.add(found["kind"], area, found["title"], found["preview"], agent(id, one["name"], who="import"))
+            found["known"] = True
+            saved += 1
+        return {"saved": saved, "skipped": skipped}
+
+    # ---- tasks ----
+
+    def do_tasks_list(self, area=None):
+        tasks = []
+        for item_id, item in self.items.items():
+            now = self.shown(item)
+            if item["kind"] != "task" or now["what"] == "deleted" or (area and now["area"] != area):
+                continue
+            fields = item["fields"]
+            tasks.append(
+                {
+                    "id": item_id,
+                    "area": now["area"],
+                    "title": now["title"],
+                    "text": now["text"],
+                    "state": fields.get("state", "open"),
+                    "agent_name": fields.get("claimed-by"),
+                    "until": int(fields["claimed-until"]) if "claimed-until" in fields else None,
+                    "branch": fields.get("branch"),
+                    "files": fields["files"].split("\n") if fields.get("files") else [],
+                    "at": now["at"],
+                }
+            )
+        tasks.sort(key=lambda task: task["at"], reverse=True)
+        return {"tasks": tasks, "warnings": self.warnings}
+
+    def do_tasks_save(self, area, title, text, id=None):
+        return self.do_items_save("task", area, title, text, id=id)
+
+    def do_tasks_set(self, id, state):
+        item = self.find(id)
+        for name in ("claimed-by", "claimed-until"):
+            item["fields"].pop(name, None)
+        item["fields"]["state"] = state
+        self.put(id, person())
+
+    # ---- chats ----
+
+    def chat_view(self, chat, hit=None):
+        view = {name: value for name, value in chat.items() if name != "lines"}
+        return {**view, "messages": len(chat["lines"]), "hit": hit}
+
+    def do_chats_list(self, area=None, agent=None, query=None, offset=0, limit=50):
+        found = []
+        wanted = (query or "").casefold().strip()
+        for chat in sorted(self.chats.values(), key=lambda c: c["ended"] or 0, reverse=True):
+            if (area and chat["area"] != area) or (agent and chat["agent"] != agent):
+                continue
+            hit = None
+            if wanted:
+                for line in chat["lines"]:
+                    at = line["text"].casefold().find(wanted)
+                    if at >= 0:
+                        hit = line["text"][max(0, at - 40) : at + len(wanted) + 60]
+                        break
+                if hit is None and wanted not in chat["title"].casefold():
+                    continue
+            found.append(self.chat_view(chat, hit))
+        return {"chats": found[offset : offset + min(limit, 200)], "total": len(found)}
+
+    def need_chat(self, chat_id):
+        if chat_id not in self.chats:
+            raise Problem("not_found", "This chat doesn't exist any more.")
+        return self.chats[chat_id]
+
+    def do_chats_get(self, id, offset=0, limit=50):
+        chat = self.need_chat(id)
+        return {"chat": self.chat_view(chat), "messages": chat["lines"][offset : offset + min(limit, 200)], "total": len(chat["lines"])}
+
+    def do_chats_move(self, ids, area):
+        self.need_area(area)
+        for chat_id in ids:
+            self.need_chat(chat_id)["area"] = area
+        self.revision += 1
+
+    def do_chats_erase(self, id):
+        self.need_chat(id)
+        del self.chats[id]
+        self.revision += 1
+
+    def do_chats_continue(self, id):
+        chat = self.need_chat(id)
+        asked = next((line["text"] for line in chat["lines"] if line["role"] == "person"), "")
+        last = next((line["text"] for line in reversed(chat["lines"]) if line["role"] == "agent"), "")
+        return {
+            "text": f"Go on with the chat \"{chat['title']}\" that I had with {chat['agent_name']}.\n\n"
+            f"What I asked:\n{asked}\n\nWhere it stopped:\n{last}"
+        }
+
+    def do_chats_bring_in(self):
+        for number in range(1, 4):
+            self.add_chat("codex", "Codex", f"Older chat {number}", [("person", "Where did we stop?"), ("agent", "At the photos.")], started=self.ago(number * 30 * DAY))
+        self.revision += 1
+        return {"added": 3}
+
+    # ---- computers and recovery ----
+
+    def do_computers_list(self):
+        return {"computers": self.computers}
+
+    def do_computers_add_start(self):
+        if self.place is None:
+            raise Problem("no_copy", "There is no shared place for the copy yet.", "Your computers meet there.")
+        self.add_until = self.now() + 10 * MINUTE
+        self.add_left = list(self.add_answers)
+        letters = "".join(self.dice.choice(CODE_LETTERS) for _ in range(25))
+        code = "-".join(letters[i : i + 5] for i in range(0, 25, 5))
+        return {"code": code, "qr": pretend_qr(code), "until": self.add_until}
+
+    def do_computers_add_status(self):
+        state, name = self.add_left.pop(0) if len(self.add_left) > 1 else self.add_left[0]
+        return {"state": state, "name": name}
+
+    def do_computers_add_answer(self, yes):
+        name = self.add_left[0][1]
+        self.add_left = [("done" if yes else "expired", name)]
+        if yes:
+            self.computers.append(
+                {"id": self.new_id("computer"), "name": name, "this": False, "added": self.now(), "last_seen": self.now(), "removed": False}
+            )
+            self.revision += 1
+
+    def do_computers_remove(self, id):
+        for computer in self.computers:
+            if computer["id"] == id and not computer["this"]:
+                computer["removed"] = True
+                self.revision += 1
+                return
+        raise Problem("not_found", "This computer is not in your brain.")
+
+    def kit(self, key):
+        rest = key[len(KEY_START) :]
+        return {
+            "key": key,
+            "groups": [KEY_START] + [rest[i : i + 6] for i in range(0, len(rest), 6)],
+            "qr": pretend_qr(key),
+            "ask": "Type the last 6 letters",
+            "file_name": "Mytopus recovery kit.txt",
+            "file_text": f"Mytopus recovery kit\n\nKeep this in a safe place.\n\n{key}\n",
+        }
+
+    def do_recovery_new(self):
+        self.next_key = self.new_key()
+        return {"kit": self.kit(self.next_key)}
+
+    def do_recovery_confirm(self, typed):
+        if self.next_key is None:
+            raise Problem("not_ready", "There is no new kit.")
+        if "".join(typed.split()).upper() != self.next_key[-6:]:
+            raise Problem("wrong", "These aren't the last 6 letters.", "Look at the kit that you saved, not at the screen.")
+        self.key, self.next_key = self.next_key, None
+        self.kit_saved = True
+        self.revision += 1
+
+    def do_recovery_test(self, key):
+        return {"works": "".join(key.split()).upper() == self.key}
+
+    # ---- where the copy is kept ----
+
+    @staticmethod
+    def address(place):
+        return {"folder": "path", "webdav": "url", "s3": "bucket", "sftp": "host"}[place["type"]]
+
+    def problem_with(self, place, secret):
+        where = place[self.address(place)]
+        if place["type"] == "webdav" and where.startswith("http://") and not place["http_ok"]:
+            return Problem("not_allowed", "This address is not protected.", "Use an address that starts with https://.")
+        if "offline" in where:
+            return Problem("offline", "This place can't be reached right now.", "Check the internet connection, then try again.")
+        if "missing" in where:
+            return Problem("not_found", "This folder doesn't exist.", "Choose another folder.")
+        if place["type"] in ("webdav", "s3") and secret == "wrong":
+            return Problem("refused", "The server didn't accept the password.", "Type it again.")
+        return None
+
+    def do_copy_get(self):
+        return {"place": self.place, "suggestions": self.suggestions}
+
+    def do_copy_check(self, place, secret=None):
+        problem = self.problem_with(place, secret)
+        brain = self.brains.get(place[self.address(place)])
+        return {
+            "ok": problem is None,
+            "has_brain": problem is None and brain is not None,
+            "same_brain": problem is None and brain == "same",
+            "problem": problem.body if problem else None,
+        }
+
+    def need_brain(self, place, secret):
+        problem = self.problem_with(place, secret)
+        if problem:
+            raise problem
+        if place[self.address(place)] not in self.brains:
+            raise Problem("not_found", "There is no brain in this place.", "Choose the place that your other computer uses.")
+
+    def use_place(self, place):
+        self.place = place
+        labels = [s["label"] for s in self.suggestions if s["place"] == place]
+        self.place_label = labels[0] if labels else {"folder": "Folder", "webdav": "Server", "s3": "Server", "sftp": "Server"}[place["type"]]
+        self.copied = self.now()
+
+    def do_copy_set(self, place, secret=None):
+        if place is None:
+            self.place = self.place_label = self.copy_problem = None
+        else:
+            problem = self.problem_with(place, secret)
+            if problem:
+                raise problem
+            if self.brains.get(place[self.address(place)]) == "other":
+                raise Problem("other_brain", "There is a different brain in this place.", "Choose another folder.")
+            self.use_place(place)
+            self.copy_problem = None
+        self.revision += 1
+
+    def do_copy_now(self):
+        self.copy_busy_until = self.now() + 1200
+        self.copied = self.copy_busy_until
+        self.copy_problem = None
+
+    # ---- settings ----
+
+    def do_settings_get(self):
+        return {**self.settings, "brain_folder": self.brain_folder, "data_folder": self.data_folder}
+
+    def do_settings_set(self, **changes):
+        self.settings.update(changes)
+
+    def do_export(self, path):
+        if not path.strip():
+            raise Problem("invalid", "No folder was chosen.")
+        if "exists" in path:
+            raise Problem("exists", "There is already something in this folder.", "Choose an empty folder.")
+        return {"files": len(self.items)}
+
+    def do_open(self, what):
+        return None

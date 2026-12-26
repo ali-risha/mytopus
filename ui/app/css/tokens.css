@@ -1,0 +1,75 @@
+/* The measures and colours of the app. Everything else uses only these. The dark colours are in dark.css. */
+
+:root {
+  color-scheme: light;
+
+  /* Fonts of the system, nothing is loaded. */
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
+  --font-title: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, ui-monospace, 'SF Mono', Menlo, 'Noto Sans Mono', monospace;
+
+  /* Sizes of text */
+  --text-s: 0.8125rem;
+  --text: 0.9375rem;
+  --text-l: 1.0625rem;
+  --title-s: 1.0625rem;
+  --title: 1.25rem;
+  --title-l: 1.75rem;
+
+  /* Space */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+
+  --round-s: 0.375rem;
+  --round: 0.625rem;
+  --round-l: 1rem;
+  --control: 2.5rem;
+  --readable: 44rem;
+
+  /* Grounds: the page, the sky above the sea, sheets of paper, and what lies a little deeper */
+  --page: #f6f9f9;
+  --sky: #e3efef;
+  --surface: #ffffff;
+  --sunken: #eef4f4;
+  --here: #ffffff;
+
+  --ink: #152b30;
+  --muted: #465f64;
+  --line: #d2e0e0;
+  --field-line: #6b8589;
+
+  /* The sea */
+  --sea: #0f5257;
+  --on-sea: #f0f9f8;
+
+  /* What can be clicked */
+  --action: #0b6468;
+  --action-strong: #084c50;
+  --on-action: #ffffff;
+  --action-soft: #dcecec;
+  --focus: #0b6468;
+
+  /* The octopus, used with care */
+  --coral-strong: #b03622;
+  --on-coral: #ffffff;
+
+  --info-ground: #e3efef;
+  --ok: #14633f;
+  --ok-ground: #e2f3e9;
+  --warn: #7a4a00;
+  --warn-ground: #fcf1dc;
+  --problem: #9c2c1a;
+  --problem-ground: #fbe8e4;
+
+  --new-ground: #dff3e7;
+  --gone-ground: #fbe5e1;
+  --mark: #ffe39a;
+
+  --shadow: 0 0.5rem 1.75rem rgb(9 43 48 / 16%);
+  --veil: rgb(9 43 48 / 45%);
+}

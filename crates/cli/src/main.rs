@@ -4,6 +4,7 @@
 mod disconnect;
 mod hook;
 mod mcp;
+mod page;
 mod run_tool;
 mod status;
 mod ui;

@@ -10,8 +10,9 @@ use zeroize::Zeroizing;
 
 use crate::names;
 use crate::sigv4::{self, Request, Signer};
+use crate::trouble::{self, Outcome, Trouble};
 use crate::turns::Turns;
-use crate::web::{self, Address, Answer, Ask, Client, Outcome, Trouble};
+use crate::web::{self, Address, Answer, Ask, Client};
 use crate::xml::{self, Malformed};
 
 /// Lists come in pages of up to 1,000 files.
@@ -242,12 +243,12 @@ impl S3 {
         }
         let xml = answer.read("", MAX_PAGE).map_err(|trouble| {
             if matches!(trouble.error, RemoteError::TooLarge(_)) {
-                web::not_understood(self.host()).into()
+                trouble::not_understood(self.host()).into()
             } else {
                 trouble
             }
         })?;
-        Ok(read_page(&xml).map_err(|_| web::not_understood(self.host()))?)
+        Ok(read_page(&xml).map_err(|_| trouble::not_understood(self.host()))?)
     }
 
     /// Ask for a file. Nothing if there is no such file.
@@ -294,7 +295,7 @@ impl S3 {
             self.download(name, data.len() as u64)
                 .is_ok_and(|found| found == data)
         };
-        web::settle(step, holds)
+        trouble::settle(step, holds)
     }
 }
 
@@ -312,7 +313,7 @@ impl Remote for S3 {
         let mut files = Vec::new();
         let mut token = None;
         for _ in 0..MAX_PAGES {
-            let page = web::patiently(|| self.page(prefix, token.as_deref()))?;
+            let page = trouble::patiently(|| self.page(prefix, token.as_deref()))?;
             for (key, size) in page.files {
                 if let Some(name) = key.strip_prefix(&self.prefix)
                     && name.starts_with(prefix)
@@ -332,7 +333,7 @@ impl Remote for S3 {
             }
             // Without a way to go on, the list would look complete although it is not.
             if page.next.is_none() || page.next == token {
-                return Err(web::not_understood(self.host()));
+                return Err(trouble::not_understood(self.host()));
             }
             token = page.next;
         }
@@ -341,7 +342,7 @@ impl Remote for S3 {
 
     fn get(&self, name: &str, max: u64) -> Result<Vec<u8>, RemoteError> {
         check_name(name)?;
-        web::patiently(|| self.download(name, max))
+        trouble::patiently(|| self.download(name, max))
     }
 
     fn put_new(&self, name: &str, data: &[u8]) -> Result<(), RemoteError> {
@@ -350,7 +351,7 @@ impl Remote for S3 {
         let _turn = self.turns.wait(name);
         // Some servers ignore the condition "only if the name is free" without a word, so always
         // look first.
-        if web::patiently(|| Ok(self.find(name, 0)?.is_some()))? {
+        if trouble::patiently(|| Ok(self.find(name, 0)?.is_some()))? {
             return Err(taken());
         }
         let mut outcome = self.upload(name, data, true)?;
@@ -358,7 +359,7 @@ impl Remote for S3 {
             outcome = self.upload(name, data, false)?;
             // If two computers uploaded this name in the same moment, the later file has won,
             // and the other computer has to notice it.
-            match web::patiently(|| self.download(name, data.len() as u64)) {
+            match trouble::patiently(|| self.download(name, data.len() as u64)) {
                 Ok(found) if found == data => {}
                 Ok(_) | Err(RemoteError::TooLarge(_)) => outcome = Outcome::Taken,
                 Err(error) => return Err(error),
@@ -367,13 +368,13 @@ impl Remote for S3 {
         match outcome {
             Outcome::Done => Ok(()),
             Outcome::Taken => Err(taken()),
-            Outcome::Unsupported => Err(web::not_understood(self.host())),
+            Outcome::Unsupported => Err(trouble::not_understood(self.host())),
         }
     }
 
     fn delete(&self, name: &str) -> Result<(), RemoteError> {
         check_name(name)?;
-        web::patiently(|| {
+        trouble::patiently(|| {
             let answer = self.send("DELETE", &self.key(name), &[], &[], None, 0)?;
             if matches!(answer.status, 200 | 202 | 204) {
                 return Ok(());

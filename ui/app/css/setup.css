@@ -1,0 +1,223 @@
+/* The first start: the steps beside the sea, and the page of the open step. */
+
+.setup {
+  display: grid;
+  align-content: start;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+}
+
+.setup-side {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4) var(--s5);
+  background: var(--sky);
+}
+
+.setup-art {
+  display: none;
+}
+
+.setup-sea {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  block-size: 0.25rem;
+  background: var(--sea);
+}
+
+.setup-main {
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  inline-size: 100%;
+  max-inline-size: 42rem;
+  padding: var(--s5) var(--s4) var(--s7);
+}
+
+/* In a narrow window only the open step is named. */
+.steps li {
+  display: none;
+}
+
+.steps li[aria-current='step'] {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-weight: 600;
+}
+
+.step-sign {
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border: 1px solid var(--field-line);
+  border-radius: 50%;
+  font-size: var(--text-s);
+}
+
+.steps [aria-current='step'] .step-sign {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.ways {
+  display: grid;
+  gap: var(--s3);
+}
+
+.way {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s4);
+  inline-size: 100%;
+  padding: var(--s4) var(--s5);
+  border: 1px solid var(--field-line);
+  border-radius: var(--round-l);
+  background: var(--surface);
+  text-align: start;
+}
+
+.way:hover {
+  background: var(--action-soft);
+}
+
+.way strong {
+  display: block;
+  font-size: var(--text-l);
+}
+
+.way .icon {
+  color: var(--action);
+}
+
+.way-text {
+  color: var(--muted);
+}
+
+.way.main {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.way.main:hover {
+  background: var(--action-strong);
+}
+
+.way.main .icon,
+.way.main .way-text {
+  color: inherit;
+}
+
+/* Places to choose from look like cards. */
+.setup-main .choices > .tick,
+.settings form .choices > .tick {
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.setup-main .choices > .tick:has(> input:checked),
+.settings form .choices > .tick:has(> input:checked) {
+  border-color: var(--action);
+  box-shadow: inset 0 0 0 1px var(--action);
+}
+
+.server-fields {
+  display: grid;
+  gap: var(--s3);
+  padding-block-start: var(--s2);
+}
+
+.agent-rows,
+.then {
+  display: grid;
+  gap: var(--s3);
+}
+
+.agent-rows .tick-text > label,
+.connected {
+  font-size: var(--text-l);
+  font-weight: 600;
+}
+
+.then > li {
+  display: flex;
+  gap: var(--s4);
+}
+
+.then .icon {
+  color: var(--action);
+}
+
+.known {
+  display: grid;
+  gap: var(--s3);
+}
+
+@container window (min-width: 52rem) {
+  .setup {
+    grid-template-columns: 19rem minmax(0, 1fr);
+  }
+
+  .setup-side {
+    position: sticky;
+    inset-block-start: 0;
+    overflow: hidden;
+    flex-flow: column nowrap;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: var(--s6);
+    block-size: 100vh;
+    block-size: 100dvh;
+    padding: var(--s6);
+  }
+
+  .setup-main {
+    padding: var(--s7) var(--s7);
+    max-inline-size: 50rem;
+  }
+
+  .setup-sea {
+    block-size: 3.5rem;
+  }
+
+  .setup-art {
+    position: absolute;
+    inset-block-end: 1.5rem;
+    inset-inline-start: 3.25rem;
+    display: block;
+    inline-size: 12.5rem;
+  }
+
+  .steps {
+    display: grid;
+    gap: var(--s3);
+  }
+
+  .steps li {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    color: var(--muted);
+  }
+
+  .steps li[aria-current='step'] {
+    gap: var(--s3);
+    color: var(--ink);
+  }
+
+  .steps .is-done .step-sign {
+    border-color: var(--action);
+    color: var(--action);
+  }
+}

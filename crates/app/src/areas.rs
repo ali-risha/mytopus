@@ -160,6 +160,10 @@ impl Inner {
     }
 
     pub(crate) fn areas_delete(&self, request: DeleteRequest) -> Answer<()> {
+        if request.id == PERSONAL {
+            let message = "This area always exists. You can empty it, but not delete it.";
+            return Err(ApiError::new(Code::NotAllowed, message));
+        }
         let to = request.move_to.as_deref();
         self.change(|brain| {
             brain.store.delete_space(&Who::Person, &request.id, to)?;

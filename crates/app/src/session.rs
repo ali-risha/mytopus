@@ -22,6 +22,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
+use crate::agents::check_connected;
 use crate::areas::area_for;
 use crate::brief::fact_line;
 use crate::error::{Answer, ApiError, Code};
@@ -433,7 +434,10 @@ impl Session {
                         "title": text("For a skill or a tool: its name."),
                         "text": text("The rule, the content of SKILL.md, or for a tool its connection as JSON, such as \
                                       {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[]} or \
-                                      {\"type\":\"http\",\"url\":\"https://…\"}."),
+                                      {\"type\":\"http\",\"url\":\"https://…\"}, with \"env\" or \"headers\" if it \
+                                      needs any. Never write a login into it. Name it instead, such as \
+                                      \"env\":{\"API_KEY\":{\"secret\":\"<title>/API_KEY\"}}, and the person enters it \
+                                      in the app."),
                         "files": {
                             "type": "object",
                             "additionalProperties": {"type": "string"},
@@ -557,16 +561,8 @@ impl Session {
     /// Use the brain, if the person connected this agent.
     fn work<T>(&self, work: impl FnOnce(&mut Brain) -> Answer<T>) -> Answer<T> {
         let answer = self.app.brain(|brain| {
-            let config = &brain.config;
-            let is_connected = config.agents.contains_key(&self.agent)
-                || config.other_agents.contains_key(&self.agent);
-            if !is_connected {
-                return Err(ApiError::new(
-                    Code::NotAllowed,
-                    "This agent is not connected to Mytopus.",
-                )
-                .hint("The person can connect it in the Mytopus app."));
-            }
+            check_connected(&brain.config, &self.agent)?;
+
             // Whoever is still working keeps its tasks. If that fails, the request still counts.
             let _ = brain.store.renew_claims(&self.who);
             work(brain)

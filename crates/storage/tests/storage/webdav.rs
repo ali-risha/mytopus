@@ -1,5 +1,6 @@
 //! A web folder as the place of the copy, tested with a server inside the test program.
 
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 
 use mytopus_core::remote::{Remote, RemoteError};
@@ -500,12 +501,10 @@ fn a_web_page_is_not_a_web_folder() {
 
 #[test]
 fn nobody_there() {
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Nobody listens at the own port of a client, and no other test can take it.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let port = client.local_addr().unwrap().port();
     let remote = open_at(&format!("http://127.0.0.1:{port}/x"), &password());
     let error = check(&*remote).unwrap_err().to_string();
     assert!(error.contains("nothing answers"), "{error}");
