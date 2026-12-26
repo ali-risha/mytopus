@@ -264,10 +264,8 @@ impl Worker {
         if settled || self.broken.contains_key(&Part::Agents) {
             self.careful(Part::Agents, Self::agents);
         }
-        if settled {
-            if self.failed == 0 {
-                self.copy_at = now;
-            }
+        if settled && self.failed == 0 {
+            self.copy_at = now;
         }
         if copy || now >= self.copy_at {
             self.careful(Part::Copy, Self::copy);
