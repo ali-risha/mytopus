@@ -441,6 +441,8 @@ that new chats don't come in until Mytopus is updated, too.
 3. Open Mytopus on all your other computers soon, too, so that they hear of it.
 4. If your recovery kit was on the lost computer, [make a new one](#keep-your-recovery-kit-safe).
 5. Change the passwords of your tools.
+6. Could somebody have used it before you removed it? Then look at the first page and undo what isn't from you. Look at
+   the page **Chats**, too. Chats that came from this computer stay until you erase them.
 
 Your other computers have to hear of this. So if the place of your copy can't be reached, Mytopus removes nothing and
 tells you.

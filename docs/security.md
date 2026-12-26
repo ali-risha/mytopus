@@ -196,7 +196,8 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - **Removing a computer.** The change names the last changes of the removed one that still count. What it signs beyond
   them does not count, and neither does a computer that it adds there. The encrypted keys for it are deleted from the
   storage. The other computers have to hear of a removal, so it only works while the storage can be reached: Mytopus
-  gets everything new from there, signs the removal, and sends it at once. The same goes for a new kit.
+  gets everything new from there, signs the removal, and sends it at once. The same goes for a new kit. Saved chats are
+  not part of these changes. The ones that the removed computer had already sent stay until you erase them.
 - **If computers remove each other**, a removal by somebody who is out does not count, but it still *holds*: whoever it
   names stays out, too. It becomes void as soon as somebody decides against it who knows of it and is not out, or who
   has the recovery kit. Whoever is out can't make anything void, and can't let anybody in. So a thief who can write into
