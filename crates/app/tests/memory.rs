@@ -491,7 +491,7 @@ fn every_git_program_can_read_the_history() {
     let commits = log(&desk);
     let first = commits.lines().next().unwrap();
     assert!(
-        first.ends_with("adds the fact \"Bread\"") && !first.starts_with("You"),
+        first.contains("New fact: Bread (") && !first.starts_with("You"),
         "{first}"
     );
     desk.app.work_once();

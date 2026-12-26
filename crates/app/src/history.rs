@@ -84,12 +84,12 @@ fn describe(show: &Show, changes: &[Happened]) -> (String, String) {
     };
     let line = |change: &Happened| {
         let what = match change.what {
-            What::Created => "adds",
-            What::Changed => "changes",
-            What::Deleted => "deletes",
+            What::Created => "New",
+            What::Changed => "Changed",
+            What::Deleted => "Deleted",
         };
         let kind = kind_name(change.kind);
-        format!("{} {what} the {kind} \"{}\"", who(change), change.name)
+        format!("{what} {kind}: {} ({})", change.name, who(change))
     };
     let authors: BTreeSet<String> = changes.iter().map(who).collect();
     let author = match (authors.first(), authors.len()) {
@@ -101,13 +101,14 @@ fn describe(show: &Show, changes: &[Happened]) -> (String, String) {
         [] => "Changes from another computer".into(),
         [line] => line.clone(),
         lines => {
-            let first = lines.iter().take(MAX_LINES);
-            let list: Vec<String> = first.map(|line| format!("- {line}")).collect();
-            let more = lines.len().saturating_sub(MAX_LINES);
-            let more = (more > 0)
-                .then(|| format!("\n- and {more} more"))
-                .unwrap_or_default();
-            format!("{} changes\n\n{}{more}", lines.len(), list.join("\n"))
+            let mut text = format!("{} changes\n", lines.len());
+            for line in lines.iter().take(MAX_LINES) {
+                text += &format!("\n- {line}");
+            }
+            if lines.len() > MAX_LINES {
+                text += &format!("\n- and {} more", lines.len() - MAX_LINES);
+            }
+            text
         }
     };
     (author, message)
