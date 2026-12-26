@@ -235,6 +235,21 @@ impl Signed {
         Ok(op)
     }
 
+    /// Which device says that it wrote this change, and the number. Every format has these two, so
+    /// this also works for a change that needs a newer Mytopus. Does not check the signature.
+    pub fn author(&self) -> Option<(DeviceId, u64)> {
+        #[derive(Deserialize)]
+        struct Head {
+            dev: DeviceId,
+            seq: u64,
+        }
+        if self.op.len() > MAX_PAYLOAD {
+            return None;
+        }
+        let head: Head = serde_json::from_str(&self.op).ok()?;
+        Some((head.dev, head.seq))
+    }
+
     pub fn verify(&self, vault: &VaultId, key: &PublicKey) -> bool {
         key.verify(
             &message("mytopus/op/v1", vault.as_str(), &self.op),
@@ -368,6 +383,14 @@ mod tests {
         assert_eq!(read(r#"{"v":2,"anything":[]}"#), Err(OpError::Newer));
         assert_eq!(read(&"[".repeat(100_000)), Err(OpError::Malformed));
         let mut op = sample(SecretKey::generate().public().id());
+        let author = |op: String| {
+            let sig = String::new();
+            Signed { op, sig }.author()
+        };
+        let newer = format!(r#"{{"v":2,"seq":7,"new":[],"dev":"{}"}}"#, op.dev);
+        assert_eq!(author(newer), Some((op.dev.clone(), 7)));
+        assert_eq!(author(r#"{"v":2,"seq":7}"#.into()), None);
+        assert_eq!(author("[".repeat(100_000)), None);
         op.seq = 0;
         assert_eq!(
             read(&serde_json::to_string(&op).unwrap()),

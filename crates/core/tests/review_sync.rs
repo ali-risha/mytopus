@@ -3,12 +3,15 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use common::{Computer, Memory};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use mytopus_core::blobs::Blob;
 use mytopus_core::ids::random_bytes;
 use mytopus_core::items::{Draft, Who};
@@ -140,6 +143,103 @@ fn a_record_without_a_signature_does_not_stop_everything() {
     plant(&remote, &thief, vec![newer]);
     a.save("later");
     assert!(a.try_sync(&remote).is_ok());
+}
+
+/// The next change of a computer, in a format that only a newer Mytopus understands.
+fn newer_change(by: &Computer) -> Signed {
+    let store = &by.opened.store;
+    let number = store.heights().get(store.me()).unwrap_or(&0) + 1;
+    let op = format!(r#"{{"v":2,"dev":"{}","seq":{number}}}"#, store.me());
+    let message = ["mytopus/op/v1", store.vault().as_str(), &op].join("\0");
+    let sig = store.key().sign(message.as_bytes());
+    Signed { op, sig }
+}
+
+/// A storage whose files look so large that each one is read on its own.
+struct Large(Memory);
+
+impl Remote for Large {
+    fn describe(&self) -> String {
+        self.0.describe()
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        let mut files = self.0.list(prefix)?;
+        for file in &mut files {
+            file.size += 20 << 20;
+        }
+        Ok(files)
+    }
+
+    fn get(&self, name: &str, max: u64) -> Result<Vec<u8>, RemoteError> {
+        self.0.get(name, max)
+    }
+
+    fn put_new(&self, name: &str, data: &[u8]) -> Result<(), RemoteError> {
+        self.0.put_new(name, data)
+    }
+
+    fn delete(&self, name: &str) -> Result<(), RemoteError> {
+        self.0.delete(name)
+    }
+}
+
+/// Nobody can go on without the changes of a computer that has a newer Mytopus. A stolen computer
+/// can use that to stop the others, but only until they hear that it was removed, whatever they
+/// read first.
+#[test]
+fn a_removed_computer_can_not_demand_an_update() {
+    let mut storage = Large(Memory::default());
+    let (mut a, _) = Computer::first("A");
+    a.sync(&storage.0);
+    let mut b = a.invite(&storage.0, "B");
+    let thief = a.invite(&storage.0, "Thief");
+    let key = &thief.opened.ring;
+    let key = key.get(&thief.opened.store.genesis().key).unwrap();
+    let pack = Pack {
+        ops: vec![newer_change(&thief)],
+        ..Pack::default()
+    };
+    let pack = pack.seal(thief.opened.store.vault(), key).unwrap();
+    let first = format!("packs/{}.age", "0".repeat(32));
+    storage.0.files.get_mut().unwrap().insert(first, pack);
+    let mut try_sync = |storage: &Large| sync(&mut b.opened.store, &mut b.opened.ring, storage);
+    for _ in 0..2 {
+        assert!(matches!(try_sync(&storage), Err(SyncError::Newer)));
+    }
+    a.save("later");
+    setup::remove_computer(&mut a.opened.store, thief.opened.store.me()).unwrap();
+    a.sync(&storage.0);
+    assert!(try_sync(&storage).is_ok());
+    assert_eq!(b.texts(), a.texts());
+}
+
+/// The same with a pack that has a newer format.
+#[test]
+fn a_newer_pack_only_counts_with_a_key_that_no_removed_computer_has() {
+    let remote = Memory::default();
+    let (mut a, _, thief) = brain_and_thief(&remote);
+    let newer = |by: &Computer| {
+        let Opened { store, ring } = &by.opened;
+        let mut zip = GzEncoder::new(Vec::new(), Compression::default());
+        writeln!(zip, r#"{{"mytopus":2,"vault":"{}"}}"#, store.vault()).unwrap();
+        let key = ring.keys().find(|key| {
+            let is_first = *key.id() == store.genesis().key;
+            is_first == (store.me() == thief.opened.store.me())
+        });
+        key.unwrap().seal(&zip.finish().unwrap()).unwrap()
+    };
+    let (from_thief, from_a) = (newer(&thief), newer(&a));
+    let put = |name: &str, data| {
+        let name = format!("packs/{}.age", name.repeat(32));
+        remote.files.lock().unwrap().insert(name, data);
+    };
+    put("0", from_thief);
+    assert_eq!(a.sync(&remote).unreadable, 1);
+    put("1", from_a);
+    for _ in 0..2 {
+        assert!(matches!(a.try_sync(&remote), Err(SyncError::Newer)));
+    }
 }
 
 /// Somebody who knows no key at all puts a file into the storage that looks encrypted and names

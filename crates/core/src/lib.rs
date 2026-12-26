@@ -12,6 +12,7 @@ pub mod folder;
 pub mod guard;
 pub mod history;
 pub mod ids;
+mod intake;
 pub mod items;
 pub mod keychain;
 pub mod keys;

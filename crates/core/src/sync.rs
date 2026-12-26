@@ -129,6 +129,9 @@ struct Notes {
     /// Computers whose changes were not complete in the last run that read something.
     #[serde(default)]
     missing: BTreeSet<DeviceId>,
+    /// Only a newer Mytopus understands some of the changes that wait.
+    #[serde(default)]
+    is_newer: bool,
     /// Somebody uses a copy of this computer's files, and the changes of the copy came first. The
     /// ones that this computer made since then have the same numbers, so nobody can use them.
     /// Until it is set up again, it only reads. It must not even tidy up in the storage, because
@@ -379,6 +382,8 @@ struct Run<'a> {
     notes: Notes,
     /// Names of the wrapped keys in the storage, with their sizes.
     keys: BTreeMap<String, u64>,
+    /// Packs that only a newer Mytopus can read, and the keys that open them.
+    newer: Vec<(RemoteFile, KeyId)>,
     report: Report,
 }
 
@@ -400,6 +405,7 @@ impl<'a> Run<'a> {
             remote,
             notes,
             keys: BTreeMap::new(),
+            newer: Vec::new(),
             report: Report::default(),
         };
         let storage = run.find_storage(may_write)?;
@@ -609,15 +615,45 @@ impl<'a> Run<'a> {
             .collect();
         new.sort_by_key(|f| (claimed_size(f), f.name.clone()));
         self.report.missing = self.notes.missing.clone();
-        if !new.is_empty() {
+        if !new.is_empty() || self.notes.is_newer {
             let mut left = self.read_inbox()?;
+            if self.notes.is_newer {
+                // Perhaps Mytopus was updated since then.
+                left = self.take_in(Vec::new(), left)?;
+            }
             for batch in batches(&new) {
                 left = self.read_batch(batch, left)?;
             }
+            self.check_newer()?;
         } else if has_gone {
             self.save_notes()?;
         }
         self.fetch_missing(&listed)
+    }
+
+    /// Stop if an update is needed. This is only certain when everything was read: a computer that
+    /// was removed in the meantime can't stop the others, and neither can a pack with a key that
+    /// such a computer has.
+    fn check_newer(&mut self) -> Result<(), SyncError> {
+        let mut is_newer = self.notes.is_newer;
+        for (file, key) in std::mem::take(&mut self.newer) {
+            if self.is_clean(&key) {
+                is_newer = true;
+            } else {
+                self.note_bad(&file);
+                self.save_notes()?;
+            }
+        }
+        match is_newer {
+            true => Err(SyncError::Newer),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether only those have this vault key who belong to the brain now.
+    fn is_clean(&self, key: &KeyId) -> bool {
+        let mut known = self.ring.known(&self.store.state().membership);
+        known.any(|(known, epoch)| known.id() == key && epoch.is_clean)
     }
 
     /// Contents that changes point to and that are not here, or are damaged.
@@ -760,27 +796,25 @@ impl<'a> Run<'a> {
             Err(e) => return Err(e.into()),
         };
         let opened = open_with(self.ring.keys(), &data, MAX_SEALED);
-        let opened = opened.and_then(|(key, opened)| {
-            let pack = Pack::read(self.store.vault(), &opened)?;
-            Ok((key.id().clone(), pack))
+        let opened = opened.map(|(key, opened)| {
+            let pack = Pack::read(self.store.vault(), &opened);
+            (key.id().clone(), pack)
         });
         match opened {
-            Ok((key, pack)) => {
+            Ok((key, Ok(pack))) => {
                 let mut note = PackNote::of(&pack, key, data.len() as u64, file.size);
                 note.mine = self.last_note(&file.name).is_some_and(|last| last.mine);
-                Ok(Some(Fetched {
+                return Ok(Some(Fetched {
                     name: file.name.clone(),
                     data,
                     pack,
                     note,
-                }))
+                }));
             }
-            Err(PackError::Newer) => Err(SyncError::Newer),
-            Err(PackError::CantOpen | PackError::Damaged | PackError::OtherBrain) => {
-                self.note_bad(file);
-                Ok(None)
-            }
+            Ok((key, Err(PackError::Newer))) => self.newer.push((file.clone(), key)),
+            _ => self.note_bad(file),
         }
+        Ok(None)
     }
 
     /// What was known about a pack when it could be opened last.
@@ -799,21 +833,18 @@ impl<'a> Run<'a> {
         let mut read = Vec::new();
         for fetched in packs {
             let mut last: BTreeMap<DeviceId, u64> = BTreeMap::new();
-            for op in fetched.pack.ops.iter().filter_map(|s| s.read().ok()) {
-                let last = last.entry(op.dev).or_default();
-                *last = op.seq.max(*last);
+            for (device, number) in fetched.pack.ops.iter().filter_map(Signed::author) {
+                let last = last.entry(device).or_default();
+                *last = number.max(*last);
             }
             incoming.ops.extend(fetched.pack.ops);
             incoming.blobs.extend(fetched.pack.blobs);
             read.push((fetched.name, fetched.data, fetched.note, last));
         }
         let result = self.store.ingest(incoming)?;
-        if result.newer {
-            // Read everything again after the update.
-            return Err(SyncError::Newer);
-        }
         self.report.received += result.added;
         self.report.refused += result.refused;
+        self.notes.is_newer = result.newer;
         self.notes.is_twin |= result.forked.contains(self.store.me());
         self.report.forked.extend(result.forked);
         self.report.missing = result.missing.clone();
@@ -846,6 +877,7 @@ impl<'a> Run<'a> {
                 self.notes.packs.remove(&name);
             } else if let Some(note) = self.notes.packs.get_mut(&name) {
                 note.waiting = false;
+                note.cut.extend(result.cut.clone());
             }
         }
         self.save_notes()?;

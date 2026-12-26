@@ -17,9 +17,10 @@ use crate::blobs::{Blob, Blobs, read_new_lines};
 use crate::body::Body;
 use crate::files;
 use crate::ids::{DeviceId, Digest, OpId, VaultId};
-use crate::keys::{PublicKey, SecretKey};
+use crate::intake::{Intake, Taken};
+use crate::keys::SecretKey;
 use crate::op::{Action, FORMAT, Genesis, MAX_TIME, Op, OpError, Signed, SignedGenesis};
-use crate::state::{Contents, Entry, Logs, Membership, State, Trust};
+use crate::state::{Contents, Entry, Logs, State, Trust};
 
 const LOCK_WAIT: Duration = Duration::from_secs(20);
 
@@ -116,7 +117,7 @@ pub struct Ingested {
     /// Devices with two different changes under the same number. This happens when a computer's
     /// files were copied or restored from an old backup.
     pub forked: BTreeSet<DeviceId>,
-    /// Some changes need a newer Mytopus.
+    /// Only a newer Mytopus understands some of the changes that are left.
     pub newer: bool,
 }
 
@@ -487,128 +488,13 @@ impl Store {
     pub fn ingest(&mut self, incoming: Incoming) -> Result<Ingested, StoreError> {
         let _lock = lock(&self.dir.join("lock"), LOCK_WAIT)?;
         self.refresh()?;
-        let mut report = Ingested::default();
-
-        // Sort the changes by device and number, and leave out what is already known.
-        let mut open: BTreeMap<DeviceId, BTreeMap<u64, (Signed, Entry)>> = BTreeMap::new();
-        for signed in incoming.ops {
-            let op = match signed.read() {
-                Ok(op) => op,
-                Err(OpError::Newer) => {
-                    report.newer = true;
-                    continue;
-                }
-                Err(_) => {
-                    report.refused += 1;
-                    continue;
-                }
-            };
-            let id = signed.id();
-            let known = usize::try_from(op.seq - 1)
-                .ok()
-                .and_then(|i| self.logs.get(&op.dev)?.get(i));
-            match known {
-                Some(known) if known.id == id => {}
-                Some(_) => {
-                    // Only a real signature shows that the device made two different changes.
-                    let keys = self.known_keys([].into_iter());
-                    if keys
-                        .get(&op.dev)
-                        .is_some_and(|k| signed.verify(&self.vault, k))
-                    {
-                        report.forked.insert(op.dev);
-                    } else {
-                        report.refused += 1;
-                    }
-                }
-                None => {
-                    let entry = Entry { id, op };
-                    let device = open.entry(entry.op.dev.clone()).or_default();
-                    device.insert(entry.op.seq, (signed, entry));
-                }
-            }
-        }
-
-        let keys = self.known_keys(open.values().flat_map(|d| d.values().map(|(_, e)| e)));
-        let mut accepted: Vec<(Signed, Entry)> = Vec::new();
-        let mut logs = self.logs.clone();
-        let mut membership = self.state.membership.clone();
-        let limits = self.limits.clone();
-        let cut = |membership: &Membership, device: &DeviceId| {
-            let limit = limits.get(device).copied();
-            [membership.cut(device), limit].into_iter().flatten().min()
-        };
-        loop {
-            let mut progress = false;
-            for (device, changes) in &mut open {
-                while let Some(mut first) = changes.first_entry() {
-                    let (signed, entry) = first.get_mut();
-                    let log = logs.entry(device.clone()).or_default();
-                    let op = &entry.op;
-                    if op.seq != log.len() as u64 + 1 {
-                        break;
-                    }
-                    // The change that adds this device may still be on its way, and a removal can
-                    // turn out to be void. So neither is a reason to throw anything away here.
-                    let Some(key) = keys.get(device) else { break };
-                    if cut(&membership, device).is_some_and(|cut| op.seq > cut) {
-                        break;
-                    }
-                    let follows = op.prev.as_ref() == log.last().map(|e| &e.id);
-                    if !follows || !signed.verify(&self.vault, key) {
-                        // Nothing after a refused change can be right either.
-                        report.refused += changes.len();
-                        changes.clear();
-                        break;
-                    }
-                    let ready = op.seen.iter().all(|(other, seen)| {
-                        let have = logs.get(other).map_or(0, |l| l.len() as u64);
-                        have >= *seen || cut(&membership, other).is_some_and(|cut| have >= cut)
-                    });
-                    if !ready {
-                        break;
-                    }
-                    let (signed, entry) = first.remove();
-                    let changes_members = entry.op.action.is_membership();
-                    logs.entry(device.clone()).or_default().push(entry.clone());
-                    accepted.push((signed, entry));
-                    if changes_members {
-                        membership = Membership::compute(&self.genesis, &logs);
-                    }
-                    progress = true;
-                }
-            }
-            if !progress {
-                break;
-            }
-        }
-        let height = |device: &DeviceId| logs.get(device).map_or(0, |l| l.len() as u64);
-        let cut = |device: &DeviceId| cut(&membership, device);
-        let mut wanted_later = Vec::new();
-        for (device, mut changes) in open {
-            if let Some(cut) = cut(&device)
-                && !changes.split_off(&(cut + 1)).is_empty()
-            {
-                report.cut.insert(device.clone(), cut);
-            }
-            let Some((first, (_, entry))) = changes.first_key_value() else {
-                continue;
-            };
-            if *first != height(&device) + 1 || !keys.contains_key(&device) {
-                report.missing.insert(device.clone());
-            }
-            for (other, seen) in &entry.op.seen {
-                let have = height(other);
-                if have < *seen && cut(other).is_none_or(|cut| have < cut) {
-                    report.missing.insert(other.clone());
-                }
-            }
-            wanted_later.extend(bodies_of(changes.values().map(|(_, entry)| entry)));
-            let waiting = changes.into_values().map(|(signed, _)| signed);
-            report.left.ops.extend(waiting);
-        }
-
-        report.added = accepted.len();
+        let (logs, membership) = (self.logs.clone(), self.state.membership.clone());
+        let intake = Intake::new(&self.vault, &self.genesis, &self.limits, logs, membership);
+        let Taken {
+            accepted,
+            mut report,
+            wanted_later,
+        } = intake.take_in(incoming.ops, &self.signed);
         let mut blobs = incoming.blobs;
         blobs.retain(|digest, blob| blob.digest() == *digest);
         let new = accepted.iter().map(|(_, entry)| entry);
@@ -619,25 +505,6 @@ impl Store {
         report.left.blobs = later.into_iter().map(|b| (b.digest(), b)).collect();
         self.commit(useful, accepted)?;
         Ok(report)
-    }
-
-    /// Public keys of all devices, also of those that would only be added by `new` changes. The
-    /// id of a device is a hash of its key, so a wrong key can't get in here.
-    fn known_keys<'a>(
-        &'a self,
-        new: impl Iterator<Item = &'a Entry>,
-    ) -> HashMap<DeviceId, PublicKey> {
-        let first = [&self.genesis.device, &self.genesis.recovery].map(|k| (k.id(), k.clone()));
-        self.entries()
-            .chain(new)
-            .filter_map(|e| match &e.op.action {
-                Action::DeviceAdd { key, .. } | Action::RecoverySet { key, .. } => {
-                    Some((key.id(), key.clone()))
-                }
-                _ => None,
-            })
-            .chain(first)
-            .collect()
     }
 
     /// Take out the contents that are wanted, and the files that belong to them.
@@ -670,7 +537,9 @@ impl Contents for Store {
 }
 
 /// The contents that changes point to.
-fn bodies_of<'a>(changes: impl Iterator<Item = &'a Entry>) -> impl Iterator<Item = Digest> {
+pub(crate) fn bodies_of<'a>(
+    changes: impl Iterator<Item = &'a Entry>,
+) -> impl Iterator<Item = Digest> {
     changes.filter_map(|entry| match &entry.op.action {
         Action::Put { body, .. } => Some(body.clone()),
         _ => None,

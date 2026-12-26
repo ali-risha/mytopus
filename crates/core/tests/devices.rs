@@ -6,7 +6,7 @@ use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{DeviceId, ItemId, OpId};
 use mytopus_core::keys::{SecretKey, VaultKey};
-use mytopus_core::op::{Action, Kind, Signed, SignedGenesis, recovery_proof};
+use mytopus_core::op::{Action, Kind, Op, Signed, SignedGenesis, recovery_proof};
 use mytopus_core::store::{Incoming, Ingested, Store, StoreError};
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -601,6 +601,76 @@ fn forged_and_changed_records_are_refused() {
     assert_eq!(world.devices[1].text(&item).as_deref(), Some("real"));
 }
 
+/// Everybody can write copies of real changes with another text or signature, and as many as they
+/// like. They come together with the real ones, or before them.
+#[test]
+fn forged_copies_do_no_harm_to_the_real_changes() {
+    let mut world = World::new(3);
+    let mut items = Vec::new();
+    for _ in 0..3 {
+        let item = ItemId::random();
+        world.devices[0].put(&item, Kind::Fact, "real", false);
+        items.push(item);
+    }
+    let good = world.devices[0].everything();
+    let mut forged = Vec::new();
+    for signed in &good.ops {
+        // Another text has another id. Some of them come before the real one, and some after it.
+        forged.extend((1..6).map(|spaces| Signed {
+            op: format!("{}{}", signed.op, " ".repeat(spaces)),
+            sig: signed.sig.clone(),
+        }));
+        forged.push(Signed {
+            op: signed.op.clone(),
+            sig: "0".repeat(128),
+        });
+    }
+    // One that would have to wait for others that will never come.
+    let last = good.ops.iter().filter_map(|s| s.read().ok());
+    let last = last
+        .filter(|op| op.dev == world.id(0))
+        .max_by_key(|op| op.seq);
+    let last = last.unwrap();
+    let later = Op {
+        seq: last.seq + 7,
+        ..last
+    };
+    let sig = "0".repeat(128);
+    let op = serde_json::to_string(&later).unwrap();
+    forged.push(Signed { op, sig });
+
+    let together = [forged.clone(), good.ops.clone(), good.ops.clone()].concat();
+    let report = world.devices[1].store.ingest(Incoming {
+        ops: together,
+        blobs: good.blobs.clone(),
+    });
+    let expected = Ingested {
+        added: 3,
+        refused: forged.len(),
+        ..Ingested::default()
+    };
+    assert_eq!(report.unwrap(), expected);
+
+    let before = Incoming {
+        ops: forged,
+        blobs: HashMap::new(),
+    };
+    let report = world.devices[2].store.ingest(before).unwrap();
+    assert_eq!(
+        report,
+        Ingested {
+            added: 0,
+            ..expected
+        }
+    );
+    world.send(0, 2);
+    for item in &items {
+        for device in &world.devices {
+            assert_eq!(device.text(item).as_deref(), Some("real"));
+        }
+    }
+}
+
 #[test]
 fn missing_changes_are_noticed() {
     let mut world = World::new(3);
@@ -641,18 +711,20 @@ fn a_copied_computer_is_noticed() {
     world.devices[1].put(&item, Kind::Fact, "original", false);
     world.send(1, 0);
     let body = Body::default();
-    twin.write(|w| {
-        let body = w.add_body(&body)?;
-        w.add(Action::Put {
-            item: item.clone(),
-            kind: Kind::Fact,
-            parents: vec![],
-            body,
-            ok: false,
-            hold: false,
+    for _ in 0..3 {
+        twin.write(|w| {
+            let body = w.add_body(&body)?;
+            w.add(Action::Put {
+                item: item.clone(),
+                kind: Kind::Fact,
+                parents: vec![],
+                body,
+                ok: false,
+                hold: false,
+            })
         })
-    })
-    .unwrap();
+        .unwrap();
+    }
     let ops = twin.signed_after(twin.me(), 0).to_vec();
     let report = world.devices[0]
         .store
@@ -661,7 +733,12 @@ fn a_copied_computer_is_noticed() {
             blobs: HashMap::new(),
         })
         .unwrap();
-    assert_eq!(report.forked, BTreeSet::from([world.id(1)]));
+    // None of its changes will ever be of use, so nothing waits for them.
+    let expected = Ingested {
+        forked: BTreeSet::from([world.id(1)]),
+        ..Ingested::default()
+    };
+    assert_eq!(report, expected);
     assert_eq!(world.devices[0].text(&item).as_deref(), Some("original"));
 }
 
