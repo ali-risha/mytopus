@@ -6,6 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from mock.program import KEY_START, Problem
+from window import in_the_background
 
 
 @pytest.fixture
@@ -140,15 +141,16 @@ def test_without_a_place_for_the_copy(open_app):
     app.title("Settings")
 
 
-def test_the_program_says_that_there_is_no_place(computers):
+def test_the_program_says_that_there_is_no_place(open_app):
     """The same, but the page does not know it yet."""
-    computers.expects("computers.add_start")
-    computers.link("Add a computer").click()
-    computers.program.place = None
-    computers.click("Show the code")
-    computers.sees("There is no shared place for the copy yet.")
-    computers.link("Choose a place for a copy").click()
-    computers.title("Settings")
+    app = open_app(path="#/computers/add", prepare=in_the_background)
+    app.expects("computers.add_start")
+    expect(app.button("Show the code")).to_be_visible()
+    app.program.place = None
+    app.click("Show the code")
+    app.sees("There is no shared place for the copy yet.")
+    app.link("Choose a place for a copy").click()
+    app.title("Settings")
 
 
 # ---- the recovery kit ----
@@ -241,11 +243,13 @@ def test_a_kit_that_works(computers):
     key = computers.program.key
     computers.link("Test a recovery kit").click()
     computers.title("Test a recovery kit")
+    computers.has_focus("Recovery key")
+    expect(computers.field("Recovery key")).to_have_accessible_description(re.compile("^Test a recovery kit Find out whether a kit that you have still works."))
     computers.click("Test it")
     computers.sees("This is still empty.")
     computers.has_focus("Recovery key")
-    computers.field("Recovery key").fill(" ".join(computers.program.kit(key)["groups"]).lower())
-    computers.click("Test it")
+    computers.page.keyboard.type(" ".join(computers.program.kit(key)["groups"]).lower())
+    computers.press("Enter")
     computers.sees("This kit works.", "Put it back in its safe place.")
     assert computers.asked("recovery.test") == {"key": key}
     computers.is_nowhere(key)

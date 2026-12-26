@@ -23,8 +23,6 @@ def test_set_up(open_app):
     app = open_app("new")
     use(app, "Start new")
     app.title("What is this computer called?")
-    tab_to(app, "Name of this computer")
-    app.press("Control+a")
     app.page.keyboard.type("Kitchen")
     app.press("Enter")
 
@@ -36,8 +34,7 @@ def test_set_up(open_app):
 
     app.title("Your recovery kit")
     use(app, "I have saved it")
-    app.has_focus("Is it really saved?")
-    tab_to(app, "Type the last 6 letters")
+    app.has_focus("Type the last 6 letters")
     app.page.keyboard.type(app.program.next_key[-6:])
     app.press("Enter")
 

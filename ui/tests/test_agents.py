@@ -130,6 +130,17 @@ def test_change_what_it_gets(agents):
     assert agents.asked("agents.connect")["options"] == {**ALL, "extras": False}
 
 
+def test_good_to_know(agents):
+    """What the program says about an agent and about this connection stands there once, not in the preview again."""
+    open_agent(agents, "Hermes")
+    expect(agents.page.locator(".plan > li")).to_have_count(4)
+    notes = agents.page.locator(".note.info")
+    expect(notes).to_have_count(1)
+    expect(notes).to_contain_text("Good to know")
+    expect(notes).to_contain_text("After connecting, close Hermes and start it again.")
+    expect(notes.get_by_text("Test shop was left out: its password is not saved on this computer.")).to_have_count(1)
+
+
 def test_files_that_are_not_up_to_date(agents):
     open_agent(agents, "Hermes")
     expect(agents.page.locator(".plan > li")).to_have_count(4)
@@ -294,6 +305,21 @@ def test_a_typed_password_is_gone_after_cancel(agents):
     agents.click("Replace it: MAP_KEY")
     expect(agents.field("Password or key")).to_have_value("")
     assert agents.program.called("secrets.set") == []
+
+
+def test_a_password_for_different_connections(agents):
+    """Nobody can say which of them it is for. The person reads why, and it is not saved."""
+    agents.expects("secrets.set")
+    agents.program.secrets[0]["is_shared"] = True
+    secret = "-".join(["invented", "password", "3"])
+    agents.click("Type it in: SHOP_KEY")
+    agents.field("Password or key").fill(secret)
+    agents.click("Save")
+    expect(card(agents, "SHOP_KEY").get_by_role("alert")).to_contain_text("Different tool connections have this name.")
+    agents.sees("Give each of them its own name first")
+    expect(card(agents, "SHOP_KEY")).to_contain_text("Not saved on this computer yet")
+    agents.click("Cancel")
+    agents.is_nowhere(secret)
 
 
 def test_delete_a_password(agents):

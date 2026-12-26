@@ -54,8 +54,8 @@ export function head(title, { action, intro, focus = true } = {}) {
   return h(
     'header',
     { class: 'head' },
-    h('div', { class: 'head-row' }, h('h1', { tabindex: -1, focus: focus && justArrived() }, title), action),
-    intro && h('p', { class: 'intro' }, intro),
+    h('div', { class: 'head-row' }, h('h1', { tabindex: -1, id: 'page-title', focus: focus && justArrived() }, title), action),
+    intro && h('p', { class: 'intro', id: 'page-intro' }, intro),
   );
 }
 

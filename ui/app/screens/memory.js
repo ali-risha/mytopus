@@ -131,16 +131,17 @@ export class Memory extends Screen {
       this.picked && this.pickBar(items, areas),
       items.length === 0 && this.none(isFiltered),
       items.length > 0 && h('ul', { class: 'rows', role: 'list' }, items.map((item) => this.row(item, areas, id))),
-      h(
-        'div',
-        { class: 'list-foot' },
-        rest > 0 &&
-          button(t('list.more', { n: rest }), async () => {
-            this.pages += 1;
-            await this.list.load();
-          }),
-        !wanted.deleted && button(t('memory.deleted.show'), () => this.look({ deleted: true }), { kind: 'quiet', sign: 'delete' }),
-      ),
+      (rest > 0 || !wanted.deleted) &&
+        h(
+          'div',
+          { class: 'list-foot' },
+          rest > 0 &&
+            button(t('list.more', { n: rest }), async () => {
+              this.pages += 1;
+              await this.list.load();
+            }),
+          !wanted.deleted && button(t('memory.deleted.show'), () => this.look({ deleted: true }), { kind: 'quiet', sign: 'delete' }),
+        ),
     ];
   }
 

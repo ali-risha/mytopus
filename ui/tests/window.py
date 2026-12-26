@@ -44,7 +44,12 @@ IS_TIDY = """() => {
   const look = (node, isCut) => {
     const box = node.getBoundingClientRect();
     if (isForeign(node)) wrong.push(`foreign: ${name(node)}`);
-    const { overflowX, display } = getComputedStyle(node);
+    const { overflowX, display, position } = getComputedStyle(node);
+    // An empty box between others makes the gap there twice as large.
+    const isInARow = /grid|flex/.test(getComputedStyle(node.parentElement).display) && !/absolute|fixed/.test(position);
+    if (isInARow && !node.hasChildNodes() && (box.width === 0 || box.height === 0) && node.checkVisibility()) {
+      wrong.push(`empty: ${name(node)} in ${name(node.parentElement)}`);
+    }
     if (!isCut && box.width > 1 && box.height > 1) {
       if (box.right > width + 1 || box.left < -1) wrong.push(`${Math.round(box.left)} to ${Math.round(box.right)}: ${name(node)}`);
       // A little into the empty edge of the box around it is all right.
@@ -63,6 +68,12 @@ expect.set_options(timeout=6_000)
 
 def launch(playwright):
     return playwright.chromium.launch(channel=None if BROWSER == "chromium" else BROWSER, headless=True)
+
+
+def in_the_background(app):
+    """For `prepare`: the page believes that nobody sees it. So it asks for the state only every 20 seconds, and not just
+    in the moment between two steps of a test."""
+    app.page.add_init_script("Object.defineProperty(document, 'hidden', { get: () => true })")
 
 
 class App:

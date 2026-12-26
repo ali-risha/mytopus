@@ -808,7 +808,11 @@ class Program:
     def do_secrets_set(self, name, value):
         if not value:
             raise Problem("invalid", "The password is empty.")
-        self.need_secret(name)["value"] = value
+        one = self.need_secret(name)
+        if one.get("is_shared"):
+            hint = "Give each of them its own name first, so that only the right one gets this login."
+            raise Problem("not_allowed", "Different tool connections have this name.", hint)
+        one["value"] = value
         self.revision += 1
 
     def do_secrets_delete(self, name):
@@ -853,10 +857,15 @@ class Program:
         return {"notes": []}
 
     def do_agents_disconnect_all(self):
+        """Agents with a file that can't be read or written stay as they are."""
+        problems = []
         for one in self.agents:
-            one.update({"connected": False, "options": None})
+            if one["connected"] and one["problem"]:
+                problems.append({"agent": one["name"], "problem": one["problem"]})
+            else:
+                one.update({"connected": False, "options": None})
         self.revision += 1
-        return {"problems": []}
+        return {"problems": problems}
 
     def do_agents_look(self, id):
         self.need_agent(id)

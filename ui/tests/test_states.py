@@ -5,6 +5,7 @@ from playwright.sync_api import expect
 
 from mock.data import ONE_DRIVE
 from mock.program import Problem
+from window import in_the_background
 
 HOME = "4 things wait for your OK"
 CODE = "0123456789ABCDEFGHJKMNPQR"
@@ -41,7 +42,7 @@ def test_an_action_without_an_answer(app):
 
 
 def test_start_without_an_answer(open_app):
-    app = open_app(start=False)
+    app = open_app(start=False, prepare=in_the_background)
     app.silence()
     app.start()
     app.title("Mytopus does not answer.")
@@ -65,6 +66,7 @@ def test_start_without_an_answer(open_app):
 def test_it_can_not_be_opened(open_app, phase, title, text):
     def prepare(app):
         app.program.phase = phase
+        in_the_background(app)
 
     app = open_app(prepare=prepare)
     app.title(title)
@@ -122,8 +124,32 @@ def test_agents_of_a_removed_computer(open_app):
     app.sees("Your agents on this computer no longer use Mytopus.")
     assert not any(agent["connected"] for agent in app.program.agents)
     app.misses("Take Mytopus out of my agents")
+    assert "Your agents on this computer no longer use Mytopus." in app.focused()  # so a screen reader reads it
     app.click("Add this computer again")
     app.title("What is this computer called?")
+
+
+def test_agents_of_a_removed_computer_that_stay(open_app):
+    """Says which ones and why. Then the person can put it right and try again."""
+
+    def prepare(app):
+        app.program.phase = "removed"
+        codex = next(one for one in app.program.agents if one["id"] == "codex")
+        codex["problem"] = {"code": "agent_file", "message": "The file settings.json has a mistake in line 4.", "hint": "Correct it, then try again."}
+
+    app = open_app(prepare=prepare)
+    app.click("Take Mytopus out of my agents")
+    app.click("Take it out")
+    problem = app.page.get_by_role("alert")
+    expect(problem).to_have_count(1)
+    expect(problem).to_contain_text("Codex still has something from Mytopus.")
+    expect(problem).to_contain_text("The file settings.json has a mistake in line 4. Correct it, then try again.")
+    app.has_focus("Take Mytopus out of my agents")
+    next(one for one in app.program.agents if one["id"] == "codex")["problem"] = None
+    app.press("Enter")
+    app.click("Take it out")
+    app.sees("Your agents on this computer no longer use Mytopus.")
+    expect(problem).to_have_count(0)
 
 
 # ---- slow and wrong answers ----

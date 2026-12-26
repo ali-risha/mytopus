@@ -255,6 +255,10 @@
   text-align: start;
 }
 
+.stopped .actions {
+  justify-content: center;
+}
+
 @container window (min-width: 43rem) {
   .app {
     display: grid;

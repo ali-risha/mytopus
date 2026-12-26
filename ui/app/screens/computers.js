@@ -9,7 +9,7 @@ import { go, goInstead, justArrived, linkTo } from '../lib/router.js';
 import { backLink, head, Screen } from '../lib/screen.js';
 import { clock, date, t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { button, Fold, icon, linkButton, loading, note, since, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, button, Fold, icon, linkButton, loading, note, since, startInField, trouble } from '../lib/ui.js';
 import { KeyField, KitSteps } from './kit.js';
 
 const ASK_AGAIN = 2_000;
@@ -260,9 +260,10 @@ class TestKit extends Part {
   view() {
     return h(
       'form',
-      { onsubmit: () => this.test() },
-      head(t('kit.test'), { intro: t('kit.test.text') }),
+      { onsubmit: () => this.test(), ref: (node) => justArrived() && startInField(node) },
+      head(t('kit.test'), { intro: t('kit.test.text'), focus: false }),
       h(KeyField, {
+        about: ABOUT_PAGE,
         ref: (field) => {
           this.field = field;
         },

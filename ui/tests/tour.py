@@ -82,6 +82,12 @@ def another_key(app):
     app.program.trusted["server.example"] = "SHA256:the-old-one"
 
 
+def codex_does_not_let_go(app):
+    app.program.phase = "removed"
+    codex = next(one for one in app.program.agents if one["id"] == "codex")
+    codex["problem"] = {"code": "agent_file", "message": "The file settings.json has a mistake in line 4.", "hint": "Correct it, then try again."}
+
+
 def is_closed(app):
     app.silence()
     app.look()
@@ -189,6 +195,8 @@ TOUR = [
     Stop("set-up, the key", steps=RECOVER, scene="new"),
     Stop("locked", prepare=phase("locked")),
     Stop("removed", prepare=phase("removed")),
+    Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),
+    Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),
     Stop("newer", prepare=phase("newer")),
     Stop("closed", "#/memory", (sees("20 entries"), is_closed)),
 ]

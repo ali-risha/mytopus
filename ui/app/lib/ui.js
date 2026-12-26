@@ -37,9 +37,9 @@ export function linkButton(text, href, { kind = 'plain', sign, label = null } = 
  */
 export const cardLink = (name, href, tag = 'h3') => [h(tag, null, h('a', { class: 'row-title', href }, name)), icon('forward', 'card-sign flip')];
 
-/** Connects a field with its hint and with what is wrong with it, for screen readers. */
-function describe(id, hint, wrong) {
-  const by = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(' ');
+/** Connects a field with its hint and with what is wrong with it, for screen readers. `about` see Field. */
+function describe(id, hint, wrong, about) {
+  const by = [!wrong && about, hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(' ');
   return { 'aria-describedby': by || null, 'aria-invalid': wrong ? 'true' : null };
 }
 
@@ -47,15 +47,16 @@ const whatIsWrong = (id, wrong) => h('p', { class: 'wrong', id: `${id}-wrong` },
 
 /**
  * A field with its label, a hint and what is wrong with it. `tag` is input, textarea or select; all other properties
- * go to it.
+ * go to it. `about` has the ids of the title and the explanation above a field that takes the focus at once. A screen
+ * reader reads them with the field, otherwise nobody would hear them.
  */
 export class Field extends Part {
   id = newId();
 
-  view({ label, hint, wrong, tag = 'input', options, after, className = '', ...props }) {
+  view({ label, hint, wrong, about, tag = 'input', options, after, className = '', ...props }) {
     const control = h(
       tag,
-      { ...props, id: this.id, ...describe(this.id, hint, wrong) },
+      { ...props, id: this.id, ...describe(this.id, hint, wrong, about) },
       options?.map(({ value, label: name }) => h('option', { value, key: value }, name)),
     );
     return h(
@@ -71,6 +72,25 @@ export class Field extends Part {
 
 /** Go to the first field that is not right, so that nobody has to search for it. */
 export const toFirstWrong = (node) => focusOn(node.querySelector('[aria-invalid="true"]'));
+
+/** For `about` of a field: the title of the page or step, and the text below it. */
+export const ABOUT_PAGE = 'page-title page-intro';
+
+/**
+ * Begin a step that is little more than one field: in this field, so that the person can type at once. But a keyboard
+ * on the screen would cover the explanation, and if the field is further down, the page would jump past it. Then the
+ * step begins at its title.
+ */
+export function startInField(node) {
+  const field = node.querySelector('input, textarea');
+  const isInView = field.getBoundingClientRect().bottom <= window.innerHeight;
+  if (isInView && !matchMedia('(pointer: coarse)').matches) {
+    field.focus();
+    field.select();
+  } else {
+    focusOn(node.querySelector('h1, h2'));
+  }
+}
 
 /** A box to tick, or one of several to choose, with an explanation below. */
 export class Tick extends Part {
