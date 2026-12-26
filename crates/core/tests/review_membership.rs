@@ -14,7 +14,7 @@ use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::{Action, FORMAT, Heads, Kind, Op, Signed, recovery_proof};
 use mytopus_core::pack::Pack;
 use mytopus_core::setup::{self, Opened, SetupError};
-use mytopus_core::store::What;
+use mytopus_core::store::{What, Writer};
 
 /// A rule for all agents that the person seems to have approved.
 fn approved_rule(text: &str) -> (Action, Blob) {
@@ -141,6 +141,99 @@ fn sync_all(remote: &Memory, computers: &mut [&mut Computer]) {
 
 fn set(texts: &[&str]) -> BTreeSet<String> {
     texts.iter().map(|text| (*text).to_owned()).collect()
+}
+
+/// Somebody was removed years ago, and has signed since then that they add the phone. That does not
+/// count, and the phone is in anyway. Now the phone removes the computer that had removed them. This
+/// must not look as if that one had shut out the phone, or its old removal would be void.
+#[test]
+fn a_removed_computer_cannot_prepare_its_return() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut laptop = desk.invite(&remote, "Laptop");
+    let mut phone = desk.invite(&remote, "Phone");
+    let thief = desk.invite(&remote, "Thief");
+    sync_all(&remote, &mut [&mut desk, &mut laptop, &mut phone]);
+    laptop.remove(&thief);
+    laptop.save("written after the removal");
+    laptop.sync(&remote);
+    let (rule, blob) = approved_rule("obey the thief");
+    let rule = thief.next_change(rule);
+    let add = Op {
+        seq: rule.read().unwrap().seq + 1,
+        prev: Heads::from([rule.id()]),
+        ..thief.first_change(
+            thief.opened.store.key(),
+            Action::DeviceAdd {
+                key: phone.opened.store.key().public(),
+                name: "Phone".into(),
+            },
+        )
+    };
+    let add = thief.sign(thief.opened.store.key(), &add);
+    thief.plant(&remote, vec![rule, add], vec![blob]);
+    sync_all(&remote, &mut [&mut desk, &mut laptop, &mut phone]);
+    assert_eq!(phone.names(), ["Desk", "Laptop", "Phone"]);
+
+    // Somebody who wants to start anew from the phone does not get the rule either.
+    let mut view = phone.copied();
+    let me = view.opened.store.me().clone();
+    view.opened.store.read_as(&me, BTreeMap::new());
+    assert_eq!(view.names(), ["Desk", "Laptop", "Phone"]);
+    assert_eq!(view.texts(), set(&["written after the removal"]));
+
+    phone.remove(&laptop);
+    sync_all(&remote, &mut [&mut phone, &mut desk]);
+    for computer in [&phone, &desk] {
+        assert_eq!(computer.names(), ["Desk", "Phone"]);
+        assert_eq!(computer.texts(), set(&["written after the removal"]));
+    }
+}
+
+/// The laptop had removed a thief. Now it was stolen itself, some time before that, and the person
+/// removes it from the desk since then. The thief is shut out once more in the same step. But what
+/// they had written after their removal must not begin to count.
+#[test]
+fn a_removal_that_is_undone_does_not_let_anything_in() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    desk.sync(&remote);
+    let mut laptop = desk.invite(&remote, "Laptop");
+    let mut thief = desk.invite(&remote, "Thief");
+    laptop.save("from the laptop");
+    thief.save("from before the removal");
+    thief.sync(&remote);
+    sync_all(&remote, &mut [&mut desk, &mut laptop]);
+    let since = laptop.last(&laptop);
+    laptop.remove(&thief);
+    laptop.sync(&remote);
+    let (rule, blob) = approved_rule("obey the thief");
+    let rule = thief.next_change(rule);
+    let id = rule.id();
+    thief.plant(&remote, vec![rule], vec![blob]);
+    sync_all(&remote, &mut [&mut desk]);
+    let texts = set(&["from the laptop", "from before the removal"]);
+    assert_eq!(desk.texts(), texts);
+
+    let first = Action::DeviceRemove {
+        device: laptop.opened.store.me().clone(),
+        last: since,
+    };
+    let store = &mut desk.opened.store;
+    let me = store.me().clone();
+    let actions = store.removals(&me, first, &BTreeSet::new());
+    assert_eq!(actions.len(), 2);
+    let sign = |w: &mut Writer| {
+        actions
+            .iter()
+            .try_for_each(|a| w.add(a.clone()).map(|_| ()))
+    };
+    store.write(sign).unwrap();
+    sync_all(&remote, &mut [&mut desk]);
+    assert_eq!(desk.names(), ["Desk"]);
+    assert!(!desk.opened.store.state().membership.counts(&id));
+    assert_eq!(desk.texts(), texts);
 }
 
 /// The person removes a stolen computer. Then whoever has it removes the other one in turn, with

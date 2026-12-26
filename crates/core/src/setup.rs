@@ -13,9 +13,10 @@ use thiserror::Error;
 use crate::chats::ChatError;
 use crate::files;
 use crate::graph::MAX_ENDS;
-use crate::ids::{DeviceId, KeyId, VaultId, hex, random_bytes};
+use crate::ids::{DeviceId, KeyId, OpId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
 use crate::keys::{SecretKey, VaultKey};
+use crate::membership::{Member, Membership};
 use crate::names::is_invisible;
 use crate::op::{Action, FORMAT, Heads, SignedGenesis, recovery_proof};
 use crate::remote::Remote;
@@ -53,6 +54,8 @@ pub enum SetupError {
     WrongKit,
     #[error("The copy in this place has changed since you looked at it.")]
     Changed,
+    #[error("With these answers, not all computers that you want to keep would be in the brain.")]
+    Contradiction,
     #[error("This computer was not let in.")]
     NotLetIn,
 }
@@ -210,7 +213,11 @@ pub fn recover(
     computer: &str,
 ) -> Result<Opened, SetupError> {
     let mut recovery = Recovery::open(home, keychain, remote, kit)?;
-    let result = recovery.finish(keychain, remote, computer, &BTreeSet::new());
+    let answers = Answers {
+        computer: computer.into(),
+        ..Answers::default()
+    };
+    let result = recovery.finish(keychain, remote, &answers);
     match (result.map(|_| ()), recovery.opened) {
         (Ok(()), Some(opened)) => Ok(opened),
         (result, _) => {
@@ -232,34 +239,129 @@ pub struct Recovery {
     tried: Option<Answers>,
 }
 
+/// What the person says in a recovery. For a computer in neither of the two sets, nothing changes:
+/// if it belongs to the brain, it stays, and if it is out, it stays out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Answers {
+    /// The name of this new computer.
+    pub computer: String,
+    /// These are lost. They are shut out, and nothing counts that they did since the person looked.
+    pub gone: BTreeSet<DeviceId>,
+    /// These were shut out by mistake or by a thief, and have to be in again. Whoever has shut out
+    /// one of them stays out for good, and nothing counts that they did from then on. That can be
+    /// much if it was long ago, so show the person [`Recovery::preview`] first. It does not work
+    /// against a computer that stays, or against a recovery kit. And it does not work if this kit,
+    /// or a computer that stays, was only brought in by what does not count any more then.
+    pub back: BTreeSet<DeviceId>,
+}
+
+/// What follows from the answers.
+struct Plan {
+    /// What has to be signed with the kit.
+    actions: Vec<Action>,
+    /// Who belongs to the brain then.
+    membership: Membership,
+    /// Whether the computers that were there before are in exactly if the person wants it.
+    is_right: bool,
+}
+
 /// What there was to see before the person answered.
 struct Shown {
-    /// The computers that belong to the brain, and the contested ones. If the person shuts out
-    /// somebody, then those can be in again whom that one had shut out.
+    /// See [`Recovery::computers`] and [`Recovery::removed`].
     computers: BTreeSet<DeviceId>,
-    /// For every computer, the last changes that count if the person says that it is lost.
-    last: BTreeMap<DeviceId, Heads>,
+    removed: BTreeSet<DeviceId>,
+    /// Who belonged to the brain, and which changes counted.
+    membership: Membership,
     missing: BTreeSet<DeviceId>,
     is_incomplete: bool,
 }
 
-#[derive(PartialEq, Eq)]
-struct Answers {
-    computer: String,
-    gone: BTreeSet<DeviceId>,
-}
-
 impl Shown {
-    fn new(store: &Store, kit: &SecretKey, report: Report) -> Self {
-        let (membership, kit) = (&store.state().membership, kit.public().kit_id());
-        let known = membership.members.keys();
-        let is_open = |id: &&DeviceId| membership.belongs(id) || membership.is_contested(id);
-        let last = |id: &DeviceId| (id.clone(), store.heads_for_removal(id, &kit));
+    fn new(store: &Store, report: Report) -> Self {
+        let membership = store.state().membership.clone();
+        let is_open = |id: &DeviceId| membership.belongs(id) || membership.is_contested(id);
+        // Nobody can take back what a kit has signed, or a computer that has left by itself.
+        let can_be_back = |id: &DeviceId, member: &Member| {
+            let mut by = member.out.iter().map(|reason| &reason.by.by);
+            by.all(|by| by != id && membership.members.contains_key(by))
+        };
+        let (mut computers, mut removed) = (BTreeSet::new(), BTreeSet::new());
+        for (id, member) in &membership.members {
+            if is_open(id) {
+                computers.insert(id.clone());
+            } else if can_be_back(id, member) {
+                removed.insert(id.clone());
+            }
+        }
         Self {
-            computers: known.clone().filter(is_open).cloned().collect(),
-            last: known.map(last).collect(),
+            computers,
+            removed,
+            membership,
             is_incomplete: is_incomplete(&report),
             missing: report.missing,
+        }
+    }
+
+    /// Work out what to sign for these answers.
+    ///
+    /// The kit shuts out those that are gone, and those that have shut out somebody who stays. If
+    /// that makes a removal void, somebody of whom the person has said nothing can be in again, or
+    /// is still out but more counts of what they did. So the kit shuts out these, too. Of all who
+    /// don't stay, nothing counts then that did not count when the person looked.
+    fn plan(&self, store: &Store, kit: &SecretKey, answers: &Answers) -> Plan {
+        let (kit, me) = (kit.public().kit_id(), store.key().public());
+        let known = self.membership.members.keys();
+        let stays = |id: &DeviceId| {
+            let is_in = self.membership.belongs(id) || answers.back.contains(id);
+            is_in && !answers.gone.contains(id)
+        };
+        let staying = known.clone().filter(|id| stays(id));
+        let keep: Vec<&DeviceId> = staying.clone().chain([&kit]).collect();
+        let mut trial = store.trial();
+        let mut membership = store.state().membership.clone();
+        let (mut actions, mut done) = (Vec::new(), BTreeSet::new());
+        loop {
+            let staying = staying.clone();
+            let staying = staying.filter_map(|id| membership.members.get(id));
+            let against: BTreeSet<&DeviceId> = staying
+                .flat_map(|member| member.out.iter().map(|reason| &reason.by.by))
+                .collect();
+            let is_new = |id: &OpId| membership.counts(id) && !self.membership.counts(id);
+            let news = store.entries().filter(|entry| is_new(&entry.id));
+            let news: BTreeSet<&DeviceId> = news.map(|entry| &entry.op.dev).collect();
+            let must_go = |id: &&DeviceId| {
+                let is_lost = answers.gone.contains(*id) && membership.is_contested(id);
+                let is_back = membership.belongs(id) || news.contains(*id);
+                let is_wrong = is_back || is_lost || against.contains(*id);
+                is_wrong && !stays(id) && !done.contains(*id)
+            };
+            let wrong: Vec<&DeviceId> = known.clone().filter(must_go).collect();
+            if wrong.is_empty() {
+                break;
+            }
+            for id in wrong {
+                let last = store.last_that_counted(id, &self.membership, &keep);
+                trial.add(&kit, removal(id, last.clone()));
+                actions.push(removal(id, last));
+                done.insert(id);
+            }
+            membership = trial.membership();
+        }
+        if !membership.members.contains_key(&me.id()) {
+            let name = clean_computer_name(&answers.computer);
+            let action = Action::DeviceAdd { key: me, name };
+            trial.add(&kit, action.clone());
+            actions.push(action);
+            membership = trial.membership();
+        }
+        let is_right = membership.belongs(&kit)
+            && known
+                .into_iter()
+                .all(|id| membership.belongs(id) == stays(id));
+        Plan {
+            actions,
+            membership,
+            is_right,
         }
     }
 }
@@ -313,7 +415,7 @@ impl Recovery {
             Ok(Self {
                 home: home.to_owned(),
                 kit: kit.clone(),
-                shown: Shown::new(&store, kit, report),
+                shown: Shown::new(&store, report),
                 opened: Some(Opened { store, ring }),
                 tried: None,
             })
@@ -324,11 +426,29 @@ impl Recovery {
         result
     }
 
-    /// What was in the storage. Nothing after a [`Self::finish`] that has failed. The person has to
-    /// see the computers that belong to the brain and also the contested ones, because these can be
-    /// in again when another one is shut out.
+    /// What was in the storage. Nothing after a [`Self::finish`] that has failed.
     pub fn store(&self) -> Option<&Store> {
         Some(&self.opened.as_ref()?.store)
+    }
+
+    /// The computers for which the person has to say whether they are lost: those that belong to the
+    /// brain and the contested ones. A contested one stays out if it is not in [`Answers::back`].
+    pub fn computers(&self) -> &BTreeSet<DeviceId> {
+        &self.shown.computers
+    }
+
+    /// The other computers that are out, and that could be in again with [`Answers::back`]. Perhaps
+    /// a thief has shut them out. Most of them are probably just old, so ask apart from the others
+    /// whether one of them is missing, and say who has shut it out and when.
+    pub fn removed(&self) -> &BTreeSet<DeviceId> {
+        &self.shown.removed
+    }
+
+    /// Who would belong to the brain after these answers, and which changes would count. Nothing if
+    /// there is no [`Self::store`].
+    pub fn preview(&self, answers: &Answers) -> Option<Membership> {
+        let plan = self.shown.plan(self.store()?, &self.kit, answers);
+        Some(plan.membership)
     }
 
     /// Computers whose changes had not arrived completely. What is missing of a computer that is
@@ -343,24 +463,20 @@ impl Recovery {
         self.shown.is_incomplete
     }
 
-    /// Make this computer a part of the brain. Those that are gone are shut out before anybody
-    /// gets a new key, and nothing counts that they did since the person has looked.
+    /// Make this computer a part of the brain. The others are shut out or in again before anybody
+    /// gets a new key.
     ///
     /// If this fails, for example because the network does, it can be done again, also with other
-    /// answers. After [`SetupError::Changed`], the person has to look at everything once more.
+    /// answers. After [`SetupError::Changed`], the person has to look at everything once more. After
+    /// [`SetupError::Contradiction`], they need other answers. In both cases, nothing was signed.
     pub fn finish(
         &mut self,
         keychain: &dyn Keychain,
         remote: &dyn Remote,
-        computer: &str,
-        gone: &BTreeSet<DeviceId>,
+        answers: &Answers,
     ) -> Result<&Store, SetupError> {
-        let answers = Answers {
-            computer: clean_computer_name(computer),
-            gone: gone.clone(),
-        };
         let mut opened = match self.opened.take() {
-            Some(opened) if self.tried.as_ref().is_none_or(|last| *last == answers) => opened,
+            Some(opened) if self.tried.as_ref().is_none_or(|last| last == answers) => opened,
             // Nobody knows whether the other answers have arrived in the storage. They must not
             // count if they have not.
             old => {
@@ -382,8 +498,10 @@ impl Recovery {
         clean_up(&self.home, keychain);
         self.tried = None;
         let new = Self::open(&self.home, keychain, remote, &self.kit)?;
+        let is_same =
+            new.shown.computers == self.shown.computers && new.shown.removed == self.shown.removed;
         match new.opened {
-            Some(opened) if new.shown.computers == self.shown.computers => Ok(opened),
+            Some(opened) if is_same => Ok(opened),
             _ => {
                 clean_up(&self.home, keychain);
                 Err(SetupError::Changed)
@@ -395,8 +513,12 @@ impl Recovery {
         &mut self,
         Opened { store, ring }: &mut Opened,
         remote: &dyn Remote,
-        answers: Answers,
+        answers: &Answers,
     ) -> Result<(), SetupError> {
+        if self.tried.is_none() && !self.shown.plan(store, &self.kit, answers).is_right {
+            return Err(SetupError::Contradiction);
+        }
+        self.tried = Some(answers.clone());
         // Something can have changed while the person was thinking.
         let report = pull(store, ring, remote)?;
         check_kit(store, &self.kit)?;
@@ -406,27 +528,20 @@ impl Recovery {
             // The person has not heard of that. What is missing now could be gone for good.
             return Err(SetupError::Changed);
         }
-        let me = store.key().public();
-        let Answers { computer, gone } = &*self.tried.insert(answers);
         store.write(|w| {
-            let membership = w.store().state().membership.clone();
-            let is_open = |id: &&DeviceId| membership.belongs(id) || membership.is_contested(id);
-            for id in gone.iter().filter(is_open) {
-                let last = self.shown.last.get(id).cloned().unwrap_or_default();
-                w.add_as(&self.kit, removal(id, last))?;
+            let plan = self.shown.plan(w.store(), &self.kit, answers);
+            // What a lost computer has done since then is void, but somebody else can have added one,
+            // too. The person was not asked about it, so it must not get the new key.
+            let (known, me) = (&self.shown.membership.members, w.store().me());
+            let is_new = |id: &DeviceId| id != me && !known.contains_key(id);
+            if !plan.is_right || plan.membership.active().any(|(id, _)| is_new(id)) {
+                return Err(SetupError::Changed);
             }
-            if !membership.members.contains_key(&me.id()) {
-                let name = computer.clone();
-                w.add_as(&self.kit, Action::DeviceAdd { key: me, name })?;
+            for action in plan.actions {
+                w.add_as(&self.kit, action)?;
             }
-            Ok::<_, StoreError>(())
+            Ok(())
         })?;
-        // What a lost computer has done since then is void now, but somebody else can have added
-        // one, too. The person was not asked about it, so it must not get the new key.
-        let is_new = |id: &DeviceId| id != store.me() && !self.shown.computers.contains(id);
-        if store.state().membership.active().any(|(id, _)| is_new(id)) {
-            return Err(SetupError::Changed);
-        }
         exchange(store, ring, remote)
     }
 }
@@ -560,6 +675,9 @@ pub(crate) fn join(
     }
     result
 }
+
+#[cfg(test)]
+mod answers;
 
 #[cfg(test)]
 mod tests {

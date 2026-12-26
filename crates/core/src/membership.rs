@@ -186,7 +186,8 @@ type Against<'a> = BTreeMap<usize, &'a DeviceId>;
 /// All changes about members, prepared so that the rules can be applied quickly.
 struct Rules<'a> {
     graph: &'a Graph,
-    /// Changes that are left out from this view.
+    /// Changes that are left out from this view, and those that do nothing because a kit has
+    /// signed them.
     gone: Set,
     cuts: Set,
     /// What each change hits. Nothing if it is no cut.
@@ -228,9 +229,13 @@ impl<'a> Rules<'a> {
             for ground in &change.grounds {
                 rules.ground_of[*ground].push(number);
             }
+            if change.is_by_kit && !change.entry.op.action.is_for_kits() {
+                rules.gone.insert(number);
+            }
         }
         if let Some(view) = view {
-            rules.gone = rules.left_out(view);
+            let left_out = rules.left_out(view);
+            rules.gone.add(&left_out);
             rules.cuts = rules.cuts.without(&rules.gone);
         }
         rules
@@ -499,7 +504,7 @@ impl<'a> Rules<'a> {
                     return number.is_some_and(|number| truth.counts.has(number));
                 }
                 let is_left = left.as_ref().is_none_or(|left| left.contains(&entry.id));
-                is_left && is_brought_in(&entry.id)
+                !author.is_kit && is_left && is_brought_in(&entry.id)
             });
             counted.extend(counts.map(|entry| entry.id.clone()));
         }
@@ -549,10 +554,13 @@ impl<'a> Reasons<'a> {
             .collect()
     }
 
-    /// Put in what is against some changes that bring somebody in.
+    /// Put in what is against some changes that bring somebody in, as far as these exist in this view.
     fn join(&self, mut near: Against<'a>, additions: &[usize]) -> Against<'a> {
         let mut far = Against::new();
-        for (place, who) in additions.iter().flat_map(|number| &self.against[*number]) {
+        let additions = additions
+            .iter()
+            .filter(|number| !self.rules.gone.has(**number));
+        for (place, who) in additions.flat_map(|number| &self.against[*number]) {
             // If there are several, all computers have to choose the same.
             let known = far.entry(*place).or_insert(who);
             *known = (*known).min(who);

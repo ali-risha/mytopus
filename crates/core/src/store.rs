@@ -338,6 +338,32 @@ impl Store {
         ends.into_iter().take(MAX_ENDS).cloned().collect()
     }
 
+    /// The same without a time, but only of what counted at an earlier moment. Nothing that has
+    /// arrived since then is in it, and nothing that did not count.
+    pub(crate) fn last_that_counted(
+        &self,
+        signer: &DeviceId,
+        then: &Membership,
+        keep: &[&DeviceId],
+    ) -> Heads {
+        let all = self.last_to_count(signer, None, keep);
+        let log: Vec<&Entry> = self.logs.get(signer).into_iter().flatten().collect();
+        let left = left_by_all(&log, &[&all]);
+        let mut before: HashSet<&OpId> = HashSet::new();
+        let mut last = Vec::new();
+        for Entry { id, op } in log.into_iter().rev() {
+            let is_before = before.contains(id);
+            let has_counted = left.contains(id) && then.counts(id);
+            if has_counted && !is_before {
+                last.push(id);
+            }
+            if has_counted || is_before {
+                before.extend(&op.prev);
+            }
+        }
+        last.into_iter().rev().take(MAX_ENDS).cloned().collect()
+    }
+
     /// What somebody did after these changes, or everything if there are none. New vault keys are
     /// left out, because they follow from the rest.
     pub fn deeds(&self, signer: &DeviceId, after: &Heads) -> Deeds {
@@ -375,12 +401,56 @@ impl Store {
 
     /// Who would belong to the brain if this were signed now.
     pub fn preview(&self, by: &DeviceId, action: &Action) -> Membership {
-        let op = self.graph.ends().next(by, action.clone(), self.now());
-        let id = OpId::of(op.to_text().as_bytes());
-        let entry = Entry { id, op };
-        let mut graph = self.graph.clone();
-        graph.add_entry(&entry);
-        self.members_in(&graph, [&entry].into_iter())
+        self.preview_all(by, std::slice::from_ref(action))
+    }
+
+    /// The same for several changes, one after the other.
+    pub fn preview_all(&self, by: &DeviceId, actions: &[Action]) -> Membership {
+        let mut trial = self.trial();
+        actions.iter().for_each(|a| trial.add(by, a.clone()));
+        trial.membership()
+    }
+
+    /// To look at the result after each of several changes.
+    pub(crate) fn trial(&self) -> Trial<'_> {
+        Trial {
+            store: self,
+            graph: self.graph.clone(),
+            changes: Vec::new(),
+        }
+    }
+
+    /// Everything that has to be signed to remove a computer with `first`. That can undo removals
+    /// that this computer has signed itself, but nobody may come in again whom the person has not
+    /// named in `back`. So they are shut out once more, and nothing begins to count that they did
+    /// after the removal that is undone. Sign all of it in one step, because a copy that is made in
+    /// between would give them the new keys.
+    pub fn removals(
+        &self,
+        signer: &DeviceId,
+        first: Action,
+        back: &BTreeSet<DeviceId>,
+    ) -> Vec<Action> {
+        let before = &self.state.membership;
+        let keep: Vec<&DeviceId> = back.iter().chain([&self.me, signer]).collect();
+        let mut trial = self.trial();
+        trial.add(signer, first.clone());
+        let mut actions = vec![first];
+        loop {
+            let after = trial.membership();
+            let present = after.active().map(|(id, _)| id);
+            let others = present.filter(|id| !before.belongs(id) && !keep.contains(id));
+            let others: Vec<DeviceId> = others.cloned().collect();
+            if others.is_empty() || actions.len() > before.members.len() {
+                return actions;
+            }
+            for device in others {
+                let last = self.last_that_counted(&device, before, &keep);
+                let action = Action::DeviceRemove { device, last };
+                trial.add(signer, action.clone());
+                actions.push(action);
+            }
+        }
     }
 
     /// Look at the brain as if nobody had shut out this device or recovery kit, or somebody through
@@ -788,6 +858,28 @@ pub(crate) fn bodies_of<'a>(
 /// The files that belong to a text.
 fn files_of(body: &Body) -> Vec<Digest> {
     body.files.values().map(|file| file.blob.clone()).collect()
+}
+
+/// Changes that nobody has signed, on top of those in the store.
+pub(crate) struct Trial<'a> {
+    store: &'a Store,
+    graph: Graph,
+    changes: Vec<Entry>,
+}
+
+impl Trial<'_> {
+    pub fn add(&mut self, by: &DeviceId, action: Action) {
+        let op = self.graph.ends().next(by, action, self.store.now());
+        let id = OpId::of(op.to_text().as_bytes());
+        let entry = Entry { id, op };
+        self.graph.add_entry(&entry);
+        self.changes.push(entry);
+    }
+
+    /// Who would belong to the brain then.
+    pub fn membership(&self) -> Membership {
+        self.store.members_in(&self.graph, self.changes.iter())
+    }
 }
 
 /// Collects changes while the lock is held.

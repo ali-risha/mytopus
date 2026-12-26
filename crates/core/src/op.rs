@@ -140,6 +140,26 @@ impl Action {
         )
     }
 
+    /// The item that this is about.
+    pub fn item(&self) -> Option<&ItemId> {
+        match self {
+            Action::Put { item, .. }
+            | Action::Delete { item, .. }
+            | Action::Forget { item, .. }
+            | Action::Approve { item, .. }
+            | Action::Reject { item, .. } => Some(item),
+            _ => None,
+        }
+    }
+
+    /// The versions of an item in whose place this comes.
+    pub fn replaces(&self) -> &[OpId] {
+        match self {
+            Action::Put { parents, .. } | Action::Delete { parents, .. } => parents,
+            _ => &[],
+        }
+    }
+
     /// Whom this shuts out, and the last changes of each of them that still count. Two things can
     /// do that, and nobody else is meant if a kit stands in the place of a device.
     pub fn shuts_out(&self) -> impl Iterator<Item = (&DeviceId, &Heads)> {
@@ -154,15 +174,14 @@ impl Action {
         device.into_iter().chain(kits.into_iter().flatten())
     }
 
-    /// Whether a recovery kit may sign this. It lets computers in and shuts them out, and nothing
-    /// else. What only a newer Mytopus understands does nothing, no matter who signs it.
+    /// Whether this does something if a recovery kit has signed it. A kit lets computers in, shuts
+    /// them out and makes a new kit. Everything else that it signs is taken in as well, but never
+    /// counts. If it was refused, a newer Mytopus that knows more actions would refuse changes that
+    /// an older one has taken in, and the two could never agree again.
     pub fn is_for_kits(&self) -> bool {
         matches!(
             self,
-            Action::DeviceAdd { .. }
-                | Action::DeviceRemove { .. }
-                | Action::RecoverySet { .. }
-                | Action::Unknown
+            Action::DeviceAdd { .. } | Action::DeviceRemove { .. } | Action::RecoverySet { .. }
         )
     }
 }

@@ -158,6 +158,17 @@ impl Store {
         spaces
             .entry(PERSONAL.into())
             .or_insert_with(Space::personal);
+        // What somebody who is contested has set does not count. But what it takes away stays away
+        // until the person has decided.
+        for (item, settings) in &self.state().disputed {
+            for body in settings.iter().filter_map(|digest| self.body(digest)) {
+                if let Some(other) = Space::from_body(item, &body)
+                    && let Some(space) = spaces.get_mut(&other.id)
+                {
+                    space.restrict(&other);
+                }
+            }
+        }
         spaces
     }
 

@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::Duration;
 
@@ -11,8 +12,10 @@ use mytopus_core::chat::{Chat, Message, Role};
 use mytopus_core::chats::{ChatInfo, Chats, NewChat};
 use mytopus_core::items::Who;
 use mytopus_core::keychain::in_file;
+use mytopus_core::op::Action;
 use mytopus_core::setup;
 use mytopus_core::spaces::{ChatMode, PERSONAL};
+use mytopus_core::store::Writer;
 
 fn chat(session: &str, texts: &[&str]) -> NewChat {
     let messages = texts.iter().enumerate().map(|(n, text)| Message {
@@ -102,6 +105,88 @@ fn a_removed_computer_cannot_read_chats_that_are_sent_later() {
             let mut keys = thief.opened.ring.keys();
             assert!(keys.all(|key| key.open(data, 1 << 20).is_err()), "{name}");
         }
+    }
+}
+
+/// A stolen computer has shut out an old one, so for a while its vault key is the newest one, and the
+/// others use it. Then the person removes the stolen computer from a time before that. Its key is not
+/// one of the brain any more, and a computer that is added later never gets it. But that one still
+/// gets everything that was written with it, also if the one who wrote it never comes back.
+#[test]
+fn files_outlive_a_key_that_does_not_count_any_more() {
+    for is_author_back in [true, false] {
+        let remote = Memory::default();
+        let (mut a, _) = Computer::first("A");
+        a.sync(&remote);
+        let mut b = a.invite(&remote, "B");
+        let old = a.invite(&remote, "Old");
+        let mut stolen = a.invite(&remote, "Stolen");
+        let thief = stolen.opened.store.me().clone();
+        for computer in [&mut a, &mut b, &mut stolen] {
+            computer.sync_all(&remote);
+        }
+        let last = b.opened.store.heads().remove(&thief).unwrap_or_default();
+        setup::remove_computer(&mut stolen.opened.store, old.opened.store.me()).unwrap();
+        stolen.sync_all(&remote);
+        a.sync_all(&remote);
+        let current = |computer: &Computer| {
+            let membership = &computer.opened.store.state().membership;
+            computer
+                .opened
+                .ring
+                .current(membership)
+                .unwrap()
+                .id()
+                .clone()
+        };
+        let key = current(&a);
+        let newest = a.opened.store.state().membership.epochs.last().unwrap();
+        assert_eq!((&newest.key, &newest.by), (&key, &thief));
+        a.save("written with that key");
+        a.chats().save(&[chat("s", &["Hi", "Hello"])]).unwrap();
+        a.sync_all(&remote);
+        b.sync_all(&remote);
+
+        let first = Action::DeviceRemove {
+            device: thief,
+            last,
+        };
+        let store = &mut b.opened.store;
+        let me = store.me().clone();
+        let actions = store.removals(&me, first, &BTreeSet::new());
+        let sign = |w: &mut Writer| actions.iter().try_for_each(|x| w.add(x.clone()).map(drop));
+        store.write(sign).unwrap();
+        // Whatever fails on the way, nothing may be gone before it is there with another key.
+        for calls in 1.. {
+            remote.fail_after(calls);
+            let is_done = b.try_sync(&remote).is_ok() && b.chats().sync(&remote).is_ok();
+            remote.fail_after(0);
+            if is_done {
+                break;
+            }
+        }
+        if is_author_back {
+            a.sync_all(&remote);
+            b.sync_all(&remote);
+        }
+        assert_ne!(current(&b), key);
+        let mut epochs = b.opened.store.state().membership.epochs.iter();
+        assert!(epochs.all(|epoch| epoch.key != key));
+
+        let mut new = b.invite(&remote, "New");
+        new.sync_all(&remote);
+        assert_eq!(new.names(), ["A", "B", "New"]);
+        assert!(new.opened.ring.get(&key).is_none());
+        let texts = BTreeSet::from(["written with that key".into()]);
+        assert_eq!(new.texts(), texts);
+        assert_eq!(new.talk(), ["Hi", "Hello"]);
+        assert!(
+            new.opened
+                .store
+                .state()
+                .membership
+                .is_out(old.opened.store.me())
+        );
     }
 }
 
