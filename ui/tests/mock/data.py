@@ -51,6 +51,13 @@ NEW_KIT = {
     "hint": "If that was not you, remove the computers that you don't know, and make a new recovery kit here right away.",
     "can_close": True,
 }
+SHUT_OUT_AGAIN = {
+    "id": "withdrawn:New laptop",
+    "level": "warn",
+    "message": "“New laptop” was let into your brain and is shut out again, because somebody said no on that computer.",
+    "hint": "It gets nothing new any more, but it could have copied something in that time.",
+    "can_close": True,
+}
 FOREIGN_CHANGES = {
     "id": "refused",
     "level": "warn",

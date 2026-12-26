@@ -18,7 +18,7 @@ const MORE_CHANGES = 50;
 const SHOWN_WAITING = 3;
 // What the id of a notice starts with. The first two say that something happened which only the person may do.
 const WAS_THAT_YOU = /^(?:computer|kit):/;
-const ABOUT_COMPUTERS = /^(?:computer|kit|twice):/;
+const ABOUT_COMPUTERS = /^(?:computer|kit|twice|withdrawn):/;
 
 export class Home extends Screen {
   pages = 1;
