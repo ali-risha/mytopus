@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
+from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT
 from mock.program import KEY_START, pretend_server_key
 from window import App
 
@@ -62,6 +63,10 @@ def trouble(app):
     app.program.kit_saved = False
     app.program.copy_problem = {"code": "refused", "message": "OneDrive did not let us in.", "hint": "Sign in to OneDrive again."}
     app.program.notices = [{"id": "n1", "level": "warn", "message": "A file in the brain folder can't be read: notes.md", "hint": "Open the file and look for the mistake.", "can_close": False}]
+
+
+def news(app):
+    app.program.notices = [NEW_COMPUTER, NEW_KIT, FOREIGN_CHANGES]
 
 
 def something_deleted(app):
@@ -149,6 +154,7 @@ TOUR = [
     Stop("home"),
     Stop("home, empty", scene="empty"),
     Stop("home, trouble", prepare=trouble),
+    Stop("home, news", steps=(title("Please look at these 3 things"),), prepare=news),
     Stop("home, undone", steps=(click("Undo: Short answers"), sees("Undone: Short answers"))),
     Stop("memory", "#/memory", (sees("20 entries"),)),
     Stop("memory, empty", "#/memory", (sees("Your memory is still empty"),), scene="empty"),

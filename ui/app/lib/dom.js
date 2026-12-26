@@ -45,9 +45,9 @@ class Piece {
 
 /**
  * Describe an element or a Part. Children can be texts, numbers, pieces and lists of them. null and false are nothing.
- * Special properties: `key` (which one it is; for another key everything is made anew), `ref` (called with the element or Part once it is on the
- * page), `focus` (move the focus here once), `initial` (first value of a field; `value` instead always holds the field
- * to it).
+ * Special properties: `key` (which one it is; for another key everything is made anew), `ref` (called with the element or
+ * Part once it is on the page), `focus` (move the focus here once), `initial` (first value of a field; `value` instead
+ * always holds the field to it).
  */
 export function h(type, props, ...kids) {
   return new Piece(type, props ?? NONE, places(kids, '', []));
@@ -327,6 +327,20 @@ function answer(node, handler, event) {
     node.removeAttribute('aria-busy');
   });
 }
+
+/**
+ * Many people double-click on everything. The second half of it does nothing, because it can come down on another button
+ * that has just moved to this place.
+ */
+document.addEventListener(
+  'click',
+  (event) => {
+    if (event.detail < 2 || !event.target.closest('button')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+  true,
+);
 
 // ---- focus ----
 

@@ -36,6 +36,30 @@ for line in sys.stdin:
 """
 
 
+# Notices that stay until the person has seen them, in the words of the program.
+NEW_COMPUTER = {
+    "id": "computer:new-laptop",
+    "level": "warn",
+    "message": "“New laptop” was added to your brain on 12 May 2027, and can read all of it.",
+    "hint": "If that was not you, remove it in the list of computers right away, make a new recovery kit, and change the password of your storage.",
+    "can_close": True,
+}
+NEW_KIT = {
+    "id": "kit:second",
+    "level": "warn",
+    "message": "A new recovery kit was made on another computer. Older kits don't work any more.",
+    "hint": "If that was not you, remove the computers that you don't know, and make a new recovery kit here right away.",
+    "can_close": True,
+}
+FOREIGN_CHANGES = {
+    "id": "refused",
+    "level": "warn",
+    "message": "Somebody put changes into the storage that are not from your computers. Mytopus ignored them.",
+    "hint": "If you share this storage with somebody, change its password.",
+    "can_close": True,
+}
+
+
 # The program gives the copy a folder of its own inside of a cloud drive.
 ONE_DRIVE = "C:\\Users\\sam\\OneDrive\\Mytopus encrypted copy"
 GOOGLE_DRIVE = "G:\\My Drive\\Mytopus encrypted copy"

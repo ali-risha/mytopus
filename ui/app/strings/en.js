@@ -210,6 +210,11 @@ export default {
   'home.kit': 'Your recovery kit is not saved yet.',
   'home.kit.hint': 'If all your computers are lost or broken, only this kit can bring your memory back. It takes about two minutes.',
   'home.kit.open': 'Save my recovery kit',
+  'home.look': { one: 'Please look at this', other: 'Please look at these {n} things' },
+  'home.notice.seen': 'Got it',
+  // Below "“New laptop” was added to your brain", for example.
+  'home.notice.me': 'That was me',
+  'home.computers': 'Look at my computers',
   'home.waiting.open': { one: 'Look at it', other: 'Look at all {n}' },
   'home.lately': 'Saved lately',
   'home.lately.none': 'Nothing yet. What your agents save shows up here, and you can undo it.',

@@ -204,11 +204,18 @@ def test_from_the_first_start_to_three_computers(screens, tmp_path):
     for app in (desk, laptop, phone):
         look_at_every_screen(app)
 
-    # A removed computer says so, and gets nothing any more.
+    # The first computer has nothing to do with the third one, so it asks the person about it.
     desk.computer.until(
         lambda: (desk.computer.ask("copy.now"), len(desk.computer.ask("computers.list")["computers"]) == 3)[1],
         "three computers",
     )
+    desk.go("#/home")
+    desk.title("Please look at this")
+    desk.sees("“Phone” was added to your brain")
+    desk.click("That was me")
+    desk.title("Everything is fine")
+
+    # A removed computer says so, and gets nothing any more.
     desk.go("#/computers")
     desk.click("Remove: Phone")
     desk.click("Remove it")

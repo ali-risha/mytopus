@@ -452,6 +452,8 @@ NOT_FOR_EVERYONE = re.compile(
     r"push\w*|pull\w*|config\w*|payload|cache|hash|backend|instance|sessions?|prompts?|context window|llm)\b",
     re.IGNORECASE,
 )
+# These depend on a number that they don't say.
+ONE_OR_MORE = ("move.title", "server.text", "server.own.text", "known.odd.text")
 
 
 def test_texts_are_plain_and_complete(lib):
@@ -461,7 +463,7 @@ def test_texts_are_plain_and_complete(lib):
         forms = {"other": text} if isinstance(text, str) else text
         assert set(forms) in ({"other"}, {"one", "other"}), key
         places = set(re.findall(r"\{(\w+)\}", forms["other"]))
-        assert isinstance(text, str) or "n" in places or key in ("move.title", "server.text", "server.own.text"), key
+        assert isinstance(text, str) or "n" in places or key in ONE_OR_MORE, key
         for form in forms.values():
             assert form.strip() == form and form, key
             assert not NOT_FOR_EVERYONE.search(form), f"{key}: {form}"
