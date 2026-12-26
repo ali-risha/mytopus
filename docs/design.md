@@ -294,8 +294,17 @@ The provider could hold back files. Every change says which changes of other dev
 gaps and says which device's changes are missing. It cannot notice the newest changes if nobody else has seen them, and
 there is no such check for chats. The provider cannot change or invent anything, because every change is signed.
 
-A change is applied only when everything it depends on has arrived. If files are deleted in the storage, any device that
-still has the changes writes them again.
+A change is applied only when everything it depends on has arrived. If files are deleted or damaged in the storage, any
+device that still has what was in them writes it again.
+
+A device replaces packs only to take out what was erased, or to turn many small packs into one. It writes everything
+else from the old packs into a new one, also what it can't make sense of yet, looks whether that one is really there,
+and only then deletes the old ones. So nothing gets lost if it stops in between, or if another device does the same at
+that moment.
+
+If the files of a device were copied and both go on, the changes that reach the storage first count. The other device
+notices that its own ones don't fit any more. It says that this device exists twice, and from then on it only reads,
+until it is set up again.
 
 ## Chats
 

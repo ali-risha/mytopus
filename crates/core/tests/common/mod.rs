@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -12,7 +13,7 @@ use mytopus_core::keys::{PairCode, SecretKey};
 use mytopus_core::op::Kind;
 use mytopus_core::pairing::{Invitation, Joining, Step};
 use mytopus_core::remote::{Remote, RemoteError, RemoteFile, check_name};
-use mytopus_core::setup::{self, Opened};
+use mytopus_core::setup::{self, Opened, SetupError};
 use mytopus_core::spaces::PERSONAL;
 use mytopus_core::sync::{Report, SyncError, sync};
 use tempfile::TempDir;
@@ -172,6 +173,42 @@ impl Computer {
         assert!(remote.names("pair/").is_empty());
         Self {
             opened: *opened,
+            keychain,
+            dir,
+        }
+    }
+
+    /// The computer that somebody gets who has only the recovery kit.
+    pub fn restored(remote: &Memory, kit: &SecretKey, name: &str) -> Result<Self, SetupError> {
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = in_file(dir.path());
+        let opened = setup::recover(dir.path(), &*keychain, remote, kit, name)?;
+        Ok(Self {
+            opened,
+            keychain,
+            dir,
+        })
+    }
+
+    /// Copy all files to another computer, which then has the same key.
+    pub fn copied(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut open = vec![PathBuf::new()];
+        while let Some(path) = open.pop() {
+            std::fs::create_dir_all(dir.path().join(&path)).unwrap();
+            for entry in std::fs::read_dir(self.dir.path().join(&path)).unwrap() {
+                let entry = entry.unwrap();
+                let path = path.join(entry.file_name());
+                if entry.path().is_dir() {
+                    open.push(path);
+                } else {
+                    std::fs::copy(entry.path(), dir.path().join(path)).unwrap();
+                }
+            }
+        }
+        let keychain = in_file(dir.path());
+        Self {
+            opened: setup::open(dir.path(), &*keychain).unwrap(),
             keychain,
             dir,
         }

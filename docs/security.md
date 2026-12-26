@@ -145,7 +145,8 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - A change names its content only by the SHA-256. Each content starts with 32 random bytes, so the hash says nothing
   about it, and a content can be erased without breaking a signature.
 - Each computer numbers its changes, and each one has the hash of the one before. Two different changes with the same
-  number are noticed (“The computer … seems to exist twice.”).
+  number are noticed (“The computer … seems to exist twice.”). The one that was slower then sends nothing any more until
+  it is added again.
 - Each change says which changes of the other computers its author had seen. It is used only when all of them are there.
   If one is missing, Mytopus says whose changes are still on their way.
 - Changes are signed, then compressed, then filled up with zeros to a rounded size, then encrypted. The names of these

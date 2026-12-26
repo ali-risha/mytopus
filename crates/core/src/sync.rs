@@ -129,8 +129,10 @@ struct Notes {
     /// Computers whose changes were not complete in the last run that read something.
     #[serde(default)]
     missing: BTreeSet<DeviceId>,
-    /// Somebody uses a copy of this computer's files, and the changes of the copy came first. Its
-    /// own ones have the same numbers, so nobody could use them.
+    /// Somebody uses a copy of this computer's files, and the changes of the copy came first. The
+    /// ones that this computer made since then have the same numbers, so nobody can use them.
+    /// Until it is set up again, it only reads. It must not even tidy up in the storage, because
+    /// it believes things that the others will never hear of, such as a new recovery kit.
     #[serde(default)]
     is_twin: bool,
 }
@@ -146,6 +148,13 @@ struct PackNote {
     key: KeyId,
     /// The changes and contents in it, see [`mark`] and [`mark_of_change`].
     holds: BTreeSet<String>,
+    /// About how much memory they take.
+    #[serde(default)]
+    unpacked: usize,
+    /// A newer pack that has all of this one apart from what was erased. This one only has to be
+    /// deleted.
+    #[serde(default)]
+    copy: Option<String>,
     /// This computer sent it.
     #[serde(default)]
     mine: bool,
@@ -217,10 +226,19 @@ impl PackNote {
             listed,
             key,
             holds: changes.chain(contents).collect(),
+            unpacked: pack.size(),
+            copy: None,
             mine: false,
             waiting: false,
             cut: BTreeMap::new(),
         }
+    }
+
+    /// Whether to merge it with others. Packs with an older key stay as they are: one of them tells
+    /// a removed computer what happened, and it could not read that any more. A pack that takes
+    /// much memory would still be alone afterwards.
+    fn is_small(&self, current: &KeyId) -> bool {
+        self.mine && self.key == *current && self.size < SMALL_PACK && self.unpacked < FULL / 2
     }
 }
 
@@ -324,15 +342,20 @@ pub fn sync(store: &mut Store, ring: &mut Ring, remote: &dyn Remote) -> Result<R
     };
     let mut run = Run::start(store, ring, remote, true)?;
     run.pull()?;
-    if run.is_member() {
-        run.share_keys()?;
-        run.erase()?;
-        if run.push(&BTreeSet::new())? {
-            run.tidy_up()?;
-        }
+    let me = run.store.me().clone();
+    if !run.is_member() {
+        run.report.removed = run.store.state().membership.members.contains_key(&me);
+    } else if run.notes.is_twin {
+        run.report.forked.insert(me);
     } else {
-        let me = run.store.me();
-        run.report.removed = run.store.state().membership.members.contains_key(me);
+        run.share_keys()?;
+        match run.current_key() {
+            Some(key) => {
+                run.push(&key)?;
+                run.tidy_up(&key)?;
+            }
+            None => run.report.no_key = true,
+        }
     }
     run.report.unreadable = run.notes.bad.len();
     Ok(run.report)
@@ -588,15 +611,7 @@ impl<'a> Run<'a> {
         self.report.missing = self.notes.missing.clone();
         if !new.is_empty() {
             let mut left = self.read_inbox()?;
-            let mut rest = new.as_slice();
-            while !rest.is_empty() {
-                let mut size = 0_u64;
-                let fitting = rest.iter().take_while(|f| {
-                    size = size.saturating_add(claimed_size(f));
-                    size <= BATCH
-                });
-                let (batch, later) = rest.split_at(fitting.count().max(1));
-                rest = later;
+            for batch in batches(&new) {
                 left = self.read_batch(batch, left)?;
             }
         } else if has_gone {
@@ -702,12 +717,9 @@ impl<'a> Run<'a> {
         batch: &[&RemoteFile],
         mut left: Incoming,
     ) -> Result<Incoming, SyncError> {
-        // They are in the memory together, so none may be larger than the storage says.
-        let wanted = batch.iter().map(|f| (f.name.as_str(), claimed_size(f)));
-        let wanted: Vec<(&str, u64)> = wanted.collect();
         let mut packs = Vec::new();
         let mut size = 0;
-        for (file, data) in batch.iter().zip(fetch(self.remote, &wanted)) {
+        for (file, data) in batch.iter().zip(self.fetch_packs(batch)) {
             if let Some(fetched) = self.open(file, data)? {
                 size += fetched.pack.size();
                 packs.push(fetched);
@@ -723,6 +735,12 @@ impl<'a> Run<'a> {
             return Ok(left);
         }
         self.take_in(packs, left)
+    }
+
+    /// Fetch packs. They are in the memory together, so none may be larger than the storage says.
+    fn fetch_packs(&self, files: &[&RemoteFile]) -> Vec<Result<Vec<u8>, RemoteError>> {
+        let wanted = files.iter().map(|f| (f.name.as_str(), claimed_size(f)));
+        fetch(self.remote, &wanted.collect::<Vec<_>>())
     }
 
     /// Open a pack that was fetched. `None` if it is gone or can't be used.
@@ -888,11 +906,10 @@ impl<'a> Run<'a> {
                 *last = (*number).max(*last);
             }
         }
-        let mut changes = self.unsent(&self.there(&BTreeSet::new()));
+        let mut changes = self.unsent(&self.there());
         changes.retain(|(device, number)| needed.get(device).is_some_and(|last| number <= last));
         self.report.sent += changes.len();
-        self.send(key, changes, Vec::new())?;
-        Ok(())
+        self.send(key, changes, Vec::new())
     }
 
     /// Put wrapped keys into the storage that are missing or damaged there, and delete those of
@@ -975,16 +992,20 @@ impl<'a> Run<'a> {
         self.save_notes()
     }
 
-    /// Marks of everything that is in packs for all computers, apart from the packs in `without`.
-    /// Only the keys of the brain are for everybody. With another one, a stolen computer could make
-    /// a pack that nobody else can open.
-    fn there(&self, without: &BTreeSet<String>) -> HashSet<&str> {
+    /// The keys of the brain, as far as this computer knows them. What is in a pack with another key
+    /// does not count: a stolen computer could make one that nobody else can open.
+    fn known_keys(&self) -> HashSet<&KeyId> {
         let known = self.ring.known(&self.store.state().membership);
-        let keys: HashSet<&KeyId> = known.map(|(key, _)| key.id()).collect();
-        let packs = self.notes.packs.iter();
+        known.map(|(key, _)| key.id()).collect()
+    }
+
+    /// Marks of everything that is in packs for all computers.
+    fn there(&self) -> HashSet<&str> {
+        let keys = self.known_keys();
+        let packs = self.notes.packs.values();
         packs
-            .filter(|(name, note)| keys.contains(&note.key) && !without.contains(*name))
-            .flat_map(|(_, note)| note.holds.iter().map(String::as_str))
+            .filter(|note| keys.contains(&note.key))
+            .flat_map(|note| note.holds.iter().map(String::as_str))
             .collect()
     }
 
@@ -993,9 +1014,6 @@ impl<'a> Run<'a> {
         let mut changes = Vec::new();
         for entry in self.store.entries() {
             let (device, number) = (&entry.op.dev, entry.op.seq);
-            if self.notes.is_twin && device == self.store.me() {
-                continue;
-            }
             let signed = self.store.signed_after(device, number - 1).first();
             if signed.is_some_and(|s| !there.contains(mark_of_change(&entry.id, s).as_str())) {
                 changes.push((device.clone(), number));
@@ -1004,34 +1022,14 @@ impl<'a> Run<'a> {
         changes
     }
 
-    /// Put everything into the storage that is not there yet, or only in the packs in `without`.
-    /// Returns whether these packs are of no use any more.
-    fn push(&mut self, without: &BTreeSet<String>) -> Result<bool, SyncError> {
-        let there = self.there(without);
+    /// Put everything into the storage that is not there yet.
+    fn push(&mut self, key: &VaultKey) -> Result<(), SyncError> {
+        let there = self.there();
         let changes = self.unsent(&there);
-        let blobs = self.store.blobs();
         let mut contents = self.store.contents();
-        contents.retain(|digest| !there.contains(mark(digest)));
-        let (contents, lost): (Vec<_>, Vec<_>) = contents.into_iter().partition(|d| blobs.has(d));
-        // A pack can have the only good copy of a content that is damaged here.
-        let old = without.iter().filter_map(|name| self.last_note(name));
-        let is_needed = old
-            .flat_map(|note| &note.holds)
-            .any(|held| lost.iter().any(|digest| mark(digest) == held));
-        if is_needed {
-            return Ok(false);
-        }
-        if changes.is_empty() && contents.is_empty() {
-            return Ok(true);
-        }
-        let Some(key) = self.current_key() else {
-            self.report.no_key = true;
-            return Ok(false);
-        };
-        if without.is_empty() {
-            self.report.sent += changes.len();
-        }
-        self.send(&key, changes, contents)
+        contents.retain(|digest| !there.contains(mark(digest)) && self.store.blobs().has(digest));
+        self.report.sent += changes.len();
+        self.send(key, changes, contents)
     }
 
     /// The key for new files.
@@ -1040,21 +1038,19 @@ impl<'a> Run<'a> {
         key.cloned()
     }
 
-    /// Write packs with these changes and contents. Returns whether all contents could be read. The
-    /// others are sent when they can be read again.
+    /// Write packs with these changes and contents. A content that can't be read is left out. It is
+    /// sent when it can be read again.
     fn send(
         &mut self,
         key: &VaultKey,
         changes: Vec<(DeviceId, u64)>,
         contents: Vec<Digest>,
-    ) -> Result<bool, SyncError> {
+    ) -> Result<(), SyncError> {
         let mut pack = Pack::default();
         let mut size = 0;
-        let mut is_complete = true;
         // Contents first: whoever reads a change finds its content already there.
         for digest in contents {
             let Ok(Some(blob)) = self.store.blobs().get(&digest) else {
-                is_complete = false;
                 continue;
             };
             size += blob.data.len() * 4 / 3 + 200;
@@ -1077,10 +1073,11 @@ impl<'a> Run<'a> {
         if !pack.is_empty() {
             self.send_pack(key, pack)?;
         }
-        Ok(is_complete)
+        Ok(())
     }
 
-    fn send_pack(&mut self, key: &VaultKey, pack: Pack) -> Result<(), SyncError> {
+    /// Write one pack. Returns what the list of files should say about it.
+    fn send_pack(&mut self, key: &VaultKey, pack: Pack) -> Result<RemoteFile, SyncError> {
         let data = pack.seal(self.store.vault(), key)?;
         let name = format!("{PACKS}{}.age", hex(&random_bytes::<16>()));
         self.remote.put_new(&name, &data)?;
@@ -1089,74 +1086,198 @@ impl<'a> Run<'a> {
             mine: true,
             ..PackNote::of(&pack, key.id().clone(), size, size)
         };
-        self.notes.packs.insert(name, note);
+        self.notes.packs.insert(name.clone(), note);
+        self.save_notes()?;
+        Ok(RemoteFile { name, size })
+    }
+
+    /// Take out of the storage what should not be in it any more: erased contents, packs that can't
+    /// be opened, and many small packs, because these are slow to list and to fetch.
+    ///
+    /// Packs are deleted nowhere else. Nothing may get lost by it, no matter what this computer has
+    /// not heard of yet, what other computers do at the same moment, and where the run stops.
+    fn tidy_up(&mut self, key: &VaultKey) -> Result<(), SyncError> {
+        let erased = self.to_erase();
+        let has_erased = |note: &PackNote| note.holds.iter().any(|m| erased.contains(m.as_str()));
+        let keys = self.known_keys();
+        let (mut old, mut small, mut spare) = (Vec::new(), Vec::new(), Vec::new());
+        for (name, note) in self.notes.packs.iter().filter(|(_, note)| !note.waiting) {
+            if !keys.contains(&note.key) {
+                // Perhaps this computer has not heard yet that somebody was removed. If it wrote
+                // the contents again with its own newest key, that one could read them.
+                if has_erased(note) {
+                    spare.push(name.clone());
+                }
+            } else if note.copy.is_some() || has_erased(note) {
+                old.push(name.clone());
+            } else if note.is_small(key.id()) {
+                small.push(name.clone());
+            }
+        }
+        for (name, bad) in &self.notes.bad {
+            // The inbox can have a good copy with changes that still wait.
+            let is_open = self.notes.packs.contains_key(name);
+            let was = bad.was.as_ref().filter(|_| !is_open);
+            if was.is_some_and(|note| note.mine || has_erased(note)) {
+                spare.push(name.clone());
+            }
+        }
+        if small.len() >= MANY_PACKS {
+            old.append(&mut small);
+        }
+        self.replace(key, old)?;
+        self.delete_spare(spare)
+    }
+
+    /// Marks of the erased contents that this computer has to take out of the storage. When another
+    /// one erased something, it has a day to do it itself.
+    fn to_erase(&self) -> HashSet<&str> {
+        let (state, me, now) = (self.store.state(), self.store.me(), self.store.now());
+        let is_due = |device: &DeviceId, at: i64| device == me || now - at > ERASE_FOR_OTHERS_MS;
+        let mut erased = HashSet::new();
+        let mut items = HashSet::new();
+        for op in self.store.entries().map(|entry| &entry.op) {
+            if let Action::Forget { item, blobs } = &op.action
+                && is_due(&op.dev, op.at)
+                && state.membership.accepts(&op.dev, op.seq)
+            {
+                erased.extend(blobs.iter().map(mark));
+                items.insert(item);
+            }
+        }
+        // Edits by computers that had not heard yet that the item was erased.
+        for item in state.items.values().filter(|item| item.forgotten) {
+            let late = item.versions.iter().filter(|version| {
+                let is_old = items.contains(&item.id) && is_due(&version.dev, version.at);
+                version.dev == *me || is_old
+            });
+            erased.extend(late.filter_map(|version| version.body.as_ref()).map(mark));
+        }
+        erased
+    }
+
+    /// Write what is in these packs into new ones, apart from what was erased, and delete them.
+    ///
+    /// All of it comes from the packs themselves, because this computer may not know everything in
+    /// them. For example, the change that a content belongs to can still be on its way. It also does
+    /// not count on other packs that have the same: another computer could be replacing one of
+    /// those right now, and count on one of these.
+    fn replace(&mut self, key: &VaultKey, packs: Vec<String>) -> Result<(), SyncError> {
+        if packs.is_empty() {
+            return Ok(());
+        }
+        // An earlier run may have stopped before it could delete them.
+        let note = |name: &String| self.notes.packs.get(name);
+        let has_copy =
+            |name: &String| note(name).is_some_and(|n| n.copy.iter().any(|c| note(c).is_some()));
+        let (copied, packs): (Vec<_>, Vec<_>) = packs.into_iter().partition(has_copy);
+        self.delete_packs(&copied)?;
+        let files = packs.into_iter().filter_map(|name| {
+            let size = self.notes.packs.get(&name)?.listed;
+            Some(RemoteFile { name, size })
+        });
+        let files: Vec<RemoteFile> = files.collect();
+        let mut old = Vec::new();
+        let mut new = Pack::default();
+        for batch in batches(&files.iter().collect::<Vec<_>>()) {
+            for (file, data) in batch.iter().zip(self.fetch_packs(batch)) {
+                let Some(mut pack) = self.open_again(file, data)? else {
+                    continue;
+                };
+                self.store.leave_out_erased(&mut pack.blobs);
+                if !old.is_empty() && new.size() + pack.size() > FULL {
+                    self.put_instead(key, std::mem::take(&mut new), std::mem::take(&mut old))?;
+                }
+                new.ops.extend(pack.ops);
+                new.blobs.extend(pack.blobs);
+                old.push(file.name.clone());
+            }
+        }
+        self.put_instead(key, new, old)?;
         self.save_notes()
     }
 
-    /// Send again what is only in these packs, then delete them.
-    fn replace(&mut self, packs: &BTreeSet<String>) -> Result<(), SyncError> {
-        if packs.is_empty() || !self.push(packs)? {
+    /// Open a pack that this computer has read or sent before. `None` if it is gone, damaged, or not
+    /// the same any more. The next run finds out what to do about that.
+    fn open_again(
+        &mut self,
+        file: &RemoteFile,
+        data: Result<Vec<u8>, RemoteError>,
+    ) -> Result<Option<Pack>, SyncError> {
+        let Some(Fetched {
+            name, pack, note, ..
+        }) = self.open(file, data)?
+        else {
+            return Ok(None);
+        };
+        let known = self.notes.packs.get(&name);
+        if known.is_some_and(|known| known.holds == note.holds) {
+            return Ok(Some(pack));
+        }
+        self.notes.packs.remove(&name);
+        Ok(None)
+    }
+
+    /// Write a pack with everything that is in some old ones, then delete those.
+    fn put_instead(
+        &mut self,
+        key: &VaultKey,
+        mut pack: Pack,
+        old: Vec<String>,
+    ) -> Result<(), SyncError> {
+        if pack.is_empty() {
+            return self.delete_packs(&old);
+        }
+        let mut known = HashSet::new();
+        pack.ops
+            .retain(|signed| known.insert(mark_of_change(&signed.id(), signed)));
+        let copy = self.send_pack(key, pack)?;
+        let mut cut = BTreeMap::new();
+        for name in &old {
+            if let Some(note) = self.notes.packs.get_mut(name) {
+                note.copy = Some(copy.name.clone());
+                cut.extend(note.cut.clone());
+            }
+        }
+        if let Some(note) = self.notes.packs.get_mut(&copy.name) {
+            note.cut = cut;
+        }
+        self.save_notes()?;
+        // Deleting is the only thing that can't be taken back. So look first whether the storage
+        // really has the new one.
+        let data = self.remote.get(&copy.name, claimed_size(&copy));
+        if self.open_again(&copy, data)?.is_some() {
+            self.delete_packs(&old)?;
+        }
+        Ok(())
+    }
+
+    /// Delete packs that don't count, because they are damaged or their key is not known. But only
+    /// if everything that was in them is in good ones.
+    fn delete_spare(&mut self, packs: Vec<String>) -> Result<(), SyncError> {
+        if packs.is_empty() {
             return Ok(());
         }
-        for name in packs {
+        let mut done = self.there();
+        done.extend(self.store.state().erased.iter().map(mark));
+        let is_spare = |name: &String| {
+            let note = self.last_note(name);
+            note.is_some_and(|note| note.holds.iter().all(|mark| done.contains(mark.as_str())))
+        };
+        let spare: Vec<String> = packs.into_iter().filter(is_spare).collect();
+        self.delete_packs(&spare)
+    }
+
+    fn delete_packs(&mut self, names: &[String]) -> Result<(), SyncError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        for name in names {
             self.remote.delete(name)?;
             self.notes.packs.remove(name);
             self.notes.bad.remove(name);
         }
         self.save_notes()
-    }
-
-    /// Remove erased contents from the storage: replace the packs that have them.
-    fn erase(&mut self) -> Result<(), SyncError> {
-        let now = self.store.now();
-        let me = self.store.me().clone();
-        let mut erased = HashSet::new();
-        for entry in self.store.entries() {
-            if let Action::Forget { blobs, .. } = &entry.op.action
-                && (entry.op.dev == me || now - entry.op.at > ERASE_FOR_OTHERS_MS)
-            {
-                erased.extend(blobs.iter().map(mark));
-            }
-        }
-        // Edits of an erased item that arrived later.
-        let state = self.store.state();
-        for item in state.items.values().filter(|i| i.forgotten) {
-            let late = item.versions.iter().filter(|v| v.dev == me);
-            erased.extend(late.filter_map(|v| v.body.as_ref()).map(mark));
-        }
-        let names = self.notes.packs.keys().chain(self.notes.bad.keys());
-        let has_erased = |name: &&String| {
-            let note = self.last_note(name).filter(|note| !note.waiting);
-            note.is_some_and(|note| note.holds.iter().any(|m| erased.contains(m.as_str())))
-        };
-        let packs = names.filter(has_erased).cloned().collect();
-        self.replace(&packs)
-    }
-
-    /// Delete packs of this computer that were damaged in the storage, and merge its small ones,
-    /// because many small files are slow to list and to fetch.
-    fn tidy_up(&mut self) -> Result<(), SyncError> {
-        let is_mine = |bad: &BadNote| bad.was.as_ref().is_some_and(|note| note.mine);
-        let damaged = self.notes.bad.iter().filter(|(_, bad)| is_mine(bad));
-        for name in damaged.map(|(name, _)| name.clone()).collect::<Vec<_>>() {
-            self.replace(&BTreeSet::from([name]))?;
-        }
-        // Packs with an older key stay as they are. One of them tells a removed computer what
-        // happened, and it could not read that any more.
-        let current = self.current_key();
-        let is_small = |note: &PackNote| {
-            let is_current = current.as_ref().is_some_and(|key| *key.id() == note.key);
-            note.mine && !note.waiting && note.size < SMALL_PACK && is_current
-        };
-        let packs = self.notes.packs.iter();
-        let small: BTreeSet<String> = packs
-            .filter(|(_, note)| is_small(note))
-            .map(|(name, _)| name.clone())
-            .collect();
-        if small.len() < MANY_PACKS {
-            return Ok(());
-        }
-        self.replace(&small)
     }
 }
 
@@ -1186,6 +1307,21 @@ fn claimed_size(file: &RemoteFile) -> u64 {
         0 => MAX_SEALED,
         size => size.min(MAX_SEALED),
     }
+}
+
+/// Split a list of files into parts that can be in the memory together.
+fn batches<'a>(mut files: &'a [&'a RemoteFile]) -> impl Iterator<Item = &'a [&'a RemoteFile]> {
+    std::iter::from_fn(move || {
+        let mut size = 0_u64;
+        let fitting = files.iter().take_while(|file| {
+            size = size.saturating_add(claimed_size(file));
+            size <= BATCH
+        });
+        let count = fitting.count().max(1).min(files.len());
+        let (batch, later) = files.split_at(count);
+        files = later;
+        (!batch.is_empty()).then_some(batch)
+    })
 }
 
 /// Fetch several files at the same time, each with the largest size that is allowed. The results

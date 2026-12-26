@@ -10,11 +10,10 @@ use common::{Computer, Memory};
 use mytopus_core::blobs::Blob;
 use mytopus_core::body::{Author, Body};
 use mytopus_core::ids::{ItemId, KeyId, OpId, random_bytes};
-use mytopus_core::keychain::in_file;
 use mytopus_core::keys::{SecretKey, VaultKey};
 use mytopus_core::op::{Action, FORMAT, Kind, Op, Signed};
 use mytopus_core::pack::Pack;
-use mytopus_core::setup::{self, Opened, SetupError};
+use mytopus_core::setup::{self, Opened};
 
 /// The first change of somebody, written by hand.
 fn first_change(key: &SecretKey, action: Action) -> Op {
@@ -91,17 +90,6 @@ impl Computer {
 
     fn remove(&mut self, other: &Self) {
         setup::remove_computer(&mut self.opened.store, other.opened.store.me()).unwrap();
-    }
-
-    fn restored(remote: &Memory, kit: &SecretKey, name: &str) -> Result<Self, SetupError> {
-        let dir = tempfile::tempdir().unwrap();
-        let keychain = in_file(dir.path());
-        let opened = setup::recover(dir.path(), &*keychain, remote, kit, name)?;
-        Ok(Self {
-            opened,
-            keychain,
-            dir,
-        })
     }
 }
 

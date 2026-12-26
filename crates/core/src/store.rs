@@ -464,6 +464,24 @@ impl Store {
         contents
     }
 
+    /// Leave out what was erased for good. An edit by a computer that had not heard of it yet can
+    /// bring files that the order to erase does not name. They go together with their text.
+    pub(crate) fn leave_out_erased(&self, contents: &mut HashMap<Digest, Blob>) {
+        let erased = &self.state.erased;
+        let texts = contents
+            .iter()
+            .filter(|(digest, _)| erased.contains(*digest));
+        let bodies = texts.filter_map(|(_, blob)| serde_json::from_slice(&blob.data).ok());
+        let mut files: HashSet<Digest> = bodies.flat_map(|body| files_of(&body)).collect();
+        if !files.is_empty() {
+            // Something else could need them.
+            for digest in self.contents() {
+                files.remove(&digest);
+            }
+        }
+        contents.retain(|digest, _| !erased.contains(digest) && !files.contains(digest));
+    }
+
     /// Take in changes from the storage. Every signature is checked, and a change is only used
     /// when everything it depends on is there.
     pub fn ingest(&mut self, incoming: Incoming) -> Result<Ingested, StoreError> {

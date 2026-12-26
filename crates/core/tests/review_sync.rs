@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -12,12 +12,11 @@ use common::{Computer, Memory};
 use mytopus_core::blobs::Blob;
 use mytopus_core::ids::random_bytes;
 use mytopus_core::items::{Draft, Who};
-use mytopus_core::keychain::in_file;
 use mytopus_core::keys::{SecretKey, VaultKey};
-use mytopus_core::op::{Kind, Op, Signed};
+use mytopus_core::op::{Action, Kind, Op, Signed};
 use mytopus_core::pack::Pack;
 use mytopus_core::remote::{Remote, RemoteError, RemoteFile};
-use mytopus_core::setup::{self, SetupError};
+use mytopus_core::setup::{self, Opened, SetupError};
 use mytopus_core::spaces::PERSONAL;
 use mytopus_core::store::now_ms;
 use mytopus_core::sync::{Report, SyncError, sync};
@@ -47,15 +46,33 @@ fn plant(remote: &Memory, thief: &Computer, ops: Vec<Signed>) {
 
 /// The texts that somebody gets who has only the recovery kit.
 fn restored(remote: &Memory, kit: &SecretKey) -> Result<BTreeSet<String>, SetupError> {
-    let dir = tempfile::tempdir().unwrap();
-    let keychain = in_file(dir.path());
-    let opened = setup::recover(dir.path(), &*keychain, remote, kit, "New")?;
-    let computer = Computer {
-        opened,
-        keychain,
-        dir,
-    };
-    Ok(computer.texts())
+    Computer::restored(remote, kit, "New").map(|computer| computer.texts())
+}
+
+/// A storage that has the same files now, and then goes its own way.
+fn snapshot(remote: &Memory) -> Memory {
+    let copy = Memory::default();
+    let files = remote.files.lock().unwrap().clone();
+    copy.files.lock().unwrap().extend(files);
+    copy
+}
+
+/// Everything that is readable in the storage, by name, with the keys of a computer.
+fn packs(remote: &Memory, by: &Computer) -> Vec<(String, Pack)> {
+    let (store, ring) = (&by.opened.store, &by.opened.ring);
+    let files = remote.files.lock().unwrap();
+    let packs = files.iter().filter(|(name, _)| name.starts_with("packs/"));
+    let opened = packs.filter_map(|(name, data)| {
+        let pack = Pack::open(store.vault(), ring.keys(), data).ok()?;
+        Some((name.clone(), pack))
+    });
+    opened.collect()
+}
+
+fn seal(pack: &Pack, by: &Computer) -> Vec<u8> {
+    let Opened { store, ring } = &by.opened;
+    let key = ring.current(&store.state().membership).unwrap();
+    pack.seal(store.vault(), key).unwrap()
 }
 
 /// Cut a file in the storage to its first half, as after an upload that was interrupted.
@@ -365,6 +382,414 @@ fn copies_that_only_look_right_do_not_count_as_sent() {
         a.sync(&remote);
         assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
     }
+}
+
+/// Bring two computers up to date at the same moment: each one looks at the storage before the
+/// other one changes it.
+fn sync_both(remote: &Memory, a: &mut Computer, b: &mut Computer) {
+    let (one, two) = (snapshot(remote), snapshot(remote));
+    a.sync(&one);
+    b.sync(&two);
+    let (one, two) = (one.files.into_inner(), two.files.into_inner());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    let before = remote.names("");
+    let mut files = remote.files.lock().unwrap();
+    files.retain(|name, _| one.contains_key(name) && two.contains_key(name));
+    files.extend(
+        one.into_iter()
+            .chain(two)
+            .filter(|(name, _)| !before.contains(name)),
+    );
+}
+
+/// Whether some of the packs that a computer can open have this text.
+fn is_there(remote: &Memory, by: &Computer, text: &str) -> bool {
+    let packs = packs(remote, by);
+    let mut blobs = packs.iter().flat_map(|(_, pack)| pack.blobs.values());
+    blobs.any(|blob| String::from_utf8_lossy(&blob.data).contains(text))
+}
+
+/// Somebody copies the disk of a computer. Both go on, and the old one is faster.
+#[test]
+fn a_copied_computer_does_not_take_anything_away() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    let erased = a.save("to be erased");
+    for i in 0..30 {
+        a.save(&format!("early {i}"));
+        a.sync(&remote);
+    }
+    let mut twin = a.copied();
+    a.save("from the real one");
+    a.sync(&remote);
+    let before = remote.names("");
+    twin.opened.store.forget(&Who::Person, &erased).unwrap();
+    for i in 0..15 {
+        twin.save(&format!("from the copy {i}"));
+        twin.sync(&remote);
+    }
+    assert_eq!(remote.names(""), before);
+    assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+}
+
+/// Nobody ever hears of the kit that was made on the copy, so the old one has to go on working.
+#[test]
+fn a_recovery_kit_from_a_copied_computer_does_not_make_the_real_one_useless() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    a.save("precious");
+    a.sync(&remote);
+    let mut twin = a.copied();
+    a.save("from the real one");
+    a.sync(&remote);
+    let Opened { store, ring } = &mut twin.opened;
+    setup::replace_kit(store, ring, &SecretKey::generate()).unwrap();
+    twin.sync(&remote);
+    assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+}
+
+/// Only the text of a new entry is in the storage yet, and another computer replaces the pack that
+/// has it.
+#[test]
+fn contents_that_nobody_knows_yet_are_not_deleted() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    let erased = a.save("to be erased");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    let before = remote.names("packs/");
+    a.save("precious");
+    a.sync(&remote);
+    let new = new_packs(&remote, &before);
+    let (mut together, mut late) = (Pack::default(), Pack::default());
+    for (name, pack) in packs(&remote, &a) {
+        let changes = if new.contains(&name) {
+            &mut late.ops
+        } else {
+            &mut together.ops
+        };
+        changes.extend(pack.ops);
+        together.blobs.extend(pack.blobs);
+        remote.delete(&name).unwrap();
+    }
+    let put = |name: &str, pack: &Pack| {
+        let name = format!("packs/{}.age", name.repeat(32));
+        remote.put_new(&name, &seal(pack, &a)).unwrap();
+    };
+    put("0", &together);
+    b.sync(&remote);
+    b.opened.store.forget(&Who::Person, &erased).unwrap();
+    b.sync(&remote);
+    assert!(!is_there(&remote, &b, "to be erased"));
+    put("1", &late);
+    b.sync(&remote);
+    let expected = BTreeSet::from(["precious".to_owned()]);
+    assert_eq!(b.texts(), expected);
+    assert_eq!(restored(&remote, &kit).unwrap(), expected);
+}
+
+/// Each of them replaces a pack, and finds that something in it is also in the other one.
+#[test]
+fn two_computers_that_tidy_up_at_the_same_time_leave_everything_there() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    let one = a.save("first to be erased");
+    let two = a.save("second to be erased");
+    a.save("precious");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    a.sync(&remote);
+    let mut all = Pack::default();
+    for (name, pack) in packs(&remote, &a) {
+        all.ops.extend(pack.ops);
+        all.blobs.extend(pack.blobs);
+        remote.delete(&name).unwrap();
+    }
+    for (n, other) in ["second to be", "first to be"].into_iter().enumerate() {
+        let mut part = all.clone();
+        let is_other = |blob: &Blob| String::from_utf8_lossy(&blob.data).contains(other);
+        part.blobs.retain(|_, blob| !is_other(blob));
+        let name = format!("packs/{n:032x}.age");
+        remote.put_new(&name, &seal(&part, &a)).unwrap();
+    }
+    sync_both(&remote, &mut a, &mut b);
+    a.opened.store.forget(&Who::Person, &one).unwrap();
+    b.opened.store.forget(&Who::Person, &two).unwrap();
+    sync_both(&remote, &mut a, &mut b);
+    assert!(is_there(&remote, &a, "precious"));
+    assert!(!is_there(&remote, &a, "to be erased"));
+    let expected = BTreeSet::from(["precious".to_owned()]);
+    assert_eq!(restored(&remote, &kit).unwrap(), expected);
+}
+
+/// The network fails at each point while a computer erases something and merges its small packs.
+#[test]
+fn a_run_that_stops_while_it_tidies_up_loses_nothing() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    let mut skill = Draft::new(Kind::Skill, PERSONAL, "skill", "to be erased");
+    let large = random_bytes::<300_000>().to_vec();
+    skill.files.insert("large".into(), Some(large));
+    let erased = a.opened.store.save(&Who::Person, skill).unwrap().id;
+    a.sync(&remote);
+    // With one more, there are enough small packs.
+    for i in 1..40 {
+        a.save(&format!("text {i}"));
+        a.sync(&remote);
+        assert_eq!(remote.names("packs/").len(), 1 + i);
+    }
+    a.opened.store.forget(&Who::Person, &erased).unwrap();
+    a.save("last");
+    let before = remote.names("packs/");
+    // The new pack comes at call 5. After 41 calls that read, the copy of everything comes at 47.
+    let mut left = BTreeSet::new();
+    for calls in [5, 6, 30, 47, 48, 49, 50, 70, 0] {
+        let (remote, mut a) = (snapshot(&remote), a.copied());
+        remote.fail_after(calls);
+        assert_eq!(a.try_sync(&remote).is_ok(), calls == 0);
+        remote.fail_after(0);
+        let names = remote.names("packs/");
+        left.insert(before.iter().filter(|name| names.contains(name)).count());
+        let mut found = restored(&snapshot(&remote), &kit).unwrap();
+        found.remove("to be erased");
+        let mut expected = a.texts();
+        if calls == 5 {
+            expected.remove("last");
+        }
+        assert_eq!(found, expected, "stopped at call {calls}");
+        a.sync(&remote);
+        assert!(!is_there(&remote, &a, "to be erased"));
+        assert!(remote.names("packs/").len() < 5);
+        assert_eq!(restored(&remote, &kit).unwrap(), a.texts());
+    }
+    // It really stopped before the first one was deleted, and in the middle.
+    assert!(left.contains(&40) && left.contains(&0), "{left:?}");
+    assert!(left.iter().any(|n| (10..30).contains(n)), "{left:?}");
+}
+
+/// A storage that keeps every file, for example because somebody protected them against changes.
+struct Keeper(Memory);
+
+impl Remote for Keeper {
+    fn describe(&self) -> String {
+        self.0.describe()
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.0.list(prefix)
+    }
+
+    fn get(&self, name: &str, max: u64) -> Result<Vec<u8>, RemoteError> {
+        self.0.get(name, max)
+    }
+
+    fn put_new(&self, name: &str, data: &[u8]) -> Result<(), RemoteError> {
+        self.0.put_new(name, data)
+    }
+
+    fn delete(&self, _: &str) -> Result<(), RemoteError> {
+        Err(RemoteError::Denied("files are protected".into()))
+    }
+}
+
+#[test]
+fn a_storage_that_refuses_to_delete_does_not_fill_up() {
+    let keeper = Keeper(Memory::default());
+    let (mut a, kit) = Computer::first("A");
+    let erased = a.save("to be erased");
+    let sync = |a: &mut Computer| sync(&mut a.opened.store, &mut a.opened.ring, &keeper);
+    sync(&mut a).unwrap();
+    a.opened.store.forget(&Who::Person, &erased).unwrap();
+    for i in 0..45 {
+        a.save(&format!("text {i}"));
+        // The person has to know that it could not be erased. New texts arrive all the same.
+        assert!(sync(&mut a).is_err());
+    }
+    let count = keeper.0.names("packs/").len();
+    assert!(count < 50, "{count}");
+    for _ in 0..3 {
+        assert!(sync(&mut a).is_err());
+    }
+    assert_eq!(keeper.0.names("packs/").len(), count);
+    a.sync(&keeper.0);
+    assert!(!is_there(&keeper.0, &a, "to be erased"));
+    assert!(keeper.0.names("packs/").len() < 10);
+    assert_eq!(restored(&keeper.0, &kit).unwrap(), a.texts());
+}
+
+/// A storage that is full, but says that it has saved everything.
+struct Full(Memory);
+
+impl Remote for Full {
+    fn describe(&self) -> String {
+        self.0.describe()
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.0.list(prefix)
+    }
+
+    fn get(&self, name: &str, max: u64) -> Result<Vec<u8>, RemoteError> {
+        self.0.get(name, max)
+    }
+
+    fn put_new(&self, name: &str, data: &[u8]) -> Result<(), RemoteError> {
+        self.0.put_new(name, &vec![0; data.len()])
+    }
+
+    fn delete(&self, name: &str) -> Result<(), RemoteError> {
+        self.0.delete(name)
+    }
+}
+
+#[test]
+fn a_pack_is_only_deleted_after_a_look_at_its_copy() {
+    let remote = Memory::default();
+    let (mut a, kit) = Computer::first("A");
+    let erased = a.save("to be erased");
+    a.save("precious");
+    a.sync(&remote);
+    let before = remote.names("packs/");
+    a.opened.store.forget(&Who::Person, &erased).unwrap();
+    let full = Full(remote);
+    for _ in 0..3 {
+        sync(&mut a.opened.store, &mut a.opened.ring, &full).unwrap();
+    }
+    let names = full.0.names("packs/");
+    assert!(before.iter().all(|name| names.contains(name)));
+    assert!(names.len() < before.len() + 5, "{names:?}");
+    a.sync(&full.0);
+    assert!(!is_there(&full.0, &a, "to be erased"));
+    assert_eq!(restored(&full.0, &kit).unwrap(), a.texts());
+}
+
+/// What a removed computer did after its last change that counts does not count, and it must not keep
+/// the others busy for ever either.
+#[test]
+fn an_order_to_erase_that_does_not_count_is_ignored() {
+    static LATER: AtomicI64 = AtomicI64::new(0);
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    let id = b.save("precious");
+    b.sync(&remote);
+    let mut thief = a.invite(&remote, "Thief");
+    a.sync(&remote);
+    let me = thief.opened.store.me().clone();
+    let last = thief.opened.store.heights().get(&me).copied().unwrap_or(0);
+    // It only sends the order, so the text is still in the storage.
+    thief.opened.store.forget(&Who::Person, &id).unwrap();
+    let ops = thief.opened.store.signed_after(&me, last).to_vec();
+    let pack = Pack {
+        ops,
+        blobs: HashMap::new(),
+    };
+    let name = format!("packs/{}.age", "f".repeat(32));
+    remote.put_new(&name, &seal(&pack, &a)).unwrap();
+    a.sync(&remote);
+    assert!(a.texts().is_empty());
+    let remove = Action::DeviceRemove { device: me, last };
+    a.opened.store.write(|w| w.add(remove)).unwrap();
+    a.opened
+        .store
+        .set_clock(|| now_ms() + LATER.load(Ordering::SeqCst));
+    a.sync(&remote);
+    assert_eq!(a.texts(), BTreeSet::from(["precious".to_owned()]));
+    LATER.store(25 * 60 * 60 * 1000, Ordering::SeqCst);
+    a.sync(&remote);
+    let names = remote.names("");
+    for _ in 0..2 {
+        assert_eq!(a.sync(&remote), Report::default());
+    }
+    assert_eq!(remote.names(""), names);
+    assert_eq!(a.texts(), BTreeSet::from(["precious".to_owned()]));
+}
+
+/// One computer erases a skill while another one changes it and adds a file. Neither the new text nor
+/// the file may stay in the storage, even if the other computer never comes back.
+#[test]
+fn a_late_edit_of_an_erased_entry_leaves_nothing() {
+    static LATER: AtomicI64 = AtomicI64::new(0);
+    for comes_back in [true, false] {
+        LATER.store(0, Ordering::SeqCst);
+        let remote = Memory::default();
+        let (mut a, _) = Computer::first("A");
+        a.save("precious");
+        let mut skill = Draft::new(Kind::Skill, PERSONAL, "skill", "first text");
+        skill.files.insert("a".into(), Some(b"first file".to_vec()));
+        let id = a.opened.store.save(&Who::Person, skill).unwrap().id;
+        a.sync(&remote);
+        let mut b = a.invite(&remote, "B");
+        a.sync(&remote);
+        a.opened.store.forget(&Who::Person, &id).unwrap();
+        let mut edit = Draft::of(&b.opened.store.view(&Who::Person, &id).unwrap());
+        edit.text = "late text".into();
+        edit.files.insert("b".into(), Some(b"late file".to_vec()));
+        b.opened.store.save(&Who::Person, edit).unwrap();
+        sync_both(&remote, &mut a, &mut b);
+        assert!(is_there(&remote, &a, "late text") && is_there(&remote, &a, "late file"));
+        a.opened
+            .store
+            .set_clock(|| now_ms() + LATER.load(Ordering::SeqCst));
+        a.sync(&remote);
+        if comes_back {
+            b.sync(&remote);
+        } else {
+            LATER.store(25 * 60 * 60 * 1000, Ordering::SeqCst);
+            a.sync(&remote);
+        }
+        for text in ["first text", "first file", "late text", "late file"] {
+            assert!(!is_there(&remote, &a, text), "{text}");
+        }
+        assert!(is_there(&remote, &a, "precious"));
+    }
+}
+
+/// The storage holds back that a computer was removed. Somebody who does not know that must not write
+/// contents again so that the removed one can read them.
+#[test]
+fn contents_are_not_written_again_for_a_removed_computer() {
+    let remote = Memory::default();
+    let (mut a, _) = Computer::first("A");
+    let erased = a.save("to be erased");
+    a.sync(&remote);
+    let mut b = a.invite(&remote, "B");
+    let thief = a.invite(&remote, "Thief");
+    a.sync(&remote);
+    b.sync(&remote);
+    let before = remote.names("packs/");
+    let old = packs(&remote, &a);
+    setup::remove_computer(&mut a.opened.store, thief.opened.store.me()).unwrap();
+    a.save("not for the thief");
+    a.sync(&remote);
+    let mut held_back = BTreeMap::new();
+    let mut contents = Pack::default();
+    for name in new_packs(&remote, &before) {
+        let data = remote.files.lock().unwrap().remove(&name).unwrap();
+        held_back.insert(name, data);
+    }
+    let Opened { store, ring } = &a.opened;
+    let new = held_back.values();
+    let new = new.map(|data| Pack::open(store.vault(), ring.keys(), data).unwrap());
+    for pack in new.chain(old.into_iter().map(|(_, pack)| pack)) {
+        contents.blobs.extend(pack.blobs);
+    }
+    let name = format!("packs/{}.age", "f".repeat(32));
+    remote.put_new(&name, &seal(&contents, &a)).unwrap();
+    b.sync(&remote);
+    b.opened.store.forget(&Who::Person, &erased).unwrap();
+    b.sync(&remote);
+    assert!(is_there(&remote, &b, "not for the thief"));
+    assert!(!is_there(&remote, &thief, "not for the thief"));
+    // Now it hears of everything.
+    remote.files.lock().unwrap().extend(held_back);
+    for _ in 0..2 {
+        b.sync(&remote);
+    }
+    assert_eq!(b.texts(), BTreeSet::from(["not for the thief".to_owned()]));
+    assert!(!is_there(&remote, &b, "to be erased"));
+    assert!(!is_there(&remote, &thief, "not for the thief"));
 }
 
 #[test]

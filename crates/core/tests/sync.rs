@@ -419,23 +419,15 @@ fn a_copied_computer_is_told_to_set_itself_up_again() {
     let (mut a, _) = Computer::first("A");
     a.save("one");
     a.sync(&remote);
-    let copy = tempfile::tempdir().unwrap();
-    for file in walk(a.dir.path()) {
-        let target = copy.path().join(file.strip_prefix(a.dir.path()).unwrap());
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::copy(&file, &target).unwrap();
-    }
-    let keychain = in_file(copy.path());
-    let mut twin = Computer {
-        opened: setup::open(copy.path(), &*keychain).unwrap(),
-        keychain,
-        dir: copy,
-    };
+    let mut twin = a.copied();
     a.save("from the real one");
     a.sync(&remote);
     twin.save("from the copy");
-    let report = twin.sync(&remote);
-    assert_eq!(report.forked, BTreeSet::from([a.opened.store.me().clone()]));
+    // It says so until somebody does something about it.
+    for _ in 0..2 {
+        let report = twin.sync(&remote);
+        assert_eq!(report.forked, BTreeSet::from([a.opened.store.me().clone()]));
+    }
     // The copy did not disturb the others.
     let report = a.sync(&remote);
     assert!(report.forked.is_empty(), "{report:?}");
@@ -449,20 +441,9 @@ fn a_restored_backup_gets_its_own_later_changes_back() {
     let (mut a, _) = Computer::first("A");
     a.save("one");
     a.sync(&remote);
-    let backup = tempfile::tempdir().unwrap();
-    for file in walk(a.dir.path()) {
-        let target = backup.path().join(file.strip_prefix(a.dir.path()).unwrap());
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::copy(&file, &target).unwrap();
-    }
+    let mut restored = a.copied();
     a.save("two");
     a.sync(&remote);
-    let keychain = in_file(backup.path());
-    let mut restored = Computer {
-        opened: setup::open(backup.path(), &*keychain).unwrap(),
-        keychain,
-        dir: backup,
-    };
     let report = restored.sync(&remote);
     assert!(report.forked.is_empty());
     assert_eq!(restored.texts(), a.texts());
