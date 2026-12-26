@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::chats::ChatError;
 use crate::files;
 use crate::ids::{DeviceId, KeyId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
@@ -35,6 +36,8 @@ pub enum SetupError {
     Keychain(#[from] KeychainError),
     #[error(transparent)]
     Sync(#[from] SyncError),
+    #[error(transparent)]
+    Chats(#[from] ChatError),
     #[error("A key can't be stored: {0}")]
     Ring(#[from] RingError),
     #[error("A file of the brain can't be used: {0}")]

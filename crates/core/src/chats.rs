@@ -656,6 +656,45 @@ impl<'a> Chats<'a> {
         })
     }
 
+    /// The chats that were erased in another brain on this computer, by the ids that they would have
+    /// in this one.
+    pub(crate) fn erased_in(&self, old: &Chats) -> Result<Vec<ChatId>, ChatError> {
+        let mut found = Vec::new();
+        for (agent, session) in old
+            .load()?
+            .seen
+            .keys()
+            .filter_map(|key| key.split_once(' '))
+        {
+            if old.is_erased(&old.id_of(agent, session)?) {
+                found.push(self.id_of(agent, session)?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Take over all chats of another brain on this computer. They get other ids and other keys.
+    pub(crate) fn take_over(&self, old: &Chats) -> Result<(), ChatError> {
+        let before = old.load()?;
+        self.change(|index| {
+            for known in old.visible(&Who::Person, &before) {
+                // A damaged file can't be read in the old brain either.
+                let Some(opened) = old.open_file(&known.info.id, known.n) else {
+                    continue;
+                };
+                let mut info = opened.info;
+                info.id = self.id_of(&info.agent, &info.session)?;
+                if info.computer == *old.store.me() {
+                    info.computer = self.store.me().clone();
+                }
+                self.write(index, 1, info, &opened.messages)?;
+            }
+            index.seen = before.seen;
+            index.agents = before.agents;
+            Ok(())
+        })
+    }
+
     /// Sign, encrypt and store one chat, and remove its older file.
     fn write(
         &self,

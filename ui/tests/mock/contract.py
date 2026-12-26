@@ -231,7 +231,7 @@ METHODS = {
             "places": [SUGGESTION],
         },
     ),
-    "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO)}, {"kit": KIT}),
+    "setup.create": ({"computer_name": TEXT, "put_aside": Optional(YES_NO), "take_over": Optional(YES_NO)}, {"kit": KIT}),
     "setup.recover_open": (
         {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "put_aside": Optional(YES_NO)},
         {"computers": [COMPUTER], "missing": [TEXT], "incomplete": YES_NO},

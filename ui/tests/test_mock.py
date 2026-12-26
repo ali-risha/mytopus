@@ -111,7 +111,12 @@ def test_a_whole_life():
     program.call("computers.remove", {"id": program.computers[-1]["id"]})
     program.call("recovery.new", {})
     program.call("settings.set", {"theme": "dark"})
-    program.call("copy.set", {"place": None})
+    memory = program.call("items.list", {})
+    fresh = program.call("setup.create", {"computer_name": "Laptop", "take_over": True})["kit"]
+    assert fresh["key"] != kit["key"]
+    assert program.call("items.list", {}) == memory
+    assert [computer["name"] for computer in program.call("computers.list", {})["computers"]] == ["Laptop"]
+    assert program.call("copy.get", {})["place"] is None
     assert program.complaints == []
 
 

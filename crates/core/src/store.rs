@@ -363,13 +363,18 @@ impl Store {
         Ok(true)
     }
 
+    /// Nobody can write as long as the result lives, not even through this store.
+    pub fn hold(&self) -> Result<Lock, StoreError> {
+        lock(&self.dir.join("lock"), LOCK_WAIT)
+    }
+
     /// Make changes. Other programs can't write until this is done. `work` sees the newest state.
     /// If it fails, nothing is written.
     pub fn write<T, E: From<StoreError>>(
         &mut self,
         work: impl FnOnce(&mut Writer) -> Result<T, E>,
     ) -> Result<T, E> {
-        let _lock = lock(&self.dir.join("lock"), LOCK_WAIT)?;
+        let _lock = self.hold()?;
         self.refresh()?;
         let mut writer = Writer {
             store: self,
@@ -578,14 +583,30 @@ impl Writer<'_> {
         self.add_blob(serde_json::to_vec(body).expect("a content can be written as JSON"))
     }
 
+    /// Add a content that already has a salt, and with it a name.
+    pub(crate) fn add_as_it_is(&mut self, blob: Blob) {
+        self.blobs.push(blob);
+    }
+
     /// Sign and add one change of this device.
     pub fn add(&mut self, action: Action) -> Result<OpId, StoreError> {
+        let now = self.store.now();
+        self.add_at(now, action)
+    }
+
+    /// Sign and add one change of this device that was really made earlier.
+    pub(crate) fn add_at(&mut self, at: i64, action: Action) -> Result<OpId, StoreError> {
         let key = self.store.key.clone();
-        self.add_as(&key, action)
+        self.sign(&key, at, action)
     }
 
     /// Sign and add one change with another key, which must be the recovery kit's.
     pub fn add_as(&mut self, key: &SecretKey, action: Action) -> Result<OpId, StoreError> {
+        let now = self.store.now();
+        self.sign(key, now, action)
+    }
+
+    fn sign(&mut self, key: &SecretKey, at: i64, action: Action) -> Result<OpId, StoreError> {
         let dev = key.public().id();
         let store = &*self.store;
         let own = self.ops.iter().filter(|(_, e)| e.op.dev == dev);
@@ -614,7 +635,7 @@ impl Writer<'_> {
             seq,
             prev: last.map(|e| e.id.clone()),
             seen,
-            at: next.max(store.now()).min(MAX_TIME),
+            at: next.max(at).min(MAX_TIME),
             dev,
             action,
         };

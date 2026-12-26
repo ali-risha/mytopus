@@ -220,6 +220,7 @@ impl From<SetupError> for ApiError {
             SetupError::Store(e) => e.into(),
             SetupError::Keychain(e) => e.into(),
             SetupError::Sync(e) => e.into(),
+            SetupError::Chats(e) => e.into(),
             SetupError::Ring(_) | SetupError::Io(_) => Self::new(Code::Internal, message),
             SetupError::KeyMissing => Self::new(Code::Internal, message).hint(
                 "It was in the keychain of this computer. If it does not come back, set up this \

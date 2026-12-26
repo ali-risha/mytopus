@@ -396,11 +396,17 @@ class Program:
         if self.phase == "newer" or (self.phase in ("locked", "damaged") and not put_aside):
             raise Problem("internal", *CLOSED[self.phase])
 
-    def do_setup_create(self, computer_name, put_aside=False):
-        self.may_set_up(put_aside)
+    def do_setup_create(self, computer_name, put_aside=False, take_over=False):
+        if not take_over:
+            self.may_set_up(put_aside)
+        elif self.phase in CLOSED and self.phase != "removed":
+            raise Problem("internal", *CLOSED[self.phase])
+        elif self.phase == "new":
+            raise Problem("not_ready", "There is no brain on this computer.", "Set up Mytopus in the app first.")
         self.start(computer_name)
         self.kit_saved = False
-        self.next_key = self.key
+        self.key = self.next_key = self.new_key()
+        self.place = self.place_label = self.copy_problem = None
         return {"kit": self.kit(self.key)}
 
     @staticmethod
