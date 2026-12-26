@@ -200,6 +200,10 @@ impl Inner {
     }
 
     pub(crate) fn computers_add_start(&self) -> Answer<ShownCode> {
+        self.show_code(VALID_MS)
+    }
+
+    fn show_code(&self, time: i64) -> Answer<ShownCode> {
         let (config, key) = self.brain(|brain| {
             check_heard(brain.store)?;
             Ok((brain.config.clone(), brain.store.key().clone()))
@@ -207,7 +211,7 @@ impl Inner {
         let remote = self.remote(&config)?;
         // The new computer needs a complete copy, so bring it up to date in the meantime.
         self.signal.copy_now();
-        let invitation = Invitation::new(&*remote, key)?;
+        let invitation = Invitation::new(&*remote, key)?.valid_for(time);
         let code = invitation.code().show();
         let answer = ShownCode {
             qr: qr(&code),
@@ -538,4 +542,110 @@ pub(crate) fn check_number(seen: Option<&str>, right: Option<String>) -> Answer<
 fn no_code() -> ApiError {
     ApiError::new(Code::Changed, "This code can't be used any more.")
         .hint("Start again to get a new code.")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use mytopus_agents::{Machine, Os};
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::{App, Known, Places};
+
+    struct Pc {
+        app: App,
+        _dir: TempDir,
+    }
+
+    impl Pc {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("home");
+            fs::create_dir(&home).unwrap();
+            // Never touch the real keychain.
+            fs::write(home.join("keychain"), "file\n").unwrap();
+            fs::write(dir.path().join("program"), "the program").unwrap();
+            let places = Places {
+                home,
+                brain: dir.path().join("Mytopus"),
+                machine: Machine {
+                    os: Os::Linux,
+                    home: dir.path().into(),
+                    vars: BTreeMap::new(),
+                },
+                program: dir.path().join("program"),
+            };
+            let nobody = Known {
+                connectors: Vec::new(),
+                readers: Vec::new(),
+            };
+            let app = App::with_agents(places, nobody);
+            Self { app, _dir: dir }
+        }
+
+        fn ask(&self, method: &str, params: Value) -> Value {
+            self.app.call(method, params).unwrap()
+        }
+
+        /// How it goes with the code: the state on the old computer.
+        fn state(&self) -> Value {
+            self.ask("computers.add_status", json!({}))["state"].clone()
+        }
+    }
+
+    fn messages(storage: &Path) -> usize {
+        fs::read_dir(storage.join("pair")).unwrap().count()
+    }
+
+    /// The tests in `tests/computers.rs` can't wait for half an hour.
+    #[test]
+    fn a_code_ends_after_a_while() {
+        let storage = tempfile::tempdir().unwrap();
+        let place = json!({"type": "folder", "path": storage.path()});
+        let desk = Pc::new();
+        desk.ask("setup.create", json!({"computer_name": "Desk"}));
+        desk.ask("copy.set", json!({"place": place}));
+        desk.app.work_once();
+        let computers = || desk.ask("computers.list", json!({}))["computers"].clone();
+
+        // Nobody has used it.
+        desk.app.inner.show_code(-1).unwrap();
+        assert_eq!(messages(storage.path()), 1);
+        assert_eq!(desk.state(), "expired");
+        assert_eq!(messages(storage.path()), 0);
+
+        // The person looks at the number for too long, and says yes then.
+        for is_looking in [true, false] {
+            let time = 4_000;
+            let code = desk.app.inner.show_code(time).unwrap().code;
+            let start = Instant::now();
+            let laptop = Pc::new();
+            let request = json!({"code": code, "place": place, "computer_name": "Laptop"});
+            laptop.ask("setup.join_start", request);
+            let joining = || laptop.ask("setup.join_status", json!({}));
+            joining();
+            let check = desk.ask("computers.add_status", json!({}))["check"].clone();
+            assert_eq!(joining()["check"], check);
+            let yes = json!({"yes": true, "check": check});
+            laptop.ask("setup.join_answer", yes.clone());
+            assert!(check.is_string(), "this took longer than the code is valid");
+            thread::sleep(Duration::from_millis(time as u64 + 50).saturating_sub(start.elapsed()));
+            if !is_looking {
+                desk.app.work_once();
+            }
+            let end = desk.ask("computers.add_answer", yes);
+            assert_eq!(
+                end,
+                json!({"state": "expired", "name": null, "check": null})
+            );
+            assert_eq!(desk.state(), "expired");
+            // Nobody has to wait there.
+            assert_eq!(joining()["state"], "refused");
+            assert_eq!(computers().as_array().unwrap().len(), 1);
+        }
+    }
 }

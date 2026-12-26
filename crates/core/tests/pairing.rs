@@ -128,6 +128,35 @@ fn hash(purpose: &str, parts: &[&[u8]]) -> String {
     hex(&hash.finalize())
 }
 
+/// After that time, nobody can do anything with a code any more, however far they got with it.
+#[test]
+fn a_code_ends_after_a_while() {
+    let (mut desk, remote) = first();
+    let is_over = |laptop: &mut Newcomer| matches!(laptop.step(&remote), Step::Expired);
+    let end = |mut laptop: Newcomer| {
+        laptop.joining = laptop.joining.valid_for(-1);
+        laptop
+    };
+    // Nobody has shown this code.
+    let nobody = Newcomer::new(&PairCode::generate(), "Laptop");
+    assert!(is_over(&mut end(nobody)));
+    // The old computer never looked.
+    let mut invitation = invite(&desk, &remote);
+    let mut early = Newcomer::new(invitation.code(), "Laptop");
+    assert!(matches!(early.step(&remote), Step::Waiting));
+    assert!(is_over(&mut end(early)));
+    assert!(!invitation.is_over());
+    invitation = invitation.valid_for(-1);
+    assert!(invitation.is_over());
+    // Both show their number, and nobody said yes on the old one.
+    let (_, laptop) = asking(&desk, &remote);
+    assert!(is_over(&mut end(laptop)));
+    // An answer that is there already counts all the same, because that computer is in.
+    let (invitation, laptop) = asking(&desk, &remote);
+    accept(&mut desk, &invitation, &remote);
+    assert!(matches!(end(laptop).step(&remote), Step::Done(_)));
+}
+
 #[test]
 fn both_computers_show_the_same_number() {
     let (mut desk, remote) = first();
