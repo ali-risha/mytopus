@@ -4,4 +4,5 @@
 //! See `docs/design.md` for the design this code follows.
 
 pub mod chat;
+pub mod names;
 pub mod remote;
