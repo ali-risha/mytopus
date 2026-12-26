@@ -107,7 +107,11 @@ impl Sftp {
         let is_complete = match finished.end {
             End::Exit(Some(0)) if outputs.len() == commands.len() => true,
             End::Exit(Some(1)) if (1..=commands.len()).contains(&outputs.len()) => false,
-            End::Exit(_) => return Err(self.connection.explain(&finished.complaints)),
+            End::Exit(_) if outputs.is_empty() => {
+                return Err(self.connection.explain(&finished.complaints));
+            }
+            // It was already at work, so there was a connection a moment ago.
+            End::Exit(_) => return Err(trouble::broke_off(&self.server)),
             End::TooSlow => return Err(trouble::too_slow(&self.server)),
             End::PrintedTooMuch => return Err(names::too_many().into()),
             End::FileTooLarge => {

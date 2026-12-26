@@ -30,6 +30,8 @@ enum Kind {
 /// What goes wrong at a command.
 #[derive(Clone, Copy)]
 enum Fault {
+    /// Nobody answers, so there is no connection at all.
+    Nobody,
     /// The connection breaks before the command.
     Before,
     /// It breaks in the middle of moving a file.
@@ -259,6 +261,11 @@ impl Connection for Server {
             let command = line.strip_prefix('-').unwrap_or(line);
             let fault = world.fault_at(command);
             let result = match fault {
+                Some(Fault::Nobody) => {
+                    finished.end = BROKEN;
+                    finished.printed.clear();
+                    break;
+                }
                 Some(Fault::Before) => {
                     finished.end = BROKEN;
                     break;
@@ -302,8 +309,9 @@ impl Connection for Server {
         Ok(finished)
     }
 
+    /// Only asked if there was no connection at all.
     fn explain(&self, _: &str) -> Trouble {
-        trouble::broke_off("nas.example")
+        trouble::nobody_there("nas.example").into()
     }
 }
 
@@ -429,6 +437,28 @@ fn a_broken_upload_is_repeated() {
             remote.delete("packs/1.age").unwrap();
             assert!(server.files().is_empty(), "{command}");
         }
+        server.assert_nothing_planned();
+    }
+}
+
+/// The program has waited long enough. More tries would only let the person wait for longer.
+#[test]
+fn if_nobody_answers_there_is_only_one_try() {
+    let server = Server::start(Kind::OpenSsh);
+    let remote = server.open("");
+    type Action = fn(&Sftp) -> Result<(), RemoteError>;
+    let actions: [Action; 4] = [
+        |remote| remote.list("").map(|_| ()),
+        |remote| remote.get("1.age", 5).map(|_| ()),
+        |remote| remote.put_new("1.age", b"x"),
+        |remote| remote.delete("1.age"),
+    ];
+    for action in actions {
+        // Only the first try fails, so a second one would work.
+        server.plan("cd", Fault::Nobody);
+        let error = action(&remote).unwrap_err();
+        assert!(matches!(error, RemoteError::Unreachable(_)), "{error}");
+        assert!(error.to_string().contains("nothing answers"), "{error}");
         server.assert_nothing_planned();
     }
 }

@@ -7,7 +7,7 @@
 //! - Errors are written for people, and never repeat what the server said.
 
 use std::io::ErrorKind;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -387,30 +387,25 @@ impl Client {
     /// computer or in a private network. The request then goes to exactly this address, so the
     /// answer of a name server can't lead it out into the internet later.
     fn nearby(&self) -> Result<SocketAddr, Trouble> {
-        let mut known = self.lock_nearby();
-        if let Some(address) = *known {
+        if let Some(address) = *self.lock_nearby() {
             return Ok(address);
         }
         let host = &self.address.host;
         let name = host.trim_start_matches('[').trim_end_matches(']');
-        let mut trouble = Trouble::from(RemoteError::Other(format!(
-            "{host} is not in your own network, so an unencrypted connection with http:// is \
-             not allowed. Please use https://"
-        )));
-        for address in (name, self.address.port)
+        let addresses = (name, self.address.port)
             .to_socket_addrs()
             .map_err(|_| trouble::not_found(host))?
-            .filter(|address| is_nearby(address.ip()))
-        {
-            match TcpStream::connect_timeout(&address, CONNECT_TIME) {
-                Ok(_) => {
-                    *known = Some(address);
-                    return Ok(address);
-                }
-                Err(error) => trouble = trouble::explain_io(&error, host),
-            }
-        }
-        Err(trouble)
+            .filter(|address| is_nearby(address.ip()));
+        let Some(answer) = trouble::knock(addresses, CONNECT_TIME, host) else {
+            return Err(RemoteError::Other(format!(
+                "{host} is not in your own network, so an unencrypted connection with http:// is \
+                 not allowed. Please use https://"
+            ))
+            .into());
+        };
+        let address = answer?;
+        *self.lock_nearby() = Some(address);
+        Ok(address)
     }
 }
 
@@ -428,9 +423,14 @@ fn explain(error: &ureq::Error, host: &str) -> Trouble {
             .into()
         }
         ureq::Error::Io(error) => trouble::explain_io(error, host),
+        ureq::Error::HostNotFound | ureq::Error::Timeout(ureq::Timeout::Resolve) => {
+            trouble::not_found(host).into()
+        }
+        // The system has knocked several times before the time was up.
+        ureq::Error::ConnectionFailed | ureq::Error::Timeout(ureq::Timeout::Connect) => {
+            trouble::nobody_there(host).into()
+        }
         ureq::Error::Timeout(_) | ureq::Error::BodyStalled => trouble::too_slow(host),
-        ureq::Error::HostNotFound => trouble::not_found(host).into(),
-        ureq::Error::ConnectionFailed => trouble::nobody_there(host).into(),
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => not_secure(host).into(),
         ureq::Error::ConnectProxyFailed(_) | ureq::Error::InvalidProxyUrl => {
             RemoteError::Unreachable(format!(
@@ -734,6 +734,16 @@ mod tests {
                 true,
             ),
             (ureq::Error::HostNotFound, "was not found", false),
+            (
+                ureq::Error::Timeout(ureq::Timeout::Resolve),
+                "was not found",
+                false,
+            ),
+            (
+                ureq::Error::Timeout(ureq::Timeout::Connect),
+                "switched on",
+                false,
+            ),
             (
                 ureq::Error::Timeout(ureq::Timeout::Global),
                 "too long",

@@ -11,7 +11,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::net::{Ipv6Addr, TcpStream, ToSocketAddrs};
+use std::net::{Ipv6Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -27,6 +27,8 @@ use crate::trouble::{self, Trouble};
 use crate::web;
 
 const CONNECT_TIME: Duration = Duration::from_secs(20);
+/// How long to look for the reason when a program has given up. It has waited for longer already.
+const LOOK_TIME: Duration = Duration::from_secs(5);
 /// Fetching the keys of a server takes a second or two.
 const KEY_TIME: Duration = Duration::from_secs(60);
 /// Enough for a list of about 500,000 files.
@@ -99,15 +101,11 @@ impl Server {
     /// its words depend on the system. Nothing if somebody answers.
     fn diagnose(&self) -> Option<Trouble> {
         let name = self.name();
-        let mut trouble = trouble::not_found(&name).into();
         let addresses = (self.host.as_str(), self.port).to_socket_addrs();
-        for address in addresses.into_iter().flatten() {
-            match TcpStream::connect_timeout(&address, CONNECT_TIME) {
-                Ok(_) => return None,
-                Err(error) => trouble = trouble::explain_io(&error, &name),
-            }
+        match trouble::knock(addresses.into_iter().flatten(), LOOK_TIME, &name) {
+            Some(answer) => answer.err(),
+            None => Some(trouble::not_found(&name).into()),
         }
-        Some(trouble)
     }
 }
 
@@ -512,6 +510,8 @@ fn find(name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{TcpListener, TcpStream};
+
     use super::*;
 
     /// The key of an invented server. The real program `ssh` named its fingerprint.
@@ -749,19 +749,22 @@ mod tests {
 
     #[test]
     fn without_a_known_complaint_we_look_ourselves() {
+        let explain = |port: u16| {
+            let login = Login::new("127.0.0.1", port, "anna", None, Path::new("x")).unwrap();
+            login.explain("Connection closed")
+        };
         // Somebody answers at this port, but the connection broke off.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let login = Login::new("127.0.0.1", port, "anna", None, Path::new("x")).unwrap();
-        let trouble = login.explain("Connection closed");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap();
+        let trouble = explain(open.port());
         assert!(trouble.passing);
         assert!(trouble.error.to_string().contains("broke off"));
-        // Now nobody does.
-        drop(listener);
-        let error = login.explain("Connection closed").error.to_string();
-        assert!(
-            error.contains("nothing answers") || error.contains("too long"),
-            "{error}"
-        );
+        // Nobody listens at the own port of a client. More tries would only let the person wait
+        // for longer.
+        let client = TcpStream::connect(open).unwrap();
+        let trouble = explain(client.local_addr().unwrap().port());
+        assert!(!trouble.passing);
+        let error = trouble.error.to_string();
+        assert!(error.contains("nothing answers"), "{error}");
     }
 }

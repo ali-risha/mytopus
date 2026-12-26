@@ -2,6 +2,7 @@
 //! say it in plain words.
 
 use std::io::{self, ErrorKind};
+use std::net::{SocketAddr, TcpStream};
 use std::thread;
 use std::time::Duration;
 
@@ -12,6 +13,9 @@ use mytopus_core::remote::RemoteError;
 const BASE_TIME: Duration = Duration::from_secs(300);
 const SLOWEST: u64 = 10_000;
 const MOST_TIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// More network addresses than any server needs. A strange answer of a name server must not keep
+/// us busy for hours.
+const MAX_ADDRESSES: usize = 8;
 
 /// Something went wrong. If `passing` is set, trying again may help.
 #[derive(Debug)]
@@ -93,6 +97,31 @@ pub(crate) fn time_for(bytes: u64) -> Duration {
         .min(MOST_TIME)
 }
 
+/// Find the first of these network addresses at which somebody answers. If nobody does, the first
+/// address tells the reason, because the system puts the most promising one first. Nothing comes
+/// back if there are no addresses.
+pub(crate) fn knock(
+    addresses: impl Iterator<Item = SocketAddr>,
+    time: Duration,
+    host: &str,
+) -> Option<Result<SocketAddr, Trouble>> {
+    let mut reason = None;
+    for address in addresses.take(MAX_ADDRESSES) {
+        match TcpStream::connect_timeout(&address, time) {
+            Ok(_) => return Some(Ok(address)),
+            Err(error) => {
+                reason.get_or_insert_with(|| match error.kind() {
+                    // The system has knocked several times by now. More tries would only let the
+                    // person wait for longer.
+                    ErrorKind::TimedOut => nobody_there(host).into(),
+                    _ => explain_io(&error, host),
+                });
+            }
+        }
+    }
+    reason.map(Err)
+}
+
 /// Say in plain words why there is no connection.
 pub(crate) fn explain_io(error: &io::Error, host: &str) -> Trouble {
     let unknown_name = match error.raw_os_error() {
@@ -103,20 +132,26 @@ pub(crate) fn explain_io(error: &io::Error, host: &str) -> Trouble {
         return not_found(host).into();
     }
     match error.kind() {
-        ErrorKind::ConnectionRefused => nobody_there(host).into(),
+        // Linux and Mac say "host unreachable" about a computer at home that is switched off.
+        ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable => nobody_there(host).into(),
         ErrorKind::TimedOut | ErrorKind::WouldBlock => too_slow(host),
         ErrorKind::ConnectionReset
         | ErrorKind::ConnectionAborted
         | ErrorKind::BrokenPipe
         | ErrorKind::NotConnected
         | ErrorKind::UnexpectedEof => broke_off(host),
-        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => {
+        ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => {
             RemoteError::Unreachable(format!(
-                "there is no way to {host}. Is this computer connected to the internet?"
+                "there is no way to {host}. Is this computer connected to the internet, and is the \
+             server switched on?"
             ))
             .into()
         }
-        _ => RemoteError::Unreachable(format!("the connection to {host} did not work")).into(),
+        _ => RemoteError::Unreachable(format!(
+            "the connection to {host} did not work. Please check the address and your internet \
+             connection"
+        ))
+        .into(),
     }
 }
 
@@ -153,6 +188,7 @@ pub(crate) fn not_understood(host: &str) -> RemoteError {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::net::TcpListener;
 
     use super::*;
 
@@ -221,9 +257,40 @@ mod tests {
     }
 
     #[test]
+    fn the_first_address_that_answers_is_taken() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap();
+        // Nobody listens at the own port of a client, and no other test can take it.
+        let client = TcpStream::connect(open).unwrap();
+        let closed = client.local_addr().unwrap();
+        let knock = |addresses: &[SocketAddr], millis| {
+            let time = Duration::from_millis(millis);
+            super::knock(addresses.iter().copied(), time, "nas.example")
+        };
+        assert_eq!(knock(&[closed, open], 1_000).unwrap().unwrap(), open);
+        assert!(knock(&[], 1_000).is_none());
+
+        // The first address counts, whatever is wrong with the others. The second one here is
+        // reserved for documentation, and many computers have no way to it at all.
+        let nobody = "[2001:db8::1]:22".parse().unwrap();
+        for addresses in [&[closed][..], &[closed, nobody]] {
+            let trouble = knock(addresses, 100).unwrap().unwrap_err();
+            let text = trouble.error.to_string();
+            assert!(text.contains("nothing answers at nas.example"), "{text}");
+            assert!(!trouble.passing);
+        }
+
+        // Far too many addresses.
+        let mut many = vec![closed; MAX_ADDRESSES];
+        many.push(open);
+        assert!(knock(&many, 20).unwrap().is_err());
+    }
+
+    #[test]
     fn broken_connections_are_explained() {
         for (kind, words, passing) in [
             (ErrorKind::ConnectionRefused, "nothing answers", false),
+            (ErrorKind::HostUnreachable, "switched on", false),
             (ErrorKind::ConnectionReset, "broke off", true),
             (ErrorKind::TimedOut, "too long", true),
             (ErrorKind::NetworkUnreachable, "connected to the", false),
