@@ -17,9 +17,10 @@ use crate::mcp::folder;
 
 const MAX_INPUT: u64 = 1 << 20;
 /// How long we wait for what the agent says about the chat.
-const TIME_FOR_INPUT: Duration = Duration::from_millis(1_500);
-/// Whoever has no note after this time does without. The input is part of it.
-const TIME_FOR_NOTE: Duration = Duration::from_millis(2_500);
+const TIME_FOR_INPUT: Duration = Duration::from_millis(1_000);
+/// Whoever has no note after this time does without. The input is part of it. Together with the
+/// start and the end of the program, less than three seconds have to be enough.
+const TIME_FOR_NOTE: Duration = Duration::from_millis(2_000);
 /// How long the agent has to take the note.
 const TIME_TO_PRINT: Duration = Duration::from_millis(300);
 
