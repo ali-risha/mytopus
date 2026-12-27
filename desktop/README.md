@@ -24,12 +24,13 @@ Then, in this folder:
 
 One app for both kinds of Mac:
 
-    rustup target add aarch64-apple-darwin x86_64-apple-darwin cargo tauri build --target universal-apple-darwin
+    rustup target add aarch64-apple-darwin x86_64-apple-darwin
+    cargo tauri build --target universal-apple-darwin
 
 Linux, here for Ubuntu 22.04. An app that is built on a newer system does not start on an older one:
 
-    sudo apt install build-essential curl file wget libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \ librsvg2-dev
-    libdbus-1-dev libssl-dev xdg-utils
+    sudo apt install build-essential curl file wget libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+      librsvg2-dev libdbus-1-dev libssl-dev xdg-utils
 
 The installers are not signed yet. So Windows warns people before it starts them, and a Mac refuses the app until the
 person allows it in the system settings.
@@ -40,7 +41,8 @@ why.
 
 ## Work on it
 
-    cargo xtask prepare cargo run
+    cargo xtask prepare
+    cargo run
 
 The first line makes what the app brings along. It is only needed once, and again after a change to `crates/cli`. What
 `cargo run` builds is only for you: it still names your folders.
@@ -52,12 +54,16 @@ leaves the list of programs that start with the computer alone:
 
 Before you commit:
 
-    cargo fmt --all --check cargo clippy --workspace --all-targets -- -D warnings cargo test --workspace
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
 
 The tests in `tests` use the whole app through its real window. They never touch the mouse, the keyboard or the real
 list of programs that start with the computer. Most of them need Windows, only `test_start.py` is for all systems:
 
-    pip install pytest cargo build python -m pytest tests
+    pip install pytest
+    cargo build
+    python -m pytest tests
 
 They look into the page through `src/test_door.rs`, which is only in builds for developers.
 

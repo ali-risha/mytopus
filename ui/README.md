@@ -17,7 +17,8 @@ internet. The desktop app and the page in the browser show the same files.
 
 Only Python 3.12 or newer is needed. The page works like the real one, but with invented data:
 
-    python ui/tests/serve.py           # after some weeks of use python ui/tests/serve.py new       # the first start
+    python ui/tests/serve.py           # after some weeks of use
+    python ui/tests/serve.py new       # the first start
     python ui/tests/serve.py hostile   # names and texts that attack the page
 
 ## Rules that keep it safe
@@ -36,7 +37,9 @@ Every title, text, path and name can come from somebody who wants to do harm.
 
 ## Run the tests
 
-    python -m venv .venv .venv/bin/pip install -r ui/tests/requirements.txt .venv/bin/playwright install chromium
+    python -m venv .venv
+    .venv/bin/pip install -r ui/tests/requirements.txt
+    .venv/bin/playwright install chromium
     .venv/bin/python -m pytest ui/tests
 
 On Windows, the folder is called `.venv\Scripts`, and the third line is not needed: the tests use the Edge that is

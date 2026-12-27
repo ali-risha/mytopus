@@ -49,12 +49,13 @@ class Screens(App):
     def user_file(self, name):
         return self.computer.folder / "user" / name
 
-    def reads(self, name, text):
+    def reads(self, name, text, at_the_start=False):
         """The program writes this text into a file, sooner or later."""
 
         def is_there():
             try:
-                return text in self.user_file(name).read_text(encoding="utf-8")
+                now = self.user_file(name).read_text(encoding="utf-8")
+                return now.startswith(text) if at_the_start else text in now
             except OSError:  # Windows says no at the moment in which the file is replaced.
                 return False
 
@@ -451,3 +452,51 @@ def test_undo_delete_and_erase(screens):
     desk.dialog.get_by_role("button", name="Throw it away").click()
     desk.title("Everything is fine")
     look_at_every_screen(desk)
+
+
+def test_a_double_and_an_agent_that_leaves(screens):
+    """One of two rules with the same words goes. The file of the agent follows the one that stays."""
+    settings = '{\n  "model": "opus"\n}\n'
+    desk = screens("desk", **{".claude/CLAUDE.md": "Always answer in Dutch.\n", ".claude/settings.json": settings})
+    desk.title("Hello, this is Mytopus")
+    desk.button("Start new", exact=False).click()
+    desk.field("Name of this computer").fill("Desk")
+    desk.click("Next")
+    desk.field("Only on this computer").check()
+    desk.click("Next")
+    prove(desk)
+    desk.click("Connect one agent")
+    desk.click("Bring in one entry")
+    desk.click("Open Mytopus")
+    desk.title("Everything is fine")
+
+    # The same words once more. Mytopus notices it, and the person keeps the new one.
+    desk.computer.ask("items.save", kind="instruction", area="personal", title="Language", text="Always answer in Dutch.")
+    desk.go("#/waiting")
+    desk.sees("The same thing twice", "This is in your memory 2 times, with the same words.")
+    card = desk.page.locator(".version-card").filter(has_text="Language")
+    card.get_by_role("button", name="Keep this one").click()
+    desk.news("Kept: Language")
+    assert desk.computer.ask("items.list", kind="instruction")["total"] == 1
+    desk.page.get_by_role("button", name="Undo").first.click()
+    desk.sees("The same thing twice")
+    card.get_by_role("button", name="Keep this one").click()
+    desk.computer.until(lambda: desk.computer.ask("state")["waiting"] == 0, "nothing waits any more")
+
+    # A change of the one that stays arrives in the file that the other one came from.
+    language = desk.computer.ask("items.list", kind="instruction")["items"][0]["id"]
+    desk.go(f"#/memory/{language}")
+    desk.click("Edit")
+    desk.field("Text").fill("Always answer in Frisian.")
+    desk.click("Save")
+    desk.reads(".claude/CLAUDE.md", "Always answer in Frisian.\n", at_the_start=True)
+
+    # The agent leaves. Only what the person wrote is still in its files.
+    desk.go("#/agents")
+    desk.link("Claude Code").click()
+    desk.fold("Disconnect this agent").click()
+    desk.click("Disconnect")
+    desk.news("Disconnected: Claude Code")
+    assert desk.user_file(".claude/CLAUDE.md").read_text(encoding="utf-8") == "Always answer in Frisian.\n"
+    assert desk.user_file(".claude/settings.json").read_text(encoding="utf-8") == settings
+    assert desk.computer.ask("items.list", kind="instruction")["total"] == 1
