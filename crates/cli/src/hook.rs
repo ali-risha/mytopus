@@ -51,7 +51,10 @@ fn in_time<T: Send + 'static>(
 
 /// What to print, in the form that this agent understands.
 fn note(agent: &str) -> Option<String> {
-    let folder = input().as_ref().and_then(folder_of).or_else(project);
+    let folder = input(io::stdin())
+        .as_ref()
+        .and_then(folder_of)
+        .or_else(project);
     let folder = folder.or_else(|| std::env::current_dir().ok());
     let app = crate::app().ok()?;
     let note = app.session(agent, None, folder).start_note().ok()?;
@@ -59,16 +62,19 @@ fn note(agent: &str) -> Option<String> {
 }
 
 /// What the agent says about the chat.
-fn input() -> Option<Value> {
+fn input(mut from: impl Read + Send + 'static) -> Option<Value> {
     let (found, input) = mpsc::channel();
     let read = move || {
-        let mut stdin = io::stdin().lock();
-        let _ = found.send(read_json(&mut stdin));
-        // An agent can get into trouble if nobody takes the rest of what it writes.
-        let _ = io::copy(&mut stdin, &mut io::sink());
+        if let Some(value) = read_json(&mut from) {
+            let _ = found.send(value);
+        }
+        // An agent can get into trouble if nobody takes the rest of what it writes. After nonsense
+        // that can be much, so the program only goes on after it.
+        let _ = io::copy(&mut from, &mut io::sink());
+        drop(found);
     };
     thread::Builder::new().spawn(read).ok()?;
-    input.recv_timeout(TIME_FOR_INPUT).ok()?
+    input.recv_timeout(TIME_FOR_INPUT).ok()
 }
 
 /// Reads one JSON object, without waiting for the end of the input: not every agent closes it.
@@ -98,6 +104,8 @@ fn folder_of(input: &Value) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::time::Instant;
 
     use serde_json::json;
@@ -161,6 +169,27 @@ mod tests {
             assert_eq!(read_json(text.as_bytes()), None);
         }
         assert_eq!(read_json(&b"{\"cwd\":\"\xff\"}"[..]), None);
+    }
+
+    #[test]
+    fn nonsense_is_taken_to_its_end() {
+        /// Writes slowly, and counts what nobody has taken yet.
+        struct Slow(Arc<AtomicUsize>);
+        impl Read for Slow {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_millis(1));
+                if self.0.load(SeqCst) == 0 {
+                    return Ok(0);
+                }
+                buf[0] = b'[';
+                self.0.fetch_sub(1, SeqCst);
+                Ok(1)
+            }
+        }
+        // It is clear after 128 of them that this is no input.
+        let left = Arc::new(AtomicUsize::new(200));
+        assert_eq!(input(Slow(left.clone())), None);
+        assert_eq!(left.load(SeqCst), 0);
     }
 
     #[test]

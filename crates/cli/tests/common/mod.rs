@@ -168,11 +168,15 @@ impl Running {
         self.child.id()
     }
 
-    /// Writes bytes as they are. It can fail if the program has ended.
+    /// Writes bytes as they are.
     pub fn write(&mut self, bytes: &[u8]) {
+        assert!(self.has_taken(bytes), "the program has ended");
+    }
+
+    /// The same for a program that can have ended.
+    pub fn has_taken(&mut self, bytes: &[u8]) -> bool {
         let input = self.input.as_mut().unwrap();
-        input.write_all(bytes).unwrap();
-        input.flush().unwrap();
+        input.write_all(bytes).and_then(|()| input.flush()).is_ok()
     }
 
     pub fn send(&mut self, message: &Value) {

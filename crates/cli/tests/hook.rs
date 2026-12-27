@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 const LIMIT: Duration = Duration::from_secs(3);
 /// After this time Mytopus says nothing rather than let the agent wait.
 const GIVES_UP: Duration = Duration::from_secs(2);
+/// So long it waits for its input.
+const WAITS: Duration = Duration::from_secs(1);
 /// When this computer is busy with something else, one start can take too long, and then there is no
 /// note. So the tests try again.
 const TRIES: usize = 25;
@@ -84,9 +86,10 @@ fn run(command: impl Fn() -> Command, input: Option<&[u8]>) -> Vec<String> {
     while times.len() < TRIES {
         let begin = Instant::now();
         let mut hook = Running::new(command());
+        let mut has_all = true;
         let end = match input {
             Some(input) => {
-                hook.write(input);
+                has_all = hook.has_taken(input);
                 hook.end()
             }
             // The agent never says anything, and does not close the input either.
@@ -95,6 +98,10 @@ fn run(command: impl Fn() -> Command, input: Option<&[u8]>) -> Vec<String> {
         assert_eq!((end.code, end.errors.as_str()), (Some(0), ""));
         let time = begin.elapsed();
         times.push(time);
+        if !has_all {
+            assert!(time >= WAITS, "it did not take everything");
+            continue;
+        }
         if time < GIVES_UP {
             return end.output;
         }
@@ -245,7 +252,7 @@ fn strange_input_never_disturbs_the_agent() {
     connect(&pc, "claude-code");
     let good = input("claude-code", code.to_str().unwrap()).to_string();
     let long = format!("{{\"x\": \"{}\", {}", "x".repeat(5 << 20), &good[1..]);
-    let deep = "[".repeat(200_000);
+    let deep = "[".repeat(5 << 20);
     for said in [
         &b""[..],
         b"{",
@@ -264,7 +271,8 @@ fn strange_input_never_disturbs_the_agent() {
     // Nobody waits for the end of the input, and also not for its beginning.
     let has_note = || {
         let mut open = Running::new(pc.program(&["hook", "claude-code", "session-start"]));
-        open.write(good.as_bytes());
+        // On a busy computer, the program may have given up already.
+        open.has_taken(good.as_bytes());
         let end = open.finish();
         assert_eq!((end.code, end.errors.as_str()), (Some(0), ""));
         end.output.concat().contains("Run the tests first")
