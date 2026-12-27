@@ -13,9 +13,10 @@ if Mytopus no longer exists.
 
 ## What you need
 
-1. **The encrypted copy.** That is normally the folder `Mytopus encrypted copy` in your cloud drive or
-   on your server, or a folder that you chose yourself. There is a file `mytopus.json` in it. Copy the whole folder to your computer first. Some cloud drives show files that are
-   not really there yet, so tell yours to download all of them.
+1. **The encrypted copy.** That is normally the folder `Mytopus encrypted copy` in your cloud drive
+   or on your server, or a folder that you chose yourself. There is a file `mytopus.json` in it.
+   Copy the whole folder to your computer first. Some cloud drives show files that are not really
+   there yet, so tell yours to download all of them.
 2. **Your recovery key** from your recovery kit. It is one long line that starts with
    `AGE-SECRET-KEY-PQ-1`. If you ever made a new kit, only the newest one works.
 3. **The program `age`, version 1.3.0 or newer.** Older versions don't know the kind of key that
