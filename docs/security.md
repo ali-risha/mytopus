@@ -93,7 +93,8 @@ remove yours. Mytopus can't know who of you is right, and clocks can be wrong. S
   says **This computer is shut out until you decide**. What is stored there stays there.
 - **You decide on a computer that nobody has removed.** The first page tells you about it. Go to **Computers**, remove
   the wrong one, and tick the ones that you still have. They are in again, and what the wrong one did after removing
-  them does not count any more. Did that include all your computers? Then use your recovery kit on one of them.
+  them does not count any more. Did that include all your computers? Then click **Decide here** on one of them, and use
+  your recovery kit.
 - **Until then, your agents don't get what one of these computers has changed**, because it could be from somebody else.
 
 So **first change the password of the place where your copy is**, and then remove a stolen computer. Whoever gets in
@@ -115,19 +116,11 @@ can't add a computer any more. Three things can't be taken back:
   with a computer of their own among yours. Your other computers don't fall for that, and neither does one that you add
   with a code from another computer.
 
-So if somebody could really have had both, make a new brain. There is no button for that yet, so it takes a while:
-
-1. Change the password of the place where your copy is.
-2. If you keep chats, click **Save everything as files** in the **Settings** first. A new brain can't take them in.
-3. On every computer, disconnect your agents on the page **Agents**. Then close Mytopus and all agents.
-4. On every computer, give the folder `.mytopus` in your personal folder another name, for example `.mytopus-old`.
-5. On one computer, open Mytopus and choose **Start new**. Take another place or an empty folder for the copy, and save
-   the new recovery kit. What is in your folder `Mytopus` then comes in by itself. Rules, skills and connections wait
-   for your OK once more.
-6. Make your other areas again, with the same names. Only then their entries come in, too.
-7. On the other computers, give the folder `Mytopus` another name as well. Then
-   [add them](guide.md#add-another-computer) with a code. Connect your agents again.
-8. When everything is there, delete the old copy and the folders with the new names.
+So if somebody could really have had both, change the password of the place where your copy is, and then
+[start a new brain](guide.md#somebody-else-had-a-computer-and-your-recovery-kit). It has other keys, a new recovery kit and
+a new place, and it knows everything that this computer knows. You can leave out what a lost computer saved after a
+certain day. The old brain is not changed: its files stay on this computer in a folder `old-…` in `.mytopus`, and in the
+old place. Delete both when everything works.
 
 ## In detail
 

@@ -12,7 +12,6 @@ QUESTIONS = [
     ("memory, erase", "Erase for good", "items.erase"),
     ("chats, erase", "Erase for good", "chats.erase"),
     ("areas, delete", "Delete the area", "areas.delete"),
-    ("computers, remove", "Remove it", "computers.remove"),
     ("settings, another key", "I compared it, it is my server", "copy.check"),
     ("removed, the agents", "Take it out", "agents.disconnect_all"),
 ]

@@ -3,19 +3,32 @@
 import { call } from './bridge.js';
 import { closeAllDialogs } from './lib/dialog.js';
 import { h, mount, Part, whenThingsFail } from './lib/dom.js';
+import { whenBegun } from './lib/flow.js';
 import { live, look, watch } from './lib/live.js';
 import { likelyLanguage, useSettings, whenLanguageChanges } from './lib/look.js';
 import { clearNews, startNews, tell, tellProblem, undoNewest } from './lib/news.js';
-import { isGuarded, startRouter } from './lib/router.js';
+import { go, isGuarded, startRouter } from './lib/router.js';
 import { languageNow, t, useLanguage } from './lib/text.js';
 import { drawing, loading } from './lib/ui.js';
+import { Regain } from './screens/regain.js';
+import { NewBrain } from './screens/renew.js';
 import { Setup } from './screens/setup.js';
 import { Shell } from './screens/shell.js';
 import { Stopped } from './screens/stopped.js';
 
+// These take the whole window too: getting this computer back in, and a new brain that knows what the old one knows.
+const OTHER_WAYS = new Set(['regain', 'renew']);
+// With these, somebody can read the brain, so a new one can take over what is in it.
+const CAN_BE_READ = new Set(['ready', 'removed', 'contested']);
+
 class App extends Part {
-  /** Where the set-up has begun. It goes on until its last step, also after the program says that it is ready. */
+  /**
+   * Where the set-up has begun, or one of the other ways. It goes on until its last step, also after the program says that
+   * it is ready.
+   */
   settingUp = null;
+  /** The brain could be used when the person began it. */
+  wasFine = false;
   /** This page has shown the finished app. */
   wasReady = false;
   known = '';
@@ -24,6 +37,7 @@ class App extends Part {
   opened() {
     watch(() => this.changed());
     whenLanguageChanges(() => this.update());
+    whenBegun((first) => this.setUp(first));
     startRouter(() => {
       closeAllDialogs();
       // Maybe it works again. A new address that is opened in this page comes this way too.
@@ -36,7 +50,7 @@ class App extends Part {
   async changed() {
     const isReady = live.state?.phase === 'ready';
     // The brain here was locked, or this computer was shut out, and that is over by itself.
-    if (isReady && this.settingUp && this.settingUp !== 'start' && !this.setup.hasBegun) {
+    if (isReady && this.settingUp && this.settingUp !== 'start' && !this.wasFine && !this.setup.hasBegun) {
       this.settingUp = null;
       tell(t('setup.again.works'));
     }
@@ -56,6 +70,7 @@ class App extends Part {
     const { state, error } = live;
     if (error?.code === 'over') return 'over';
     if (!state) return error ? 'error' : 'starting';
+    if (OTHER_WAYS.has(this.settingUp)) return this.settingUp;
     return this.settingUp ? 'setup' : state.phase;
   }
 
@@ -82,6 +97,11 @@ class App extends Part {
 
   view() {
     const { page } = this;
+    // Whatever is begun, this is where to ask whether it can still be ended.
+    const ref = (part) => {
+      this.setup = part;
+    };
+    const leave = () => this.setUp(null);
     switch (page) {
       case 'starting':
         return h(Starting);
@@ -90,15 +110,19 @@ class App extends Part {
         return h(Stopped, { key: page, error: live.error });
       case 'setup':
         return h(Setup, {
+          key: this.settingUp,
           first: this.settingUp,
           isLocked: live.state?.phase === 'locked',
           // The very first page has nothing behind it.
-          leave: this.settingUp === 'start' ? null : () => this.setUp(null),
+          leave: this.settingUp === 'start' ? null : leave,
+          renew: CAN_BE_READ.has(live.state?.phase) ? () => this.setUp('renew') : null,
           done: () => this.finish(),
-          ref: (setup) => {
-            this.setup = setup;
-          },
+          ref,
         });
+      case 'regain':
+        return h(Regain, { leave, done: () => this.goOn('home'), ref });
+      case 'renew':
+        return h(NewBrain, { leave, done: (screen) => this.goOn(screen), ref });
       case 'ready':
         return h(Shell, {
           ref: (shell) => {
@@ -112,8 +136,16 @@ class App extends Part {
 
   /** Begin the set-up on this page of it, or leave it. */
   setUp(first) {
+    this.wasFine = live.state?.phase === 'ready';
     this.settingUp = first;
     this.show();
+  }
+
+  /** Back into the finished app, after one of the other ways. */
+  goOn(screen) {
+    go(screen);
+    this.setUp(null);
+    look();
   }
 
   /** The set-up is over. From now on the program keeps the language too. */
@@ -167,6 +199,16 @@ document.addEventListener('keydown', (event) => {
   const isUndo = event.key.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
   if (isUndo && !event.target.closest('input, textarea, select') && undoNewest()) event.preventDefault();
 });
+// Safari, and so the desktop app on a Mac, does not give the focus to a button or a choice that is clicked. Then it could
+// not come back to it after a dialog, and Enter would not go on after a choice.
+document.addEventListener(
+  'click',
+  ({ target }) => {
+    const clicked = target.closest('button, summary, input[type=radio], input[type=checkbox]');
+    if (clicked && !clicked.contains(document.activeElement)) clicked.focus({ preventScroll: true });
+  },
+  true,
+);
 window.addEventListener('beforeunload', (event) => {
   if (isGuarded()) event.preventDefault();
 });

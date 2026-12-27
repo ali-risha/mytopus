@@ -5,7 +5,7 @@ from playwright.sync_api import expect
 
 from mock.data import GOOGLE_DRIVE, ONE_DRIVE
 from mock.program import Problem
-from window import in_the_background
+from window import BROWSER, in_the_background
 
 HOME = "4 things wait for your OK"
 CONTESTED = "This computer is shut out until you decide"
@@ -85,14 +85,16 @@ def test_it_can_not_be_opened(open_app, phase, title, text):
 
 
 def test_it_is_locked_while_somebody_uses_it(app):
-    app.go("#/computers")
-    app.click("Remove: Desktop")
+    app.go("#/areas/work")
+    app.fold("Delete this area").click()
+    app.click("Delete the area")
+    expect(app.dialog).to_have_count(1)
     app.becomes("locked")
     app.title("Mytopus can’t open your brain right now")
     expect(app.dialog).to_have_count(0)
     app.has_focus("Mytopus can’t open your brain right now")  # so a screen reader reads it
     app.becomes("ready")
-    app.title("Computers and recovery")
+    app.title("Work")
 
 
 @pytest.fixture
@@ -213,7 +215,8 @@ def test_this_computer_was_removed(open_app):
     app.title("This computer was removed")
     app.sees("Desktop removed it on", "What is stored here stays here, but nothing new comes in.", "If that was a mistake, add this computer again.")
     # A thief can do this too, so the person hears what to do then.
-    app.sees("Was that not you?", "Then first change the password of the place where your copy is", "Somebody else may be using that computer.")
+    app.sees("Was that not you?", "Then somebody else may be using one of your computers or your recovery kit.")
+    expect(app.button("That was not me")).to_be_visible()
     app.click("Add this computer again")
     app.title("What is this computer called?")
     app.click("Next")
@@ -234,8 +237,7 @@ def test_removed_with_a_recovery_kit(open_app):
         app.program.removed_by = [{"id": "kit-1", "name": None, "at": app.program.now()}]
 
     app = open_app(prepare=prepare)
-    app.sees("It was removed with a recovery kit on", "Somebody else may have your recovery kit. Make a new kit on another one of your computers")
-    app.misses("Somebody else may be using")
+    app.sees("It was removed with a recovery kit on", "Was that not you?")
 
 
 def test_the_recovery_kit_on_a_removed_computer(open_app):
@@ -293,7 +295,7 @@ def test_a_computer_in_a_quarrel(open_app):
 
     app = open_app(prepare=prepare)
     app.title(CONTESTED)
-    app.sees("Desktop removed it on", "Whoever removed it was shut out too", "Open Mytopus on another one of your computers and remove the wrong one there.")
+    app.sees("Desktop removed it on", "Whoever removed it was shut out too", "You can decide here with your recovery kit, or on another one of your computers.")
     app.misses("Was that not you?")
     app.click("Try again")
     app.news("This computer is still shut out.")
@@ -498,7 +500,8 @@ def test_a_mistake_in_the_app_itself(app):
     app.settle()
     app.has_focus("Load the page again")  # the app goes on asking, but the page stays as it is
     assert app.program.complaints != []
-    assert any("TypeError" in line for line in app.console)
+    # For the tests, Firefox does not write what kind of error it is.
+    assert any(("JSHandle" if BROWSER == "firefox" else "TypeError") in line for line in app.console)
     app.program.complaints.clear()
     app.console.clear()
     del app.program.do_tasks_list

@@ -433,16 +433,29 @@ that new chats don't come in until Mytopus is updated, too.
 
 ### You still have another one with Mytopus
 
-1. **Could somebody else have the lost computer? Then first change the password of your cloud drive or server.** The
-   computer still knows it, and whoever gets in there could shut out your other computers as well.
-2. Open Mytopus on your other computer and go to **Computers**. Click **Remove** next to the lost computer. If it had
-   removed other computers, tick the ones that you still have. Then click **Remove it**. From now on it gets nothing
-   new, and nothing that comes from it is used.
-3. Open Mytopus on all your other computers soon, too, so that they hear of it.
-4. If your recovery kit was on the lost computer, [make a new one](#keep-your-recovery-kit-safe).
-5. Change the passwords of your tools.
-6. Could somebody have used it before you removed it? Then look at the first page and undo what isn't from you. Look at
-   the page **Chats**, too. Chats that came from this computer stay until you erase them.
+Open Mytopus on your other computer, go to **Computers**, and click **Remove** next to the lost one. Mytopus asks what
+happened to it:
+
+- **I don't use it any more**: it is sold, broken, or not needed. Everything that was saved on it stays.
+- **It was lost or stolen**: Mytopus first reminds you to **change the password of your cloud drive or server**. The lost
+  computer still knows it, and whoever gets in there could shut out your other computers as well. Then it asks since when
+  the computer is gone. If you know the day, nothing that the computer saved on that day or later counts.
+- **I don't know this computer**: somebody else may have added it. Nothing that it ever did counts.
+
+If somebody else could have the computer, Mytopus also asks for your recovery kit. You can go on without it, but with the
+kit it is safer: then the other computer can't undo your decision. If the lost computer had removed others, tick the ones
+that you still have. Then click **Remove it**. From now on it gets nothing new, and nothing new is taken from it.
+
+At the end, Mytopus shows what is left to do:
+
+1. If your recovery kit was kept with the lost computer, [make a new one](#keep-your-recovery-kit-safe).
+2. Change the passwords of your tools.
+3. Open Mytopus on all your other computers soon, so that they hear of it.
+4. Look at the first page and undo what isn't from you. Look at the page **Chats**, too. Chats that came from the lost
+   computer stay until you erase them.
+
+Did you hear only later that somebody else had a computer that you have already removed? On the page **Computers**, open
+the list of removed computers and click **Somebody else could have had it**.
 
 Your other computers have to hear of this. So if the place of your copy can't be reached, Mytopus removes nothing and
 tells you.
@@ -465,7 +478,7 @@ You need two things: your copy and your recovery kit.
    drive may still be copying. Wait until it is done, then click **Look again**.
 6. Mytopus asks about each of your old computers. Those that you don't have any more are shut out: they get nothing new,
    and nothing new is taken from them. If you have only set up the same computer again, choose **It is this computer, set
-   up again**.
+   up again**. If a lost computer had removed others, tick the ones that you still have.
 7. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
 
 ### This computer is shut out until you decide
@@ -478,8 +491,8 @@ yours, so both wait for you. [Security](security.md#if-computers-shut-out-each-o
    and remove the one that you don't have any more, or the one that was wrong. Tick the ones that you still have.
 3. On the computers that are in again, click **Try again**. It can take a minute until they hear of it.
 
-If you have no other computer, click **Set up this computer again** and choose **Use my recovery kit**. Mytopus then asks
-about each computer whether you still have it.
+If you have no other computer, click **Decide here**. You need your recovery kit for this. Mytopus shows who has removed
+this computer, and you remove the ones that are not yours any more. This computer is in again then.
 
 ### You removed a computer, but still have it
 
@@ -495,8 +508,29 @@ The old files of Mytopus stay in a folder `old-…` in `.mytopus`. They can stil
 So delete this folder when you don't need it any more.
 
 **Was it not you who removed it?** Then somebody else may be using the computer that is named there, or has your
-recovery kit. First change the password of your cloud drive or server. If you have another computer that is not removed,
-remove the wrong one there, and tick that you still have this one. If not, click **Use my recovery kit** here.
+recovery kit. Click **That was not me** and get your kit. Mytopus reminds you to change the password of your cloud drive
+or server first. Then remove the wrong computer, and this one is in again.
+
+If this computer was removed with a recovery kit, nobody can take that back. If you have another computer that is not
+removed, make a new kit there and add this one again. If not, start a new brain, as in the next part.
+
+### Somebody else had a computer and your recovery kit
+
+Whoever had both can always get back into your brain. So start a new one, which nobody else has a key to:
+
+1. Change the password of your cloud drive or server.
+2. On the computer that knows the most, go to **Computers**, open **Somebody else had a computer and my recovery kit**, and
+   click **Start a new brain with everything in it**. If this computer is shut out, you find the same button behind **That
+   was not me** and **Decide here**.
+3. If somebody else had one of the computers in the list, tick it and give the first day without it. What it saved from
+   that day on does not come along. Then click **Start the new brain**.
+4. Save the new recovery kit. The old one does not open the new brain.
+5. Choose a place for the encrypted copy. It has to be an empty folder, not the old one.
+6. On each of your other computers, set up Mytopus again and [add it](#add-another-computer).
+7. When everything works, delete the old copy.
+
+Your memory with its older versions, your areas, chats, settings and connected agents come along. What only another
+computer knew, and had not sent yet, does not.
 
 ## Take everything with you
 

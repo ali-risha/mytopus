@@ -7,7 +7,7 @@ from playwright.sync_api import expect
 
 from mock.data import CONTESTED, quarrel
 from mock.program import KEY_START, Problem
-from window import in_the_background
+from window import IS_CHROMIUM, in_the_background
 
 
 @pytest.fixture
@@ -25,45 +25,9 @@ def test_list(computers):
     expect(computers.page.locator(".computer")).to_have_count(2)
     expect(card(computers, "Laptop")).to_contain_text("This computer")
     expect(card(computers, "Desktop")).to_contain_text("Last seen 3 hours ago")
-    expect(computers.button("Remove: Laptop")).to_have_count(0)
+    expect(computers.link("Remove: Laptop")).to_have_count(0)
     computers.fold("One removed computer").click()
     computers.sees("Old laptop", "Laptop removed it on")
-
-
-def test_remove(computers):
-    computers.click("Remove: Desktop")
-    expect(computers.dialog).to_contain_text("Desktop gets nothing new any more, and nothing new is taken from it.")
-    expect(computers.dialog).to_contain_text("What is already on it stays there.")
-    expect(computers.dialog).to_contain_text("Then first change the password of the place where your copy is")
-    for text in ("It had removed", "It has added", "The recovery kit that works now"):
-        expect(computers.dialog).not_to_contain_text(text)
-    computers.has_focus("Cancel")
-    computers.press("Enter")
-    assert computers.program.called("computers.remove") == []
-    computers.click("Remove: Desktop")
-    computers.click("Remove it")
-    computers.news("Desktop is removed.")
-    assert computers.asked("computers.remove") == {"id": "computer-2"}
-    expect(computers.page.locator(".computer")).to_have_count(1)
-
-
-def test_nobody_is_removed_in_secret(computers):
-    """The program refuses it as long as the other computers would not hear of it."""
-    computers.expects("computers.remove")
-    hint = "Nothing was changed, because your other computers would not hear of it. Try again later."
-    computers.program.errors["computers.remove"] = [Problem("offline", "OneDrive is away for a moment.", hint)]
-    computers.click("Remove: Desktop")
-    computers.click("Remove it")
-    expect(computers.dialog.get_by_role("alert")).to_contain_text(hint)
-    computers.click("Remove it")
-    computers.news("Desktop is removed.")
-
-
-def test_the_others_do_not_know_it_yet(computers):
-    computers.program.told = False
-    computers.click("Remove: Desktop")
-    computers.click("Remove it")
-    computers.news("Desktop is removed here, but your other computers don’t know it yet. Mytopus goes on trying.")
 
 
 # ---- computers that have removed each other ----
@@ -80,6 +44,13 @@ def two_out(open_app):
     return app
 
 
+def decide_about_the_tablet(app):
+    app.link("Remove: Tablet").click()
+    app.tick("I don’t use it any more")
+    app.click("Next")
+    app.title("Remove Tablet?")
+
+
 def test_the_person_decides_who_stays(two_out):
     app = two_out
     app.sees(CONTESTED["message"], CONTESTED["hint"])
@@ -89,16 +60,15 @@ def test_the_person_decides_who_stays(two_out):
         expect(card(app, name)).to_contain_text(f"{doer} removed it on")
     expect(card(app, "Phone")).not_to_contain_text("Shut out")
 
-    app.click("Remove: Tablet")
-    expect(app.dialog).to_contain_text("It had removed another computer. Do you still have that one?")
-    expect(app.dialog).to_contain_text(ADDED)
-    expect(app.dialog).to_contain_text("The recovery kit that works now was made there on")
+    decide_about_the_tablet(app)
+    app.sees("It had removed another computer. Do you still have that one?", ADDED, "The recovery kit that works now was made there on")
     app.tick("Desktop")
-    said = app.dialog.get_by_role("status")
-    expect(said).to_contain_text("That computer belongs to your brain again. What Tablet did after removing it does not count any more. That is 3 changes.")
+    said = app.page.locator("[role=status]").filter(has_text="belongs to your brain again")
+    expect(said).to_contain_text("That computer belongs to your brain again. What Tablet did after removing it does not count any more.")
+    expect(said).to_contain_text("That is 3 changes.")
     expect(said).to_contain_text(OUT_TOO)
     expect(said.get_by_role("listitem")).to_have_text(["Phone"])
-    expect(app.dialog).not_to_contain_text(ADDED)  # that would be the same computer
+    app.misses(ADDED)  # that would be the same computer
     app.click("Remove it")
     app.news("Tablet is removed.")
     assert app.asked("computers.remove") == {"id": "computer-4", "back": ["computer-2"]}
@@ -110,22 +80,22 @@ def test_the_person_decides_who_stays(two_out):
 
 def test_an_answer_can_be_taken_back(two_out):
     app = two_out
-    app.click("Remove: Tablet")
+    decide_about_the_tablet(app)
     app.tick("Desktop")
-    expect(app.dialog).to_contain_text(OUT_TOO)
+    app.sees(OUT_TOO)
     app.field("Desktop").uncheck()
-    expect(app.dialog).to_contain_text(ADDED)
-    expect(app.dialog).not_to_contain_text(OUT_TOO)
+    app.sees(ADDED)
+    app.misses(OUT_TOO)
     app.click("Remove it")
     app.news("Tablet is removed.")
     assert app.asked("computers.remove") == {"id": "computer-4"}
 
 
 def test_an_older_answer_comes_last(two_out):
-    """What the dialog says always belongs to what is ticked."""
+    """What the page says always belongs to what is ticked."""
     app = two_out
-    app.click("Remove: Tablet")
-    expect(app.dialog).to_contain_text(ADDED)
+    decide_about_the_tablet(app)
+    app.sees(ADDED)
     held = app.hold("computers.look")
     app.tick("Desktop")
     held.wait_for(1)
@@ -136,8 +106,8 @@ def test_an_older_answer_comes_last(two_out):
     for number in (1, 0):
         held.answer(number)
         app.page.wait_for_timeout(200)
-        expect(app.dialog).to_contain_text(ADDED)
-        expect(app.dialog).not_to_contain_text(OUT_TOO)
+        app.sees(ADDED)
+        app.misses(OUT_TOO)
 
 
 # ---- add one ----
@@ -590,7 +560,7 @@ def new_kit(app):
 def test_new_kit(open_app):
     def prepare(app):
         app.page.add_init_script("window.printed = 0; window.print = () => { window.printed += 1 }")
-        app.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app.server.origin)
+        app.allow_clipboard()
 
     app = open_app(path="#/computers", prepare=prepare)
     old = app.program.key
@@ -629,7 +599,7 @@ def test_a_copied_key_does_not_stay(open_app, is_allowed):
     """Also when the person goes away. A browser can refuse it, for example if another window is in front of it."""
 
     def prepare(app):
-        app.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app.server.origin)
+        app.allow_clipboard()
         app.page.add_init_script(
             """if (navigator.clipboard) {
               const write = navigator.clipboard.writeText.bind(navigator.clipboard);
@@ -703,7 +673,8 @@ def test_the_kit_on_paper(open_app):
     assert screen[0] != paper[0]
     assert {ground for ground, _ in paper} <= {"rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"}
     assert {ink for _, ink in paper} == {"rgb(0, 0, 0)", "rgb(51, 51, 51)"}  # black, and a dark grey for the start of the key
-    assert len(re.findall(rb"/Type\s*/Page\b", app.page.pdf(format="A5"))) == 1
+    if IS_CHROMIUM:  # only this one can print into a file
+        assert len(re.findall(rb"/Type\s*/Page\b", app.page.pdf(format="A5"))) == 1
 
 
 def test_a_kit_that_works(computers):

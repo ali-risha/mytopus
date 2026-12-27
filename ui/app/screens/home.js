@@ -3,6 +3,7 @@
 import { call } from '../bridge.js';
 import { askFirst, tellFirst } from '../lib/dialog.js';
 import { h, Part } from '../lib/dom.js';
+import { begin } from '../lib/flow.js';
 import { act, live } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { justArrived, linkTo } from '../lib/router.js';
@@ -19,6 +20,10 @@ const SHOWN_WAITING = 3;
 // What the id of a notice starts with. These say that something happened which only the person may do.
 const WAS_THAT_YOU = /^(?:computer|removed|kit):/;
 // Notices about one computer or kit have its name in their id, the others are about several of them.
+// This one was perhaps added by somebody else.
+const ADDED = /^computer:(.+)$/;
+// These can mean that this computer has to be set up again. Then the program says so too.
+const SET_UP_AGAIN = /^(?:twice:|no-key$)/;
 const ABOUT_COMPUTERS = /^(?:(?:computer|removed|kit|twice|withdrawn):|(?:computers|removed|kits|contested|no-kit|full)$)/;
 
 export class Home extends Screen {
@@ -166,6 +171,8 @@ class Weather extends Part {
     const { id, level, message, hint, can_close: canClose } = notice;
     const actions = [
       canClose && decide(t(WAS_THAT_YOU.test(id) ? 'home.notice.me' : 'home.notice.seen'), () => act('notices.close', { id })),
+      ADDED.test(id) && linkButton(t('home.notice.not_me'), linkTo('computers', ADDED.exec(id)[1])),
+      SET_UP_AGAIN.test(id) && live.state.again && button(t('stopped.again'), () => begin('again')),
       ABOUT_COMPUTERS.test(id) && linkButton(t('home.computers'), linkTo('computers')),
     ].filter(Boolean);
     if (actions.length === 0) return h('div', { key: id }, programNote(level, notice));

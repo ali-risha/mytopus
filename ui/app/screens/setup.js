@@ -5,7 +5,7 @@ import { focusOn, h, Part } from '../lib/dom.js';
 import { go } from '../lib/router.js';
 import { t, visible } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, Answer, brand, button, drawing, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, Answer, button, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble, wholePage } from '../lib/ui.js';
 import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan } from './connect.js';
 import { KitSteps } from './kit.js';
 import { JoinStep } from './pairing.js';
@@ -36,8 +36,9 @@ const LONGEST_NAME = 60;
 
 /**
  * `first` is 'start', or 'join' or 'recover' for a computer that was removed, or 'again' if the brain on this computer can't
- * be opened or used. `isLocked` says that only its key can't be read. `leave()` goes back to where the person was before,
- * and is null if they were nowhere. `done()` opens the finished app.
+ * be opened or used, or if this computer exists twice. `isLocked` says that only its key can't be read. `leave()` goes back
+ * to where the person was before, and is null if they were nowhere. `renew()` begins a new brain that knows what the old one
+ * knows, and is null if that one can't be read. `done()` opens the finished app.
  */
 export class Setup extends Part {
   way = ['join', 'recover'].includes(this.props.first) ? this.props.first : null;
@@ -69,19 +70,7 @@ export class Setup extends Part {
   }
 
   view() {
-    return h(
-      'div',
-      { class: 'setup' },
-      h(
-        'header',
-        { class: 'setup-side' },
-        brand(),
-        this.progress(),
-        drawing(ART.get(this.step) ?? 'calm', 'setup-art'),
-        h('div', { class: 'setup-sea', 'aria-hidden': 'true' }),
-      ),
-      h('main', { class: 'setup-main' }, this.look.show((look) => this.page(look))),
-    );
+    return wholePage(ART.get(this.step) ?? 'calm', this.look.show((look) => this.page(look)), this.progress());
   }
 
   progress() {
@@ -141,9 +130,9 @@ export class Setup extends Part {
   }
 
   start(look) {
-    const { first, isLocked, leave } = this.props;
+    const { first, isLocked, leave, renew } = this.props;
     const choose = (way) => this.goTo('computer', { way });
-    return first === 'again' ? startAgain({ isLocked, choose, leave }) : start({ look, isBack: this.isBack, choose, leave });
+    return first === 'again' ? startAgain({ isLocked, choose, leave, renew }) : start({ look, isBack: this.isBack, choose, leave });
   }
 
   proof(way) {
@@ -204,7 +193,7 @@ function start({ look, isBack, choose, leave }) {
 }
 
 /** The brain is somewhere else too, so the ways to it come first. A new one is for people who have nothing else. */
-const startAgain = ({ isLocked, choose, leave }) =>
+const startAgain = ({ isLocked, choose, leave, renew }) =>
   h(
     'div',
     { key: 'again' },
@@ -215,7 +204,7 @@ const startAgain = ({ isLocked, choose, leave }) =>
       { class: 'ways', role: 'list' },
       wayIn('kit', 'setup.recover', 'setup.again.recover', () => choose('recover'), 'main'),
       wayIn('computers', 'setup.join', 'setup.join.text', () => choose('join')),
-      wayIn('plus', 'setup.new', 'setup.again.new', () => choose('new')),
+      renew ? wayIn('plus', 'renew', 'setup.again.renew', renew) : wayIn('plus', 'setup.new', 'setup.again.new', () => choose('new')),
     ),
     foot(button(t('back'), leave)),
   );

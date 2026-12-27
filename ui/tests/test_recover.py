@@ -156,9 +156,67 @@ def test_no_computer_is_left(open_app):
     """All of them were removed earlier. Then there is nothing to ask."""
     app = open_app("new")
     app.program.old_computers = []
+    app.program.old_removed = []
     open_copy(app)
     app.title(AGENTS)
     assert app.asked("setup.recover") == {"computer_name": "New desk", "remove": []}
+
+
+# ---- others that were removed before ----
+
+
+def a_thief_was_there(app):
+    """Somebody has found the desktop and shut out the laptop with it. The old one was removed long ago by the person."""
+    program = app.program
+    laptop, desktop = program.old_computers
+    laptop.update(removed=True, removed_by={"id": desktop["id"], "name": "Desktop", "at": program.ago(3_600_000)})
+    old = program.new_computer("old-9", "Old one", program.ago(9_000_000), removed_by=("old-1", "Laptop", program.ago(8_000_000)))
+    program.old_computers, program.old_removed, program.loss = [desktop], [laptop, old], 7
+
+
+def test_a_thief_has_removed_the_laptop(open_app):
+    app = open_app("new", prepare=a_thief_was_there)
+    open_copy(app)
+    app.title("Do you still have this computer?")
+    asked = "It had removed this computer. Do you still have it?"
+    app.answer("Desktop", GONE)
+    app.sees(asked, "Desktop removed it on")
+    app.misses("does not count any more")
+    app.tick("Laptop")
+    app.sees("What was done after that by whoever removed it does not count any more.", "That is 7 changes.")
+    assert app.asked("setup.recover_look") == {"remove": ["old-2"], "back": ["old-1"]}
+
+    # Nobody can be back against somebody who stays.
+    app.answer("Desktop", MINE)
+    app.misses(asked, "That is 7 changes.")
+    expect(app.page.get_by_label("Laptop", exact=True)).to_have_count(0)
+    app.answer("Desktop", GONE)
+    app.sees("That is 7 changes.")
+    app.click("Next")
+    app.title(AGENTS)
+    assert app.asked("setup.recover") == {"computer_name": "New desk", "remove": ["old-2"], "back": ["old-1"]}
+
+
+def test_nobody_knows_how_much_is_lost(open_app):
+    app = open_app("new", prepare=a_thief_was_there)
+    app.program.loss = None
+    open_copy(app)
+    app.answer("Desktop", GONE)
+    app.tick("Laptop")
+    app.sees("What was done after that by whoever removed it does not count any more.")
+    app.misses("That is")
+
+
+def test_an_old_one_that_was_removed_by_mistake(open_app):
+    app = open_app("new", prepare=a_thief_was_there)
+    open_copy(app)
+    app.answer("Desktop", MINE)
+    app.fold("One computer was removed before").click()
+    app.sees("Tick one only if you still have it and did not remove it yourself.", "Laptop removed it on")
+    app.tick("Old one")
+    app.click("Next")
+    app.title(AGENTS)
+    assert app.asked("setup.recover") == {"computer_name": "New desk", "remove": [], "back": ["old-9"]}
 
 
 # ---- a cloud drive that is still copying ----

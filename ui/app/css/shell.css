@@ -255,7 +255,7 @@
   text-align: start;
 }
 
-.stopped .actions {
+.stopped > .actions {
   justify-content: center;
 }
 

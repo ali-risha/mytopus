@@ -185,13 +185,14 @@ def test_notices_that_the_person_has_to_see(open_app):
     ):
         box = notice(app, one["message"])
         expect(box.get_by_role("button")).to_have_text(seen)
-        expect(box.get_by_role("link")).to_have_text(["Look at my computers"] if has_way else [])
+        no = ["That was not me"] if one is NEW_COMPUTER else []
+        expect(box.get_by_role("link")).to_have_text([*no, "Look at my computers"] if has_way else [])
     for left, one in ((5, FOREIGN_CHANGES), (4, SHUT_OUT_AGAIN)):
         notice(app, one["message"]).get_by_role("button", name="Got it").click()
         app.title(f"Please look at these {left} things")
         app.misses(one["message"])
         assert app.asked("notices.close", times=6 - left) == {"id": one["id"]}
-    notice(app, "New laptop").get_by_role("link").click()
+    notice(app, "New laptop").get_by_role("link", name="Look at my computers").click()
     app.title("Computers and recovery")
     app.go("#/home")
     app.title("Please look at these 4 things")  # looking there is not an answer
@@ -200,8 +201,10 @@ def test_notices_that_the_person_has_to_see(open_app):
 def test_a_double_click_closes_only_one_notice(open_app):
     """The next one moves up to the same place, and its buttons were there all the time."""
 
+    second = {**NEW_COMPUTER, "id": "computer:computer-9", "message": NEW_COMPUTER["message"].replace("New laptop", "New tablet")}
+
     def prepare(app):
-        app.program.notices = [NEW_COMPUTER, NEW_KIT]
+        app.program.notices = [NEW_COMPUTER, second]
 
     app = open_app(prepare=prepare)
     first = notice(app, "New laptop").get_by_role("button", name="That was me")
@@ -219,7 +222,7 @@ def test_a_double_click_closes_only_one_notice(open_app):
     app.has_focus("That was me")
     app.press("Enter")
     app.title("4 things wait for your OK")
-    assert app.program.called("notices.close")[-1] == {"id": NEW_KIT["id"]}
+    assert app.program.called("notices.close")[-1] == {"id": second["id"]}
 
 
 def test_the_recovery_kit_comes_first(open_app):

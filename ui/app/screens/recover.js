@@ -6,8 +6,8 @@ import { h, Part } from '../lib/dom.js';
 import { tell } from '../lib/news.js';
 import { t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, button, foot, loading, newId, note, startInField, stepHead, Tick, toFirstWrong, trouble } from '../lib/ui.js';
-import { whenSeen } from './computers.js';
+import { ABOUT_PAGE, button, Fold, foot, loading, newId, note, startInField, stepHead, Tick, toFirstWrong, trouble } from '../lib/ui.js';
+import { shutOutBy, whenSeen } from './computers.js';
 import { KeyField } from './kit.js';
 import { asRequest } from './place.js';
 
@@ -34,6 +34,12 @@ export class RecoverStep extends Part {
   /** It stays until this step is over, because the copy may have to be opened again. */
   key = '';
   computers = [];
+  /** Others that were shut out before. A thief can have done that. */
+  removed = [];
+  /** Those of them that the person still has, by their id. */
+  back = new Set();
+  /** So many changes would not count any more then. Null if nobody knows. */
+  loss = null;
   /** The names of computers of which not everything has arrived in the copy. */
   missing = [];
   /** There are also files that nobody can read yet, so they could be from any computer. */
@@ -116,8 +122,9 @@ export class RecoverStep extends Part {
           this.node = node;
         },
       },
-      stepHead(t('recover.computers', { n: computers.length }), t('recover.computers.text')),
+      computers.length > 0 ? stepHead(t('recover.computers', { n: computers.length }), t('recover.computers.text')) : stepHead(t('recover.nobody'), t('recover.nobody.text')),
       computers.map((computer) => this.question(computer)),
+      this.shutOut(),
       h('div', { role: 'status' }, isLost && note('warn', t('recover.password'), t('recover.password.hint'))),
       this.problem && trouble(this.problem, button(t('again'), null, { type: 'submit' })),
       foot(button(t('next'), null, { kind: 'main', type: 'submit' }), button(t('back'), () => this.goTo('key'))),
@@ -139,6 +146,7 @@ export class RecoverStep extends Part {
         onchange: () => {
           this.answers.set(id, value);
           this.update();
+          return this.lookAhead();
         },
       }),
     );
@@ -147,6 +155,73 @@ export class RecoverStep extends Part {
       { key: id, class: 'card' },
       h('fieldset', { class: 'which', 'aria-describedby': seen }, h('legend', null, theirs(name)), whenSeen(computer, seen), choices),
     );
+  }
+
+  /** The person can only have it back against somebody who does not stay. */
+  get canBeBack() {
+    const isIn = (id) => this.computers.some((one) => one.id === id) && this.answers.get(id) !== GONE;
+    return this.removed.filter(({ removed_by: by }) => !isIn(by?.id));
+  }
+
+  get backNow() {
+    return this.canBeBack.map(({ id }) => id).filter((id) => this.back.has(id));
+  }
+
+  /** What was shut out by a computer that is gone now is perhaps the work of a thief. The others are most likely just old. */
+  shutOut() {
+    const isByLost = ({ removed_by: by }) => this.answers.get(by?.id) === GONE;
+    const suspicious = this.canBeBack.filter(isByLost);
+    const others = this.canBeBack.filter((one) => !isByLost(one));
+    const ticks = (computers) => computers.map((one) => this.backAgain(one));
+    return [
+      suspicious.length > 0 &&
+        h('fieldset', { key: 'suspicious', class: 'choices' }, h('legend', null, t('recover.removed', { n: suspicious.length })), ticks(suspicious)),
+      others.length > 0 &&
+        h(Fold, {
+          key: 'others',
+          label: t('recover.removed.more', { n: others.length }),
+          inside: () => h('fieldset', { class: 'choices' }, h('legend', { class: 'sr' }, t('recover.removed.more', { n: others.length })), h('p', null, t('recover.removed.text')), ticks(others)),
+        }),
+      h('p', { key: 'loss', role: 'status' }, this.backNow.length > 0 && [t('recover.loss'), this.loss > 0 && [' ', t('computers.remove.changes', { n: this.loss })]]),
+    ];
+  }
+
+  backAgain({ id, name, removed_by: by }) {
+    return h(Tick, {
+      key: id,
+      label: theirs(name),
+      hint: by && shutOutBy(by),
+      checked: this.back.has(id),
+      onchange: (event) => {
+        if (event.target.checked) this.back.add(id);
+        else this.back.delete(id);
+        this.loss = null;
+        this.update();
+        return this.lookAhead();
+      },
+    });
+  }
+
+  get said() {
+    const remove = this.computers.filter(({ id }) => this.answers.get(id) !== MINE && this.answers.has(id)).map(({ id }) => id);
+    const back = this.backNow;
+    return { remove, ...(back.length > 0 && { back }) };
+  }
+
+  /** Whoever comes in again takes something with them: what those who had shut them out did after that. */
+  async lookAhead() {
+    const { said } = this;
+    if (!said.back) return;
+    let changes = null;
+    try {
+      ({ changes } = await call('setup.recover_look', said));
+    } catch {
+      // Then it stays with the sentence that has no number. What is wrong comes up with the last button.
+    }
+    // The person has changed an answer in the meantime.
+    if (JSON.stringify(said) !== JSON.stringify(this.said)) return;
+    this.loss = changes;
+    this.update();
   }
 
   /** What went wrong, or that it takes a while. */
@@ -199,9 +274,9 @@ export class RecoverStep extends Part {
     else this.fail(problem);
   }
 
-  async see({ computers, missing, incomplete: isUnread }) {
+  async see({ computers, removed, missing, incomplete: isUnread }) {
     const wasMissing = this.step === 'missing';
-    Object.assign(this, { computers, missing, isUnread });
+    Object.assign(this, { computers, removed, missing, isUnread, loss: null });
     if (missing.length === 0 && !isUnread) {
       await this.ask();
       return;
@@ -212,7 +287,7 @@ export class RecoverStep extends Part {
 
   /** The question about the old computers, if there are any. */
   async ask() {
-    if (this.computers.length > 0) this.goTo('computers');
+    if (this.computers.length + this.removed.length > 0) this.goTo('computers');
     else await this.finish();
   }
 
@@ -226,9 +301,8 @@ export class RecoverStep extends Part {
       toFirstWrong(this.node);
       return;
     }
-    const remove = computers.filter(({ id }) => answers.get(id) !== MINE).map(({ id }) => id);
     try {
-      await call('setup.recover', { computer_name: name, remove });
+      await call('setup.recover', { computer_name: name, ...this.said });
     } catch (error) {
       if (ONCE_MORE.has(error.code)) this.goTo('key', ONCE_MORE.get(error.code));
       else this.fail(error);

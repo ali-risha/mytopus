@@ -20,7 +20,7 @@ const PLAIN = new Set(
 );
 
 // Either there or not.
-const FLAGS = new Set(['checked', 'disabled', 'hidden', 'inert', 'multiple', 'open', 'readonly', 'required']);
+const FLAGS = new Set(['checked', 'disabled', 'hidden', 'inert', 'multiple', 'novalidate', 'open', 'readonly', 'required']);
 
 const EVENTS = new Set(
   `onblur oncancel onchange onclick onclose onfocus oninput onkeydown onpaste onsubmit ontoggle`.split(/\s+/),

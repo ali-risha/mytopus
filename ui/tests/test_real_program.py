@@ -254,6 +254,7 @@ def test_several_computers(start, tmp_path):
     assert (set(old), found["missing"], found["incomplete"]) == ({"Desk", "Laptop"}, [], False)
     assert phone.ask("state")["phase"] == "new"
     assert phone.refused("setup.recover", computer_name="Phone", remove=["nobody"]) == "not_found"
+    assert phone.ask("setup.recover_look", remove=[old["Laptop"]]) == {"changes": 0}
     phone.ask("setup.recover", computer_name="Phone", remove=[old["Laptop"]])
     assert phone.ask("items.list")["total"] == 2
     removed = phone.ask("state")["computer"]["id"]

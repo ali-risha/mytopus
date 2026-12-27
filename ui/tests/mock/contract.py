@@ -111,6 +111,7 @@ STATE = {
     "phase": OneOf("new", "ready", "removed", "contested", "locked", "damaged", "newer"),
     "revision": NUMBER,
     "computer": Maybe({"id": TEXT, "name": TEXT}),
+    "again": YES_NO,
     "removed_by": [DOER],
     "waiting": NUMBER,
     "kit_saved": YES_NO,
@@ -248,6 +249,7 @@ METHODS = {
         {"key": TEXT, "place": PLACE, "secret": Optional(TEXT), "put_aside": Optional(YES_NO)},
         {"computers": [COMPUTER], "removed": [COMPUTER], "missing": [TEXT], "incomplete": YES_NO},
     ),
+    "setup.recover_look": ({"remove": [TEXT], "back": Optional([TEXT])}, {"changes": Maybe(NUMBER)}),
     "setup.recover": ({"computer_name": TEXT, "remove": [TEXT], "back": Optional([TEXT])}, {}),
     "setup.join_start": (
         {"code": TEXT, "place": PLACE, "secret": Optional(TEXT), "computer_name": TEXT, "put_aside": Optional(YES_NO)},

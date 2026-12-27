@@ -72,6 +72,25 @@ def tablet_is_lost(app):
     quarrel(app.program)
 
 
+def by_a_thief(app):
+    app.program.phase = "removed"
+
+
+def too_late(app):
+    app.program.signs = None
+
+
+def exists_twice(app):
+    app.program.again = True
+    app.program.notices = [{"id": "twice:Laptop", "level": "warn", "message": "“Laptop” seems to exist twice.", "hint": "Set up one of them again.", "can_close": False}]
+
+
+def one_was_removed(app):
+    laptop, desktop = app.program.old_computers
+    laptop.update(removed=True, removed_by={"id": desktop["id"], "name": "Desktop", "at": app.program.now()})
+    app.program.old_computers, app.program.old_removed, app.program.loss = [desktop], [laptop], 7
+
+
 def shut_out_with_a_kit(app):
     app.program.phase = "removed"
     app.program.removed_by = [{"id": "kit-1", "name": None, "at": app.program.now()}]
@@ -228,6 +247,10 @@ AGREED = (*TO_NUMBER, click("Yes, the same number"), title("Now say yes on your 
 LET_IN = (click("Show the code"), title("Do both computers show the same number?"))
 OTHER_PLACE = (click("Choose another place"), fold("My own server"))
 SSH = (*OTHER_PLACE, tick("Server with SSH"), fill("Server", "server.example"), fill("User name", "sam"), fill("Folder on the server", "brain"))
+LOST, NOBODY_KNOWS = "It was lost or stolen", "I don’t know, or nobody could have used it"
+PASSWORD, CHANGED = "First change the password of your storage", "That is done, go on"
+IS_LOST = (tick(LOST), click("Next"), click(CHANGED))
+NEW_BRAIN = (fold("Somebody else had a computer and my recovery kit"), click("Start a new brain with everything in it"), title("Start a new brain with everything in it"))
 
 TOUR = [
     Stop("home"),
@@ -280,9 +303,19 @@ TOUR = [
     Stop("areas, new", "#/areas/~new", (click("Save"), sees("This is still empty."))),
     Stop("areas, delete", "#/areas/work", (fold("Delete this area"), click("Delete the area"), sees("What should happen to the entries?"))),
     Stop("computers", "#/computers", (fold("One removed computer"), sees("Old laptop"))),
-    Stop("computers, remove", "#/computers", (click("Remove: Desktop"), sees("Remove this computer?"))),
+    Stop("computers, what happened", "#/computers/computer-2", (click("Next"), sees("Choose an answer."))),
+    Stop("computers, the password", "#/computers/computer-2", (tick(LOST), click("Next"), sees(PASSWORD))),
+    Stop("computers, since when", "#/computers/computer-2", (*IS_LOST, tick("I know the day"), click("Next"), sees("Choose a day on which"))),
+    Stop("computers, remove", "#/computers/computer-2", (*IS_LOST, tick(NOBODY_KNOWS), click("Next"), sees("Do you have your recovery kit here?"))),
+    Stop("computers, what is left", "#/computers/computer-2", (*IS_LOST, tick(NOBODY_KNOWS), click("Next"), type_the_key, click("Remove it"), sees("Your other passwords."))),
+    Stop("computers, out already", "#/computers/computer-3", (sees("It is removed already."),)),
+    Stop("computers, too late", "#/computers/computer-3", (tick("I don’t know this computer"), click("Next"), click(CHANGED), sees("This can’t be undone any more in this brain.")), prepare=too_late),
+    Stop("computers, a new brain", "#/computers", NEW_BRAIN),
+    Stop("computers, a new brain without", "#/computers", (*NEW_BRAIN, click("Next"), tick("Desktop"), sees("First day without it"))),
+    Stop("computers, a new brain is ready", "#/computers", (*NEW_BRAIN, click("Next"), click("Start the new brain"), click("I have saved it"), type_the_end_of_the_key, click("Check"), title("Your new brain is ready"))),
+    Stop("this computer twice", "#/home", (sees("seems to exist twice"),), prepare=exists_twice),
     Stop("computers, two that are shut out", "#/computers", (sees("Tablet removed it on"),), prepare=tablet_is_lost),
-    Stop("computers, decide", "#/computers", (click("Remove: Tablet"), tick("Desktop"), sees("This computer is then out too:")), prepare=tablet_is_lost),
+    Stop("computers, decide", "#/computers", (link("Remove: Tablet"), tick("I don’t use it any more"), click("Next"), tick("Desktop"), sees("This computer is then out too:")), prepare=tablet_is_lost),
     Stop("computers, add", "#/computers/add", (sees("Show the code"),)),
     Stop("computers, the code", "#/computers/add", (click("Show the code"), title("Code for the other computer")), prepare=nobody_answers),
     Stop("computers, the number", "#/computers/add", LET_IN),
@@ -321,6 +354,7 @@ TOUR = [
     Stop("set-up, not all here", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=still_copying),
     Stop("set-up, files without a name", steps=(*OPEN_COPY, title("Not everything is here yet")), scene="new", prepare=files_without_a_name),
     Stop("set-up, old computers", steps=(*ANSWERED, sees("Could somebody else have it now?")), scene="new"),
+    Stop("set-up, one was removed", steps=(*OPEN_COPY, answer("Desktop", "It is gone, or I don’t know it"), tick("Laptop"), sees("That is 7 changes.")), scene="new", prepare=one_was_removed),
     Stop("set-up, not answered", steps=(*OLD_COMPUTERS, click("Next"), sees("Choose an answer.")), scene="new"),
     Stop("set-up, the key once more", steps=(*ANSWERED, started_again, click("Next"), sees("Your copy has to be opened once more.")), scene="new"),
     Stop("locked", prepare=phase("locked")),
@@ -330,6 +364,9 @@ TOUR = [
     Stop("removed", prepare=phase("removed")),
     Stop("removed with a kit", prepare=shut_out_with_a_kit),
     Stop("contested", prepare=phase("contested")),
+    Stop("removed, back in", steps=(click("That was not me"), title("Get this computer back in")), prepare=by_a_thief),
+    Stop("removed, by whom", steps=(click("That was not me"), click(CHANGED), title("Who should be out?")), prepare=by_a_thief),
+    Stop("removed, by a kit", steps=(click("That was not me"), click(CHANGED), sees("Then somebody else may have your recovery kit.")), prepare=shut_out_with_a_kit),
     Stop("removed, the agents", steps=(click("Take Mytopus out of my agents"), sees("Take Mytopus out of your agents?")), prepare=phase("removed")),
     Stop("removed, an agent that stays", steps=(click("Take Mytopus out of my agents"), click("Take it out"), sees("Codex still has something from Mytopus.")), prepare=codex_does_not_let_go),
     Stop("newer", prepare=phase("newer")),

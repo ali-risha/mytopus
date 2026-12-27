@@ -1,17 +1,18 @@
 // Computers and recovery: which computers have the memory, add one, remove one, and the recovery kit.
 
 import { call } from '../bridge.js';
-import { askFirst } from '../lib/dialog.js';
 import { focusOn, h, Part } from '../lib/dom.js';
-import { act, live, look } from '../lib/live.js';
+import { begin } from '../lib/flow.js';
+import { live, look } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { go, justArrived, linkTo } from '../lib/router.js';
-import { backLink, head, Screen } from '../lib/screen.js';
+import { backLink, gone, head, Screen } from '../lib/screen.js';
 import { date, t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
-import { ABOUT_PAGE, asWrong, button, Fold, icon, linkButton, note, programNote, since, startInField, Tick, trouble } from '../lib/ui.js';
+import { ABOUT_PAGE, asWrong, button, Fold, icon, linkButton, note, programNote, since, startInField, trouble } from '../lib/ui.js';
 import { KeyField, KitSteps } from './kit.js';
 import { AddComputer } from './pairing.js';
+import { RemoveComputer } from './remove.js';
 
 /** When a computer was added, and when it was there the last time. */
 export const whenSeen = ({ this: isThis, added, last_seen: seen }, id) =>
@@ -34,7 +35,10 @@ export class Computers extends Screen {
 
   view({ id }) {
     const page = PAGES.get(id);
-    if (page) return h('div', { class: 'screen narrow' }, backLink(linkTo('computers'), t('nav.computers')), h(page, { key: id }));
+    if (id) {
+      const inside = page ? h(page, { key: id }) : this.computers.show(({ computers }) => this.removing(computers.find((one) => one.id === id)));
+      return h('div', { class: 'screen narrow' }, backLink(linkTo('computers'), t('nav.computers')), inside);
+    }
     return h(
       'div',
       { class: 'screen narrow' },
@@ -48,7 +52,18 @@ export class Computers extends Screen {
         !live.state.kit_saved && note('warn', t('home.kit'), t('home.kit.hint')),
         h('div', { class: 'actions' }, linkButton(t('kit.new'), linkTo('computers', 'kit'), { sign: 'kit' }), linkButton(t('kit.test'), linkTo('computers', 'test'), { sign: 'check' })),
       ),
+      h(Fold, {
+        label: t('computers.worst'),
+        inside: () => h('div', { class: 'stack' }, h('p', null, t('renew.text')), h('div', { class: 'actions' }, button(t('renew'), () => begin('renew')))),
+      }),
     );
+  }
+
+  /** Nobody can remove the computer in front of them. */
+  removing(computer) {
+    if (!computer || computer.this) return gone(t('computers.gone'));
+    const leave = () => go('computers');
+    return h(RemoveComputer, { key: computer.id, computer, leave, done: leave });
   }
 
   list(computers) {
@@ -62,7 +77,15 @@ export class Computers extends Screen {
         h(Fold, {
           label: t('computers.removed', { n: removed.length }),
           inside: () =>
-            h('ul', { class: 'names' }, removed.map(({ id, name, removed_by: by }) => h('li', { key: id }, theirs(name), by && h('p', { class: 'meta' }, h('span', null, shutOutBy(by)))))),
+            h('ul', { class: 'names' }, removed.map(({ id, name, removed_by: by }) =>
+              h(
+                'li',
+                { key: id },
+                theirs(name),
+                by && h('p', { class: 'meta' }, h('span', null, shutOutBy(by))),
+                h('p', null, h('a', { href: linkTo('computers', id), 'aria-label': t('for_one', { action: t('computers.had_it'), title: name }) }, t('computers.had_it'))),
+              ),
+            )),
         }),
     ];
   }
@@ -80,87 +103,8 @@ export class Computers extends Screen {
         whenSeen(computer),
         contested && by && h('p', { class: 'meta' }, h('span', null, shutOutBy(by))),
       ),
-      !isThis && button(t('computers.remove'), () => this.remove(computer), { kind: 'quiet', sign: 'delete', 'aria-label': t('for_one', { action: t('computers.remove'), title: name }) }),
+      !isThis && linkButton(t('computers.remove'), linkTo('computers', id), { kind: 'quiet', sign: 'delete', label: t('for_one', { action: t('computers.remove'), title: name }) }),
     );
-  }
-
-  async remove({ id, name }) {
-    const deeds = await call('computers.look', { id });
-    let back = [];
-    const answer = await askFirst({
-      title: t('computers.remove.title'),
-      text: [say('computers.remove.text', { name }), t('computers.remove.more')],
-      more: h(Deeds, {
-        id,
-        name,
-        deeds,
-        choose: (ids) => {
-          back = ids;
-        },
-      }),
-      yes: t('computers.remove.yes'),
-      danger: true,
-      act: () => act('computers.remove', back.length > 0 ? { id, back } : { id }),
-    });
-    if (!answer) return;
-    if (answer.told) tell(say('computers.remove.done', { name }));
-    else tell(say('computers.remove.untold', { name }), { level: 'warn' });
-    await this.computers.load();
-  }
-}
-
-/**
- * What the person should know before they remove a computer: what it did to the others, and what becomes of them then.
- * `choose(ids)` gets the computers that it had removed and that the person still has.
- */
-class Deeds extends Part {
-  deeds = this.props.deeds;
-  back = new Set();
-
-  view({ name }) {
-    const { added, removed, kits, out, changes } = this.deeds;
-    const staying = added.filter(({ id }) => !out.some((one) => one.id === id));
-    const names = (computers) => h('ul', { class: 'names' }, computers.map((one) => h('li', { key: one.id }, theirs(one.name))));
-    return h(
-      'div',
-      { class: 'stack' },
-      removed.length > 0 && h('fieldset', { class: 'choices' }, h('legend', null, t('computers.remove.back', { n: removed.length })), removed.map((one) => this.question(one))),
-      // What follows from the answer is read out as soon as it is there.
-      removed.length > 0 &&
-        h(
-          'div',
-          { class: 'stack', role: 'status' },
-          this.back.size > 0 && h('p', null, say('computers.remove.back.hint', { name, n: this.back.size }), changes > 0 && [' ', t('computers.remove.changes', { n: changes })]),
-          out.length > 0 && [h('p', null, t('computers.remove.out', { n: out.length })), names(out)],
-        ),
-      staying.length > 0 && [h('p', null, t('computers.remove.added', { n: staying.length })), names(staying)],
-      kits.length > 0 && h('p', null, t('computers.remove.kits', { n: kits.length, date: date(Math.max(...kits)) })),
-      note('warn', t('recover.password'), t('recover.password.hint')),
-    );
-  }
-
-  question({ id, name, at }) {
-    return h(Tick, {
-      key: id,
-      label: theirs(name),
-      hint: t('computers.removed.on', { date: date(at) }),
-      checked: this.back.has(id),
-      onchange: (event) => this.turn(id, event.target.checked),
-    });
-  }
-
-  /** What the removed computer did after it had removed this one does not count then. The program says what that means. */
-  async turn(one, isBack) {
-    if (isBack) this.back.add(one);
-    else this.back.delete(one);
-    const back = [...this.back];
-    const { id, choose } = this.props;
-    choose(back);
-    const deeds = await call('computers.look', { id, back });
-    // An answer to an older question can come later than the newest one.
-    if (back.length !== this.back.size || back.some((other) => !this.back.has(other))) return;
-    this.deeds = deeds;
-    this.update();
   }
 }
 

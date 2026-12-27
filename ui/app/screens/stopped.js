@@ -5,6 +5,7 @@
 import { call } from '../bridge.js';
 import { askFirst } from '../lib/dialog.js';
 import { h, Part } from '../lib/dom.js';
+import { begin } from '../lib/flow.js';
 import { act, live, look } from '../lib/live.js';
 import { tell } from '../lib/news.js';
 import { t } from '../lib/text.js';
@@ -47,7 +48,7 @@ export class Stopped extends Part {
       SHUT_OUT.has(phase) && this.whoDidIt(live.state),
       hint && h('p', null, hint),
       notices.map((notice) => h('div', { key: notice.id }, programNote(notice.level, notice))),
-      phase === 'removed' && this.wasItYou(live.state),
+      phase === 'removed' && note('warn', t('stopped.not_you'), t('stopped.not_you.hint'), button(t('stopped.not_me'), () => begin('regain'))),
       // As long as the copy can't be reached, this computer does not hear that it is in again.
       SHUT_OUT.has(phase) && live.state.copy.problem && programNote('problem', live.state.copy.problem),
       this.result(),
@@ -58,13 +59,6 @@ export class Stopped extends Part {
 
   whoDidIt({ removed_by: doers }) {
     return doers.map((doer) => h('p', { key: doer.id }, shutOutBy(doer)));
-  }
-
-  /** Somebody else can have done it, with a stolen computer or a stolen kit. */
-  wasItYou({ removed_by: doers }) {
-    const computers = doers.filter(({ name }) => name !== null).length;
-    const what = computers > 0 ? t('stopped.not_you.computer', { n: computers }) : t('stopped.not_you.kit');
-    return note('warn', t('stopped.not_you'), [t('stopped.not_you.first'), ' ', what, ' ', t('stopped.not_you.else')]);
   }
 
   /** What helps most comes first. */
@@ -81,7 +75,7 @@ export class Stopped extends Part {
           leaveAgents(),
         ];
       case 'contested':
-        return [tryAgain('main'), setUpAgain(), leaveAgents()];
+        return [button(t('stopped.decide'), () => begin('regain'), { kind: 'main' }), tryAgain(), setUpAgain(), leaveAgents()];
       case 'damaged':
         return [setUpAgain('main'), tryAgain()];
       case 'locked':

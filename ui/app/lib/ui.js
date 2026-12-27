@@ -120,6 +120,15 @@ export const stepHead = (title, text, focus = true) => [
   text && h('p', { class: 'intro', id: 'page-intro', key: 'intro' }, text),
 ];
 
+/** A page that takes the whole window, with a picture beside it. `steps` says how far the person is. */
+export const wholePage = (art, content, steps = null) =>
+  h(
+    'div',
+    { class: 'setup' },
+    h('header', { class: 'setup-side' }, brand(), steps, drawing(art, 'setup-art'), h('div', { class: 'setup-sea', 'aria-hidden': 'true' })),
+    h('main', { class: 'setup-main' }, content),
+  );
+
 /** The buttons at the end of a step. */
 export const foot = (...buttons) => h('div', { class: 'step-foot' }, buttons);
 

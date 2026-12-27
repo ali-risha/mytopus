@@ -164,6 +164,7 @@ class Program:
         self.phase = "ready"
         self.revision = 1
         self.computer = {"id": "computer-1", "name": "Laptop"}
+        self.again = False  # whether this computer may be set up again although its brain works
         self.kit_saved = True
         self.before_setup = {name for name in METHODS if name in ("state", "notices.close", "copy.check", "agents.disconnect_all") or name.startswith(("setup.", "settings."))}
         self.notices = []
@@ -186,6 +187,7 @@ class Program:
         # id of a computer: what it did to others, as far as it is not nothing. "out" and "changes" are what is lost if a
         # computer that it had removed is in again.
         self.deeds = {}
+        self.signs = ""  # who has to sign a removal, if it is not as usual. None if nobody can.
         self.told = True  # whether the other computers hear of a change at once
         self.after_a_look = []  # the phases in which this computer is after each look at the storage
         self.key = self.new_key()
@@ -195,6 +197,7 @@ class Program:
         self.missing = [[]]  # whose changes have not all arrived there, for one look after the other
         self.unread = [False]  # whether there are files that can't be read yet, also for one look after the other
         self.opened = None  # the place of the copy that the kit has opened
+        self.loss = 0  # so many changes don't count any more if somebody comes in again
         self.kit_problem = None  # why the kit can't open the copy
 
         self.place = None
@@ -391,6 +394,7 @@ class Program:
             "phase": self.phase,
             "revision": self.revision,
             "computer": self.computer if is_open else None,
+            "again": is_open and self.again,
             "removed_by": self.removed_by if self.phase in SHUT_OUT else [],
             "waiting": len(self.waiting_versions()) + len(self.choices()) if is_open else 0,
             "kit_saved": is_open and self.kit_saved,
@@ -422,13 +426,14 @@ class Program:
         if not computer_name.strip():
             raise Problem("invalid", "The computer needs a name.", "Type a name, for example Laptop.")
         self.phase = "ready"
+        self.again = False
         self.revision += 1
         # Also if this computer had a brain before, it is a new one for the brain that it gets now.
         self.computer = {"id": self.new_id("computer"), "name": computer_name}
         self.computers = [self.new_computer(self.computer["id"], computer_name, added=self.now(), this=True)]
 
     def may_set_up(self, put_aside):
-        if self.phase == "ready":
+        if self.phase == "ready" and not (put_aside and self.again):
             raise Problem("exists", "There is already a brain on this computer.")
         if self.phase == "newer" or (self.phase in ("locked", "damaged") and not put_aside):
             raise Problem("internal", *CLOSED[self.phase])
@@ -472,7 +477,11 @@ class Program:
             "incomplete": next_of(self.unread),
         }
 
-    def do_setup_recover(self, computer_name, remove, back=()):
+    def do_setup_recover_look(self, remove, back=()):
+        self.answers(remove, back)
+        return {"changes": self.loss if back else 0}
+
+    def answers(self, remove, back):
         if self.opened is None:
             raise NOT_OPENED
         shown = [{one["id"] for one in some} for some in (self.old_computers, self.old_removed)]
@@ -486,6 +495,10 @@ class Program:
                 "With these answers, not all computers that you want to keep would be in the brain.",
                 "One of them has removed another one. Say that one of these two is gone, and add it again afterwards.",
             )
+        return staying
+
+    def do_setup_recover(self, computer_name, remove, back=()):
+        staying = self.answers(remove, back)
         self.start(computer_name)
         self.kit_saved = True
         kit = {"id": "kit-1", "name": None, "at": self.now()}
@@ -1162,6 +1175,9 @@ class Program:
         self.revision += 1
         return self.adding()
 
+    def this(self):
+        return next(one for one in self.computers if one["this"])
+
     def me(self):
         return self.computer["id"], self.computer["name"], self.now()
 
@@ -1182,15 +1198,23 @@ class Program:
         deeds = {"added": [], "removed": [], "kits": [], "changes": 0, "out": [], **self.deeds.get(id, {})}
         if not set(back) <= {one["id"] for one in deeds["removed"]}:
             raise Problem("not_found", "This doesn't exist any more.")
-        if not (since or back):
+        if since is None and not back:
             deeds |= {"changes": 0, "out": []}
         again = [{"id": one["id"], "name": one["name"]} for one in deeds["removed"] if one["id"] in back]
-        return {**deeds, "back": again, "by": "this" if self.phase == "ready" else "kit"}
+        return {**deeds, "back": again, "by": ("this" if self.phase == "ready" else "kit") if self.signs == "" else self.signs}
 
     def do_computers_remove(self, id, since=None, back=(), key=None):
         seen = self.do_computers_look(id, since, back)
+        if key is not None and self.read_key(key) != self.key:
+            raise Problem("wrong", "This recovery kit does not fit your brain.", "Check whether you have a newer one.")
+        if seen["by"] is None or (seen["by"] == "kit" and key is None):
+            raise Problem("not_allowed", "This needs your recovery kit.")
         for one in seen["back"]:
-            self.need_computer(one["id"]).update(removed=False, removed_by=None, contested=False)
+            (self.this() if one["id"] == self.computer["id"] else self.need_computer(one["id"])).update(removed=False, removed_by=None, contested=False)
+            if one["id"] == self.computer["id"]:
+                self.removed_by = [doer for doer in self.removed_by if doer["id"] != id]
+                if not self.removed_by:
+                    self.phase = "ready"
         for one in [{"id": id}, *seen["out"]]:
             self.shut_out(self.need_computer(one["id"]))
         if not any(one["contested"] for one in self.computers):
