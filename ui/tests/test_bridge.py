@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import expect
 
 from mock.proof import digest, prove
-from window import in_the_background
+from window import BROWSER, in_the_background
 
 HOME = "4 things wait for your OK"
 NOT_CONNECTED = "This page is not connected to Mytopus."
@@ -61,7 +61,7 @@ def test_the_key_is_only_in_the_memory_of_the_page(open_app):
     [key] = app.server.keys
     assert code != key and app.page.url == f"{app.server.origin}/"
     assert stored(app) == {"local": {}, "session": {"mytopus-page": key}}
-    assert app.page.evaluate("history.length") == 2
+    assert app.page.evaluate("history.length") <= 2  # perhaps an empty page, and this one
     assert app.context.cookies() == []
     for secret in (code, key):
         assert secret not in app.page.content()
@@ -119,6 +119,7 @@ def test_a_new_address_in_an_open_page(open_app):
     app.title("Tasks")
     app.go(f"#{app.server.address.split('#')[1]}")
     app.title(HOME)
+    app.settle()
     assert stored(app)["session"] == {"mytopus-page": app.server.keys[1]}
 
 
@@ -177,9 +178,9 @@ NEW = json.dumps({"phase": "new", "revision": 1})
 def test_somebody_else_answers(open_app, way):
     """The program has ended, and somebody else who uses this computer listens at its address. They learn nothing, the
     person sees nothing from them, and the page does not ask them again."""
-    app = open_app(path="#/computers")
-    app.title("Computers and recovery")
-    app.click("Remove: Desktop")
+    app = open_app(path="#/areas/work")
+    app.fold("Delete this area").click()
+    app.click("Delete the area")
     expect(app.dialog).to_have_count(1)
     key = app.server.keys[0]
     more = {
@@ -217,13 +218,14 @@ def test_somebody_else_answers(open_app, way):
 
 def test_somebody_else_answers_a_click(open_app):
     """The window says that the program has ended. Nothing else says it too, and nothing from before can be undone there."""
-    app = open_app(path="#/tasks")
+    app = open_app(path="#/tasks", prepare=in_the_background)
     app.click("Mark as done: Check the e-mail address in the order form")
     app.news("Done: Check the e-mail address in the order form")
-    app.go("#/computers")
-    app.title("Computers and recovery")
+    app.go("#/computers/test")
+    app.field("Recovery key").fill(app.program.key)
+    app.settle()
     app.page.route("**/api/**", functools.partial(answer_with, 200, NEW))
-    app.click("Remove: Desktop")
+    app.click("Test it")
     app.title(OVER)
     app.page.wait_for_timeout(300)
     expect(app.dialog).to_have_count(0)
@@ -280,7 +282,8 @@ def test_answers_that_make_no_sense(app):
         app.page.locator("#news").get_by_role("button", name="Close").click()
         app.page.unroute("**/api/tasks.set")
     assert "window.hacked" not in app.page.content()
-    assert len(app.console) == 3 and all("the server responded with a status of 50" in line for line in app.console)
+    # Firefox writes no line about such an answer.
+    assert len(app.console) == (0 if BROWSER == "firefox" else 3) and all("the server responded with a status of 50" in line for line in app.console)
     app.console.clear()
 
 
@@ -360,6 +363,7 @@ def test_what_the_program_hears_when_the_window_is_closed(open_app, event, is_de
     app.go("#/computers/add")
     app.click("Show the code")
     app.title("Code for the other computer")
+    app.settle()
     close = "name => window.dispatchEvent(new Event(name, { cancelable: true }))"
     assert app.page.evaluate(close, event)  # nothing speaks against closing it
     assert app.asked("computers.add_answer") == {"yes": False}

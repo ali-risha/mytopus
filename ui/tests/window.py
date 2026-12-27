@@ -8,14 +8,27 @@ from playwright.sync_api import expect
 from mock.data import SCENES
 from mock.server import Server
 
-# `msedge` or `chrome` is the one that is installed on this computer, `chromium` the one that Playwright downloads.
+# `msedge` or `chrome` is the one that is installed on this computer. `chromium`, `firefox` and `webkit` are the ones that
+# Playwright downloads. The last one shows pages like Safari, and like the desktop app on a Mac and on Linux.
 BROWSER = os.environ.get("MYTOPUS_UI_BROWSER", "msedge" if os.name == "nt" else "chromium")
 
 # The browser works as if the computer was so many times slower. This finds what only holds on a fast one.
 SLOWNESS = float(os.environ.get("MYTOPUS_UI_SLOWNESS", "1"))
 
+IS_CHROMIUM = BROWSER not in ("firefox", "webkit")
+# So many looks in a row without a request mean that the page has everything. The others need longer to check a proof.
+QUIET = 2 if IS_CHROMIUM else 6
+# Firefox counts the space at the end of a broken line, which nobody sees, so far into the edge.
+SPACE = 8 if BROWSER == "firefox" else 2
+
 # The browser writes these lines itself. Every error of the program is in `problems` too, where check() looks at it.
-FROM_BROWSER = re.compile(r"Failed to load resource: the server responded with a status of (?:400|401|500) ")
+FROM_BROWSER = re.compile(
+    r"Failed to load resource: the server responded with a status of (?:400|401|500) |"
+    # The tests ask for something before Firefox has painted the page.
+    r"\[JavaScript Warning: \"Layout was forced before the page was fully loaded|"
+    # WebKit on Windows has taken a connection that the server had just closed. It asks once more by itself.
+    r"Failed to load resource: (?:Send failed since rewinding of the data stream failed|Failed sending data to the peer|Server returned nothing \(no headers, no data\))$"
+)
 NO_ANSWER = "Failed to load resource: net::ERR_EMPTY_RESPONSE"
 PLACE_WITHOUT_VALUE = re.compile(r"\{\w+\}")
 
@@ -35,7 +48,7 @@ export default markAll(texts);
 """
 
 # What is wrong with the page as it is now. A box that scrolls or cuts by itself may have wide things in it.
-IS_TIDY = """() => {
+IS_TIDY = """(space) => {
   const width = document.documentElement.clientWidth;
   const wrong = [];
   const name = (node) => `${node.tagName.toLowerCase()}.${node.className} “${node.textContent.slice(0, 40)}”`;
@@ -47,7 +60,7 @@ IS_TIDY = """() => {
   const look = (node, isCut) => {
     const box = node.getBoundingClientRect();
     if (isForeign(node)) wrong.push(`foreign: ${name(node)}`);
-    const { overflowX, display, position } = getComputedStyle(node);
+    const { overflowX, display, position, whiteSpace } = getComputedStyle(node);
     // An empty box between others makes the gap there twice as large.
     const isInARow = /grid|flex/.test(getComputedStyle(node.parentElement).display) && !/absolute|fixed/.test(position);
     if (isInARow && !node.hasChildNodes() && (box.width === 0 || box.height === 0) && node.checkVisibility()) {
@@ -56,8 +69,9 @@ IS_TIDY = """() => {
     if (!isCut && box.width > 1 && box.height > 1) {
       if (box.right > width + 1 || box.left < -1) wrong.push(`${Math.round(box.left)} to ${Math.round(box.right)}: ${name(node)}`);
       // A little into the empty edge of the box around it is all right.
-      const room = Math.max(2, node.parentElement.getBoundingClientRect().width - box.width);
-      if (overflowX === 'visible' && display !== 'inline' && node.scrollWidth > node.clientWidth + room) wrong.push(`${node.scrollWidth - node.clientWidth} too wide: ${name(node)}`);
+      const room = Math.max(whiteSpace === 'pre-wrap' ? space : 2, node.parentElement.getBoundingClientRect().width - box.width);
+      // The text in a field scrolls, whatever the browser says about it.
+      if (overflowX === 'visible' && display !== 'inline' && node.tagName !== 'INPUT' && node.scrollWidth > node.clientWidth + room) wrong.push(`${node.scrollWidth - node.clientWidth} too wide: ${name(node)}`);
     }
     for (const child of node.children) look(child, isCut || overflowX !== 'visible');
   };
@@ -70,7 +84,12 @@ expect.set_options(timeout=6_000)
 
 
 def launch(playwright):
-    return playwright.chromium.launch(channel=None if BROWSER == "chromium" else BROWSER, headless=True)
+    if BROWSER == "firefox":
+        # A test may look into the clipboard. The others have a permission for that, see allow_clipboard().
+        return playwright.firefox.launch(headless=True, firefox_user_prefs={"dom.events.testing.asyncClipboard": True})
+    if BROWSER in ("chromium", "webkit"):
+        return getattr(playwright, BROWSER).launch(headless=True)
+    return playwright.chromium.launch(channel=BROWSER, headless=True)
 
 
 def in_the_background(app):
@@ -231,7 +250,14 @@ class App:
         for key in keys:
             if key == "Enter":
                 self.until("document.activeElement.getAttribute('aria-disabled') !== 'true'")
-            self.page.keyboard.press(key)
+            # Safari only goes to links with the second one, unless the person changes that in its settings.
+            self.page.keyboard.press(key.replace("Tab", "Alt+Tab") if BROWSER == "webkit" else key)
+
+    def allow_clipboard(self):
+        """For `prepare`: the page may use the clipboard, and the test may look into it."""
+        if BROWSER != "firefox":
+            allowed = ["clipboard-read", "clipboard-write"] if IS_CHROMIUM else ["clipboard-read"]
+            self.context.grant_permissions(allowed, origin=self.server.origin)
 
     def look(self):
         """Let the page ask for the state now and not only after some seconds."""
@@ -264,7 +290,7 @@ class App:
         for _ in range(1000):
             self.page.wait_for_timeout(30)
             quiet = 0 if self.running else quiet + 1
-            if quiet == 2:
+            if quiet == QUIET:
                 return
         raise AssertionError(f"These requests never end: {[request.url for request in self.running]}")
 
@@ -313,7 +339,7 @@ class App:
 
     def is_tidy(self):
         """Nothing sticks out at the sides, so nobody has to scroll sideways, and nothing foreign is in the page."""
-        wrong = self.page.evaluate(IS_TIDY)
+        wrong = self.page.evaluate(IS_TIDY, SPACE)
         assert wrong == [], f"{self.page.url.split('/', 3)[3]}: {wrong}"
 
     # ---- what the program got ----

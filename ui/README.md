@@ -47,7 +47,7 @@ No window opens.
 
 | Variable | What it does |
 |---|---|
-| `MYTOPUS_UI_BROWSER` | `chromium` is the browser that Playwright downloads. `msedge` or `chrome` is an installed one |
+| `MYTOPUS_UI_BROWSER` | `chromium` is the browser that Playwright downloads. `msedge` or `chrome` is an installed one. `firefox` and `webkit`, the engine of Safari, need `playwright install firefox webkit` first |
 | `MYTOPUS_UI_SLOWNESS` | A number such as `6`: the browser works as if the computer was so many times slower. This finds what only holds on a fast one |
 | `MYTOPUS_AXE` | The path of `axe.min.js` for the check of accessibility. It is in the npm package `axe-core` and on its release page. Without it, these tests are skipped |
 | `MYTOPUS_SCREENS` | The path of the built program for `test_real_program.py`, `test_real_screens.py` and `test_address.py`. See there |

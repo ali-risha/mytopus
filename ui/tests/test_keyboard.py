@@ -158,7 +158,9 @@ def test_a_dialog_keeps_the_focus(app):
     for _ in range(8):
         app.press("Tab")
         names.add(app.focused())
-    assert names - {""} == {"Close", "Erase for good", "Cancel"}, "The focus left the dialog."
+        # Between the last control and the first one, the browser has its own. In Firefox, the dialog itself is a stop too.
+        assert app.page.evaluate("document.activeElement === document.body || document.activeElement.closest('dialog') !== null"), "The focus left the dialog."
+    assert {"Close", "Erase for good", "Cancel"} <= names
     app.press("Escape")
     expect(app.dialog).to_have_count(0)
     app.has_focus("Erase for good")
@@ -197,7 +199,7 @@ def test_choose_the_look(app):
 def test_new_task(app):
     app.go("#/tasks")
     use(app, "New task")
-    tab_to(app, "What should be done?")
+    app.has_focus("What should be done?")
     app.page.keyboard.type("Buy flour")
     app.press("Enter")
     app.news("Saved: Buy flour")

@@ -89,11 +89,7 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
-          # The second line finds what the very first runs saved, under the name of that time. It can go as
-          # soon as a run on main has saved under the new name.
-          restore-keys: |
-            rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-            rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml') }}-
+          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Format
         run: cargo fmt --all --check
@@ -125,7 +121,7 @@ jobs:
         env:
           MYTOPUS_TEST_RCLONE: ${{ runner.temp }}/rclone/rclone
           MYTOPUS_TEST_SFTP_SERVER: /usr/lib/openssh/sftp-server
-        # The ones with the official library for MCP run below, in the job "Browser and agents".
+        # The ones with the official library for MCP run below, in the job "Screens and agents".
         run: |
           cargo test --workspace --locked --no-fail-fast -- --show-output | scripts/nothing-skipped.sh MYTOPUS_TEST_PYTHON
 
@@ -202,11 +198,21 @@ jobs:
   # official library for MCP plays agents and tools. This needs many Python libraries of other people,
   # so it only reads the saved libraries and never saves any.
   screens:
-    name: Browser and agents
+    name: ${{ matrix.name }}
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 60
     cache-mode: read
+    strategy:
+      fail-fast: false
+      # Two parts that take about the same time. The second one is everything that the first one is not,
+      # so that no file with tests can be forgotten.
+      matrix:
+        include:
+          - name: Every screen in every size
+            these: true
+          - name: Screens and agents
+            these: false
     steps:
       - *code
       - *rust
@@ -219,7 +225,7 @@ jobs:
 
       # In two versions, because the older one only speaks the older versions of MCP.
       - name: Install the official library for MCP
-        if: hashFiles('crates/cli/tests/official.rs') != ''
+        if: ${{ !matrix.these }}
         run: |
           for version in 1.30.0 2.4.1; do
             python -m venv "$RUNNER_TEMP/mcp-$version"
@@ -228,7 +234,7 @@ jobs:
           done
 
       - name: Tests with the official library for MCP
-        if: hashFiles('crates/cli/tests/official.rs') != ''
+        if: ${{ !matrix.these }}
         timeout-minutes: 15
         env:
           MYTOPUS_TEST_PYTHON: ${{ runner.temp }}/mcp-1.30.0/bin/python:${{ runner.temp }}/mcp-2.4.1/bin/python
@@ -237,6 +243,7 @@ jobs:
       # The tests of the screens that need the program are skipped without it, so make sure that it is
       # there.
       - name: Build the program for the screens
+        if: ${{ !matrix.these }}
         run: |
           cargo build --workspace --example try_the_screens --locked
           test -x target/debug/examples/try_the_screens
@@ -255,12 +262,55 @@ jobs:
           tar -xzf "$RUNNER_TEMP/axe/axe.tgz" -C "$RUNNER_TEMP/axe" package/axe.min.js
 
       - name: Tests of the screens
-        timeout-minutes: 60
+        timeout-minutes: 40
         env:
           MYTOPUS_UI_BROWSER: chromium
           MYTOPUS_SCREENS: ${{ github.workspace }}/target/debug/examples/try_the_screens
           MYTOPUS_AXE: ${{ runner.temp }}/axe/package/axe.min.js
-        run: python -m pytest ui/tests -rs | scripts/nothing-skipped.sh
+        run: |
+          these="everywhere language waiting hostile"
+          if ${{ matrix.these }}; then
+            files=$(printf 'ui/tests/test_%s.py ' $these)
+          else
+            files="ui/tests $(printf -- '--ignore=ui/tests/test_%s.py ' $these)"
+          fi
+          # shellcheck disable=SC2086
+          python -m pytest $files -rs | scripts/nothing-skipped.sh
+
+  # The page of `mytopus ui` opens in the browser that the person has, and the desktop app on a Mac uses the engine of
+  # Safari. Everything is tested in Chromium above, and here what depends most on the browser.
+  browsers:
+    name: Firefox and Safari's engine
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    cache-mode: none
+    steps:
+      - *code
+
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install the browsers and what the tests need
+        run: |
+          python -m pip install --quiet --disable-pip-version-check --only-binary=:all: -r ui/tests/requirements.txt
+          python -m playwright install --with-deps firefox webkit
+
+      - name: Tests in Firefox
+        if: always()
+        timeout-minutes: 12
+        env:
+          MYTOPUS_UI_BROWSER: firefox
+        run: python -m pytest ui/tests/test_{bridge,dialogs,keyboard,lost,settings}.py
+
+      - name: Tests in the engine of Safari
+        if: always()
+        timeout-minutes: 12
+        env:
+          MYTOPUS_UI_BROWSER: webkit
+        run: python -m pytest ui/tests/test_{bridge,dialogs,lost,settings}.py
 
   # Known security problems, licences and sources of all libraries. The rules are in deny.toml.
   libraries:

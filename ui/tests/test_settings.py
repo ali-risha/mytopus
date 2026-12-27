@@ -226,7 +226,9 @@ def test_ask_on_each_computer(settings):
 
 def test_quick_choices_arrive_in_their_order(settings):
     """The last one is what stays, also when the program is slow. And the page does not show the first one again."""
+    settings.settle()
     loaded = len(settings.program.called("settings.get"))
+    before = len(settings.program.calls)
     changes = settings.hold("settings.set")
     settings.tick("Dark")
     settings.tick("Light")
@@ -238,9 +240,31 @@ def test_quick_choices_arrive_in_their_order(settings):
     assert settings.program.called("settings.set") == [{"theme": "dark"}, {"theme": "light"}]
     settings.asked("settings.get", times=loaded + 1)
     settings.settle()
-    assert len(settings.program.called("settings.get")) == loaded + 1
+    # Nobody has asked how it is in between.
+    methods = [method for method, _ in settings.program.calls[before:] if method.startswith("settings.")]
+    assert methods[:3] == ["settings.set", "settings.set", "settings.get"]
     assert settings.program.settings["theme"] == "light"
     expect(settings.field("Light")).to_be_checked()
+
+
+def test_a_late_answer_does_not_bring_back_the_first_choice(settings):
+    """The program says how it was after the first one, when the person has already chosen again."""
+    settings.settle()
+    answers = settings.hold("settings.get")
+    settings.tick("Dark")
+    answers.wait_for(1)
+    answers.arrive(0)
+    changes = settings.hold("settings.set")
+    settings.tick("Light")
+    changes.wait_for(1)
+    answers.answer(0)
+    settings.page.wait_for_timeout(200)
+    expect(settings.field("Light")).to_be_checked()
+    changes.let_go()
+    answers.let_go()
+    settings.settle()
+    expect(settings.field("Light")).to_be_checked()
+    assert settings.program.settings["theme"] == "light"
 
 
 # ---- folders, files, about ----

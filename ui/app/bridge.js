@@ -179,8 +179,12 @@ const CLOSING = ['beforeunload', 'pagehide'];
 export function whenClosed(method, params, isWanted) {
   const path = `/api/${method}`;
   let ready = null;
-  const tell = () => {
-    if (!isWanted()) return;
+  let wanted = null;
+  const tell = ({ type }) => {
+    // Firefox gives up all requests between the two. What was still on its way then must not look like something that
+    // did not work, and so the first answer counts.
+    if (type === CLOSING[0]) wanted = isWanted();
+    if (!(wanted ?? isWanted())) return;
     takeBack();
     if (desktop) {
       desktop.invoke('call', { method, params }).catch(() => null);

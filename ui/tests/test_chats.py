@@ -98,7 +98,7 @@ def test_go_on_in_another_agent(open_app, script):
     """Not every browser lets a page write into the clipboard. Then the text is copied like by hand."""
 
     def prepare(app):
-        app.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app.server.origin)
+        app.allow_clipboard()
         app.page.add_init_script(script)
 
     chats = open_app(path="#/chats", prepare=prepare)
