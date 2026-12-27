@@ -42,7 +42,7 @@ def morning():
 def take_screenshot(browser, stop):
     app = stop.visit(browser, reduced_motion="reduce", timezone_id=morning())
     # Just after a decision, the buttons wait a moment, so that nobody decides twice by mistake.
-    app.until("!document.querySelector('main button:disabled')")
+    app.until("!document.querySelector('main button:is(:disabled, [aria-disabled=true])')")
     app.page.mouse.move(0, 0)
     app.page.screenshot(path=UI / "screenshots" / f"{stop.name}.png")
     app.close()
