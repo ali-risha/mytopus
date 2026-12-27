@@ -152,8 +152,8 @@ def test_everyday_things(start):
     desk.ask("items.restore", ids=[one])
     assert desk.ask("activity.undo_chat", agent="nobody", session="none")["undone"] == 0
     assert desk.ask("waiting.list") == {"items": [], "choices": [], "doubles": []}
-    same = {name: desk.ask("items.get", id=one)[name] for name in ("kind", "area", "text", "tags")}
-    again = desk.ask("items.save", title="The same again", **same)["id"]
+    now = desk.ask("items.get", id=one)
+    again = desk.ask("items.save", kind="fact", area="personal", title="The same again", text=now["text"], tags=now["item"]["tags"])["id"]
     double = desk.ask("waiting.list")["doubles"][0]
     assert {item["id"] for item in double["items"]} == {one, again}
     assert desk.ask("state")["waiting"] == 1

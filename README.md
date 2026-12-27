@@ -19,7 +19,8 @@ You teach Claude Code how you work. Then you open Codex, and you start from zero
 **Mytopus gives all your AI agents one shared memory.** Your facts, rules, skills and tasks live in one place, and every
 agent you connect can use them. Switch agents, or run several at once, without repeating yourself.
 
-It runs on your computer and stores your memory as plain text files. No account, no telemetry, no programming needed.
+It runs on your computer and stores your memory as plain text files. Copies for backup and your other computers are
+protected with **post-quantum encryption**. No account, no telemetry, no programming needed.
 
 <p align="center">
   <img src="ui/screenshots/home.png" width="860" alt="The first page of Mytopus. At the top it says that 4 things wait for your OK. Below are the things that agents saved lately, each with a button to undo it. On the left are the other pages: Memory, Tasks, Chats, Agents, Areas, Computers and Settings.">
@@ -37,6 +38,8 @@ It runs on your computer and stores your memory as plain text files. No account,
   save can be undone.
 - 🗂️ **Separate areas.** Keep work and private apart, and choose what each agent gets from Mytopus. Areas are for order,
   [not a security barrier](docs/guide.md#keep-things-apart-with-areas).
+- 🔐 **Post-quantum encryption.** Copies are encrypted before they leave your computer, with keys designed to withstand
+  future quantum computers as well.
 - 💻 **All your computers.** An encrypted copy in your cloud drive or on your own server keeps them in sync and doubles as
   a backup.
 
@@ -108,7 +111,9 @@ The [guide](docs/guide.md) covers everything else.
 ## Privacy and security
 
 - **Local first.** No account, no server of ours, no telemetry.
-- **Encrypted copies.** They are encrypted before they leave your computer, so your cloud provider can't read them.
+- **Post-quantum encrypted copies.** They are encrypted on your computer, so your cloud provider can't read them. Mytopus
+  uses the open [age](https://age-encryption.org) format with hybrid keys: ML-KEM-768, the post-quantum standard from
+  NIST, combined with the proven X25519. Data collected today should stay safe from the quantum computers of tomorrow.
 - **No lock-in.** Your memory is a folder of text files, and the encrypted copy can be [opened without
   Mytopus](docs/recovery-by-hand.md).
 

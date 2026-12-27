@@ -22,7 +22,7 @@ terminal on Linux. There has been no independent security audit yet.
 - **Few questions.** If you want, an agent does not ask you each time it uses Mytopus. That works for Claude Code, Codex,
   Grok Build and Antigravity in the terminal, and only for Mytopus itself.
 - **Areas,** to choose which agent can see what.
-- **An encrypted copy** in a cloud drive, any other folder, a web folder (WebDAV), S3 or a server with SSH. It keeps
+- **A copy with post-quantum encryption** in a cloud drive, any other folder, a web folder (WebDAV), S3 or a server with SSH. It keeps
   several computers up to date.
 - **A recovery kit,** and [a way to open the copy without Mytopus](docs/recovery-by-hand.md).
 - **Help when a computer is lost,** stolen or unknown to you: remove it, and leave out what it saved since that day. If
