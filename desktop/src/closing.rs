@@ -41,7 +41,7 @@ pub fn close(app: &AppHandle) {
         let has_icon = tray::show(app, desktop.startup.is_on());
         let after = after_closing(has_icon, desktop.notebook.read().told_that_it_stays);
         if after == After::End {
-            app.exit(0);
+            end(app);
             return;
         }
         if after == After::StayAndTell {
@@ -56,7 +56,14 @@ pub fn close(app: &AppHandle) {
 
 /// The person wants the app to end.
 pub fn quit(app: &AppHandle) {
-    leave(app, |app, _| app.exit(0));
+    leave(app, |app, _| end(app));
+}
+
+/// The window goes first. If WebView2 only notices that the app is gone, it sometimes hangs for a
+/// while, and then the next start has to wait for it.
+fn end(app: &AppHandle) {
+    window::close(app);
+    app.exit(0);
 }
 
 /// Goes on with `then`, unless there is something unsaved that the person wants to keep.
