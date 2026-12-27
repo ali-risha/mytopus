@@ -51,10 +51,7 @@ fn in_time<T: Send + 'static>(
 
 /// What to print, in the form that this agent understands.
 fn note(agent: &str) -> Option<String> {
-    let folder = input(io::stdin())
-        .as_ref()
-        .and_then(folder_of)
-        .or_else(project);
+    let folder = input().as_ref().and_then(folder_of).or_else(project);
     let folder = folder.or_else(|| std::env::current_dir().ok());
     let app = crate::app().ok()?;
     let note = app.session(agent, None, folder).start_note().ok()?;
@@ -62,19 +59,22 @@ fn note(agent: &str) -> Option<String> {
 }
 
 /// What the agent says about the chat.
-fn input(mut from: impl Read + Send + 'static) -> Option<Value> {
+fn input() -> Option<Value> {
     let (found, input) = mpsc::channel();
-    let read = move || {
-        if let Some(value) = read_json(&mut from) {
-            let _ = found.send(value);
-        }
-        // An agent can get into trouble if nobody takes the rest of what it writes. After nonsense
-        // that can be much, so the program only goes on after it.
-        let _ = io::copy(&mut from, &mut io::sink());
-        drop(found);
-    };
+    let read = move || take_all(io::stdin().lock(), found);
     thread::Builder::new().spawn(read).ok()?;
     input.recv_timeout(TIME_FOR_INPUT).ok()
+}
+
+/// Says what it has found as soon as it is there, but that there is nothing only at the end.
+fn take_all(mut from: impl Read, found: mpsc::Sender<Value>) {
+    if let Some(value) = read_json(&mut from) {
+        let _ = found.send(value);
+    }
+    // An agent can get into trouble if nobody takes the rest of what it writes. After nonsense that
+    // can be much, so the program only goes on after it.
+    let _ = io::copy(&mut from, &mut io::sink());
+    drop(found);
 }
 
 /// Reads one JSON object, without waiting for the end of the input: not every agent closes it.
@@ -104,8 +104,8 @@ fn folder_of(input: &Value) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::cell::Cell;
+    use std::sync::mpsc::TryRecvError;
     use std::time::Instant;
 
     use serde_json::json;
@@ -173,23 +173,25 @@ mod tests {
 
     #[test]
     fn nonsense_is_taken_to_its_end() {
-        /// Writes slowly, and counts what nobody has taken yet.
-        struct Slow(Arc<AtomicUsize>);
-        impl Read for Slow {
+        /// Notices whether somebody was told something before everything was taken.
+        struct Nonsense<'a>(&'a Cell<usize>, &'a mpsc::Receiver<Value>);
+        impl Read for Nonsense<'_> {
             fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-                thread::sleep(Duration::from_millis(1));
-                if self.0.load(SeqCst) == 0 {
+                assert_eq!(self.1.try_recv(), Err(TryRecvError::Empty));
+                if self.0.get() == 0 {
                     return Ok(0);
                 }
+                self.0.set(self.0.get() - 1);
                 buf[0] = b'[';
-                self.0.fetch_sub(1, SeqCst);
                 Ok(1)
             }
         }
         // It is clear after 128 of them that this is no input.
-        let left = Arc::new(AtomicUsize::new(200));
-        assert_eq!(input(Slow(left.clone())), None);
-        assert_eq!(left.load(SeqCst), 0);
+        let left = Cell::new(200);
+        let (found, input) = mpsc::channel();
+        take_all(Nonsense(&left, &input), found);
+        assert_eq!(left.get(), 0);
+        assert_eq!(input.try_recv(), Err(TryRecvError::Disconnected));
     }
 
     #[test]
