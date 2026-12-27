@@ -72,6 +72,11 @@ if [ -x .venv/bin/python ]; then
   python=.venv/bin/python
 fi
 
+if [ -z "${MYTOPUS_TEST_PYTHON:-}" ]; then
+  left_out 'The official library for tools (MCP). crates/cli/tests/official/README.md says what you need for these tests.'
+fi
+left_out 'Opening a copy without Mytopus. CONTRIBUTING.md says how to test it.'
+
 part 'Clippy' cargo clippy --workspace --all-targets --locked -- -D warnings
 if part 'Build the tests' cargo test --workspace --locked --no-run; then
   part 'Tests' cargo test --workspace --locked &

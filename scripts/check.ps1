@@ -84,6 +84,11 @@ try {
         }
     }
 
+    if (-not $env:MYTOPUS_TEST_PYTHON) {
+        [void]$leftOut.Add('The official library for tools (MCP). crates\cli\tests\official\README.md says what you need for these tests.')
+    }
+    [void]$leftOut.Add('Opening a copy without Mytopus. CONTRIBUTING.md says how to test it.')
+
     $clippy = Start-Part 'Clippy' cargo 'clippy --workspace --all-targets --locked -- -D warnings'
     foreach ($part in $quick + $clippy) { [void](Wait-Part $part) }
 

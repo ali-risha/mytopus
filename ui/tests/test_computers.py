@@ -714,14 +714,14 @@ def test_a_kit_that_cannot_open_the_copy_now(computers):
     computers.link("Test a recovery kit").click()
     computers.field("Recovery key").fill(key)
     computers.click("Test it")
-    computers.sees("This is the right kit, but it could not open your copy just now.", problem["message"], problem["hint"])
+    computers.sees("this is the right kit. But it could not open your copy just now.", problem["message"], problem["hint"])
     computers.misses("This kit works.")
     # Nobody has to type so many letters again for the next try.
     expect(computers.field("Recovery key")).to_have_value(key)
     computers.program.kit_problem = None
     computers.click("Test it")
     computers.sees("This kit works.")
-    computers.misses("This is the right kit, but")
+    computers.misses("this is the right kit")
     computers.is_nowhere(key)
 
 

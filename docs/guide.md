@@ -74,8 +74,8 @@ If you start new, there are six short steps:
    Below each agent you can look at every change in its files before it is made. Then click **Connect**. With
    **Not now** you go on without them.
 5. **What they know.** Your agents may have rules, skills, connections to tools and notes already. Everything is ticked,
-   and it all goes into the area "Personal", which every connected agent can see. So take the tick away from things that
-   not every agent should know. Then click **Bring in**, or **Skip this**.
+   except for what looks odd. It all goes into the area "Personal", which every connected agent can see. So take the tick
+   away from things that not every agent should know. Then click **Bring in**, or **Skip this**.
 6. **Ready.** If you tick **Start Mytopus with the computer**, your memory is always up to date. Mytopus then also stays
    on when you close its window. You find its small icon next to the clock, or on a Mac in the bar at the top. This tick
    is only there in the app, not in a web browser.
@@ -105,7 +105,8 @@ when you press the Windows key and V? Then delete the key there, too.
 would really bring everything back. This changes nothing.
 
 **Make a new one** if you lost it, or if somebody else could have seen it. Go to **Computers** and choose
-**Make a new recovery kit**. The old one works until the new one is saved and checked. After that, it opens nothing new
+**Make a new recovery kit**. The old one works until the new one is saved and checked. If Mytopus then says that the copy
+does not know the new kit yet, keep the old one until the copy is up to date. After that, the old one opens nothing new
 any more. If somebody could really have used the old one, please read
 [what the new kit can't do](security.md#if-somebody-had-your-old-recovery-kit).
 
@@ -249,6 +250,9 @@ Mytopus then puts your rules, facts and skills into this folder.
 
 Click on the agent on the page **Agents**, open **Disconnect this agent**, and click **Disconnect**. Everything that
 Mytopus added to its files is taken away again. Your memory stays, and so does what you changed in these files yourself.
+
+For an agent that you connected yourself with the short text, click **Remove from the list**, and delete the text from
+its settings.
 
 ## Bring in what an agent already knows
 
@@ -440,11 +444,18 @@ happened to it:
 - **It was lost or stolen**: Mytopus first reminds you to **change the password of your cloud drive or server**. The lost
   computer still knows it, and whoever gets in there could shut out your other computers as well. Then it asks since when
   the computer is gone. If you know the day, nothing that the computer saved on that day or later counts.
-- **I don't know this computer**: somebody else may have added it. Nothing that it ever did counts.
+- **I don't know this computer**: somebody else may have added it. Here, too, first change the password. Nothing that this
+  computer ever did counts.
+
+**After you have changed the password**, your computers need the new one. If you had typed the old one into Mytopus, go to
+the **Settings**, click **Choose another place**, and enter the same place with the new password. If your copy is in a
+cloud drive, sign in again in the program of this drive. Do this on each of your computers.
 
 If somebody else could have the computer, Mytopus also asks for your recovery kit. You can go on without it, but with the
-kit it is safer: then the other computer can't undo your decision. If the lost computer had removed others, tick the ones
-that you still have. Then click **Remove it**. From now on it gets nothing new, and nothing new is taken from it.
+kit it is safer: then the other computer can't undo your decision. Mytopus also shows if the lost computer had added
+others, or had made your recovery kit. If you don't know one of these computers, remove it too. If it was not you who made
+the kit, make a new one afterwards. If the lost computer had removed others, tick the ones that you still have. Then click
+**Remove it**. From now on it gets nothing new, and nothing new is taken from it.
 
 At the end, Mytopus shows what is left to do:
 
@@ -475,11 +486,14 @@ You need two things: your copy and your recovery kit.
 3. Install Mytopus, open it, and choose **Use my recovery kit**.
 4. Give the computer a name, and choose the place of your copy.
 5. Type in the key from your kit, or open the saved file. If Mytopus says **Not everything is here yet**, your cloud
-   drive may still be copying. Wait until it is done, then click **Look again**.
+   drive may still be copying. Wait until it is done, then click **Look again**. You can also go on without the rest, and
+   it comes later. But what is missing from a computer that you don't have any more then stays out for good.
 6. Mytopus asks about each of your old computers. Those that you don't have any more are shut out: they get nothing new,
    and nothing new is taken from them. If you have only set up the same computer again, choose **It is this computer, set
    up again**. If a lost computer had removed others, tick the ones that you still have.
-7. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
+7. What the lost computers had saved until now stays. If somebody else could have used one of them, go to **Computers**
+   afterwards, open the list of removed computers, and click **Somebody else could have had it**.
+8. If somebody else could have your recovery kit, [make a new one](#keep-your-recovery-kit-safe).
 
 ### This computer is shut out until you decide
 
@@ -489,7 +503,8 @@ yours, so both wait for you. [Security](security.md#if-computers-shut-out-each-o
 1. If somebody else could have one of them, first change the password of your cloud drive or server.
 2. Open Mytopus on another computer that is not shut out. The first page shows what has happened. Go to **Computers**,
    and remove the one that you don't have any more, or the one that was wrong. Tick the ones that you still have.
-3. On the computers that are in again, click **Try again**. It can take a minute until they hear of it.
+3. On the computers that are in again, click **Try again**. It can take a minute until they hear of it. If one of them
+   still says the same after that, click **Set up this computer again** there.
 
 If you have no other computer, click **Decide here**. You need your recovery kit for this. Mytopus shows who has removed
 this computer, and you remove the ones that are not yours any more. This computer is in again then.
@@ -500,6 +515,9 @@ Mytopus says on it: **This computer was removed**, and which computer did it. If
 computer again**. If not, click **Take Mytopus out of my agents**. Otherwise your agents there still have your rules and
 facts in their files.
 
+To add it again, you need a code from one of your other computers, as in [Add another computer](#add-another-computer). If
+you have no other computer, click **Use my recovery kit** instead.
+
 When you add it again, everything that you deleted on your other computers in the meantime is deleted there, too. What
 this computer had saved and could not send any more comes in again from your folder `Mytopus`. If Mytopus is not sure
 about a file there, it leaves the file alone and tells you what you can do.
@@ -509,7 +527,8 @@ So delete this folder when you don't need it any more.
 
 **Was it not you who removed it?** Then somebody else may be using the computer that is named there, or has your
 recovery kit. Click **That was not me** and get your kit. Mytopus reminds you to change the password of your cloud drive
-or server first. Then remove the wrong computer, and this one is in again.
+or server first. Then remove the wrong computer, and this one is in again. If you don't have your kit any more, start a
+new brain, as in the last part of this page about lost computers.
 
 If this computer was removed with a recovery kit, nobody can take that back. If you have another computer that is not
 removed, make a new kit there and add this one again. If not, start a new brain, as in the next part.
@@ -525,12 +544,17 @@ Whoever had both can always get back into your brain. So start a new one, which 
 3. If somebody else had one of the computers in the list, tick it and give the first day without it. What it saved from
    that day on does not come along. Then click **Start the new brain**.
 4. Save the new recovery kit. The old one does not open the new brain.
-5. Choose a place for the encrypted copy. It has to be an empty folder, not the old one.
-6. On each of your other computers, set up Mytopus again and [add it](#add-another-computer).
-7. When everything works, delete the old copy.
+5. Go to the **Settings**, click **Choose a place**, and choose a new one for the encrypted copy. The old copy stays where
+   it is, so its folder can't be used. In a cloud drive, make a new empty folder first. Then choose it with **Another
+   folder**.
+6. On each of your other computers, go to **Computers**, open **Somebody else had a computer and my recovery kit**, and
+   click **Move to the new brain**. If the computer says that it was removed, click **Add this computer again** there. When
+   Mytopus asks for the place of the copy, choose the new one. The code for it comes from the computer with the new brain,
+   as in [Add another computer](#add-another-computer).
+7. When everything works, delete the old copy. Also delete the folders `old-…` in `.mytopus` on your computers.
 
 Your memory with its older versions, your areas, chats, settings and connected agents come along. What only another
-computer knew, and had not sent yet, does not.
+computer knew, and had not sent yet, does not. It stays in the old files on that computer.
 
 ## Take everything with you
 
@@ -572,12 +596,16 @@ The first page says when something needs you, and what you can do. These are the
 | **There is no brain in this place** | In a cloud drive, it can take a while until all files are there. Or your other computer uses another place. |
 | **There is already a different brain in this place** | Two brains can't share one place. Choose another one. If it is the brain of your other computer, choose **Use the brain that is there** in the set-up. |
 | *Some changes from … are still on their way.* | The copy is not complete yet. Turn on the computer with this name, and wait until its cloud drive has uploaded everything. |
-| *This computer can't read the newest changes.* | Open Mytopus on your other computers for a few minutes. If this computer is still in their list, it gets the missing key by itself. If it isn't, it was removed while it was switched off for a long time. Then what it saves does not reach the others. Don't make a recovery kit on it, and keep the one that you have. |
+| *This computer can't read the newest changes.* | Open Mytopus on your other computers for a few minutes. If this computer is still in their list, it gets the missing key by itself. If it isn't, it was removed while it was switched off for a long time. Then what it saves does not reach the others: click **Set up this computer again** on the first page. Don't make a recovery kit on it, and keep the one that you have. |
 | *Somebody put changes into the storage that are not from your computers.* | Somebody else can write into the place of your copy. Mytopus did not use these changes. Change the password of this place. |
 | *… was added to your brain*, *… was removed from your brain*, or *The recovery kit that was made on …* | This happened on another computer. If it was you, click **That was me**. If not, do what stands there: somebody else may be using that computer. |
-| *The computer … seems to exist twice.* | Its files were copied to another computer, or came back from a backup. After a backup, everything is fine. If you don't know the reason, somebody else may have its key: remove this computer on another one, and add it again. |
+| *The computer … seems to exist twice.* | Its files were copied to another computer, or came back from a backup. After a backup, everything is fine. If you don't know the reason, somebody else may have its key: remove this computer on another one, and add it again. Or click **Set up this computer again** on its first page. |
+| *At the moment, no recovery kit can open your brain.* | Go to **Computers** and choose **Make a new recovery kit**. Without one, nobody can bring your memory back if all your computers are lost. |
+| *… was let in, but adding it was stopped …* | Start again with a new code. If the numbers on the two computers were different, also change the password of the place of your copy. |
+| *The settings of Mytopus on this computer were damaged …* | Your memory is fine. Choose the place of the copy again, and connect your agents again. |
+| **Please open Mytopus again** | Mytopus has ended, or can't find its files. Close the window and open Mytopus again. |
 | **This computer is shut out until you decide** | See [here](#this-computer-is-shut-out-until-you-decide). |
-| **Mytopus can't open your brain right now** | Your keys are in the password store of your computer, and it can't be opened. Sign out of the computer and sign in again. |
+| **Mytopus can't open your brain right now** | Your keys are in the password store of your computer, and it can't be opened. Restart the computer, then click **Try again**. Only if that does not help, click **Set up this computer again**, and take your recovery kit or another computer. |
 | **Mytopus can't read your brain on this computer any more** | Some of its files are damaged. Click **Set up this computer again**, and take your recovery kit or another computer. The copy and your other computers are not affected. |
 | **This computer needs a newer Mytopus** | Install the newest version. |
 
@@ -590,7 +618,7 @@ the [page with the releases](../../../releases), as soon as there is one.
 
 | Command | What it does |
 |---|---|
-| `mytopus ui` | Opens the same screens in your web browser. Only your own computer can open this page. The address works once, and only for two minutes. Press Enter to get a new one, and Ctrl+C to end the page. |
+| `mytopus ui` | Opens the same screens in your web browser. Only your own computer can open this page. The address works once, and only for two minutes. Press Enter to get a new one, and Ctrl+C to end the page. On a Mac with a macOS older than 26, use another browser than Safari. |
 | `mytopus ui --no-browser` | Only shows the address. That is for a computer that you are connected to through SSH. The program says how you open the page on your own computer. |
 | `mytopus status` | Says if everything works. |
 | `mytopus disconnect --all` | Takes Mytopus out of the files of all agents. |

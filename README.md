@@ -45,8 +45,10 @@ to it how that works, but can't make it do it.
 |---|---|
 | Windows 10 or 11 | `Mytopus-Windows.exe` |
 | Mac with macOS 12 or newer | `Mytopus-Mac.dmg` |
-| Linux: Ubuntu 22.04, Debian 12, Mint 21 or newer | `Mytopus-Linux.deb` |
-| Any other Linux from 2022 or newer | `Mytopus-Linux.AppImage` |
+| Linux: Ubuntu 22.04, Debian 12, Mint 21 or newer ¹ | `Mytopus-Linux.deb` |
+| Any other Linux from 2022 or newer ¹ | `Mytopus-Linux.AppImage` |
+
+¹ With an Intel or AMD processor. Most computers have one, but for example a Raspberry Pi doesn't.
 
 **Your computer will warn you.** Mytopus is not signed yet, so your computer can't tell who made it. Only go on if you
 got the file from the page above.
@@ -131,7 +133,7 @@ their limits.
 
 ## Questions
 
-**What if I lose my computer?** With a copy in another place, nothing is lost. If you still have another computer with
+**What if I lose my computer?** With a copy in another place, only what was not copied yet is lost. If you still have another computer with
 Mytopus, remove the lost one there, on the page **Computers**. If you have none, install Mytopus on a new computer and
 choose **Use my recovery kit**. If somebody else could have the lost one, first change the password of the place where
 your copy is. Mytopus can then also leave out what was saved on the lost computer after a certain day. Without a copy,
@@ -149,7 +151,8 @@ any more, not even we.
 **Does Mytopus use an AI, or the internet?** It never uses an AI by itself. It goes to the internet only for two things:
 to the place that you chose for the copy, and to a tool on the web, if you connected one that needs Mytopus for that and
 an agent uses it. It sends no data about you to anyone, and does not look for updates. Without the internet, everything
-but these two things works as usual.
+but these two things works as usual. On Windows, the installer also gets a part from Microsoft (WebView2) if your computer
+does not have it yet.
 
 **Can I keep passwords in it?** Please use a password manager for that. Mytopus tries to keep passwords out of the
 memory, but it can't recognize every one.

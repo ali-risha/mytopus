@@ -160,7 +160,7 @@ them:
 | Where | Keys it knows |
 |---|---|
 | `command_of` in `tools.rs` | `command` (a text, or a list with the arguments in it), `args` |
-| `read_tool` in `logins.rs` | the same, and `env`, `environment`, `url`, `serverUrl`, `headers`, `http_headers` |
+| `read_tool` in `logins.rs` | the same, and `env`, `environment`, `url`, `serverUrl`, `headers`, `http_headers`, `env_http_headers`, `bearer_token_env_var` |
 | `starts_us` in `hooks.rs` | `command`, `commandWindows`, `bash`, `powershell`, `args` |
 
 ## 5. Test it
@@ -210,8 +210,8 @@ don't have it, say that instead.
 - A file in an unknown format is not touched, and the person reads why.
 - Each file is read again after writing, and if something is wrong, everything is put back. As long as the agent is
   connected, Mytopus also keeps a copy of every file from before.
-- Mytopus never writes a login into an agent's file. When a tool connection goes into the brain, a label takes the
+- Mytopus never writes a login that it recognizes into an agent's file. When a tool connection goes into the brain, a label takes the
   place of every login that Mytopus recognizes.
 - A skill, a file or a tool connection from Mytopus that the person changes is theirs from then on. Only the text
   between our two marker lines is always replaced, and the first of these lines says so.
-- Links to other places are never followed.
+- Links inside of the agent's folder are never followed while writing. The folder itself may be a link.

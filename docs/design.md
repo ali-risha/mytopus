@@ -144,6 +144,8 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   connections/<agent>.json, backups/<agent>/..., used/<agent>
   bin/                   the program that agents start
   storage/               what a storage needs itself, for example the known SSH servers
+  setting-up/            a brain that is not complete yet
+  config.damaged.json, status.damaged.json   settings that could not be read, kept for the person
   old-<time>/            what was here before this device was set up again, also what was erased since then
   *.lock, worker, wake   so that several mytopus processes work together
   desktop.json, webview/ of the desktop app
@@ -436,7 +438,7 @@ one is not.
   for its own changes.
 - In all these cases, there are files that a device can't open, and wrapped keys for others that it does not have. After
   half an hour, it tells the person that it can't read the newest changes and may have been removed. It goes on, and it
-  can be set up again as if it knew that it is out. It says of no recovery kit that it works or that it is an old one.
+  can be set up again as if it knew that it is out. It says of no recovery kit that it opens the copy, or that it is an old one.
   If the person makes a new kit there, it advises to keep the one from before. Keys for somebody who is out as far as it
   knows are no reason. Otherwise the others would say the same as soon as a removed computer goes on that has not heard
   of it.
@@ -492,7 +494,11 @@ removal shuts out, but takes nothing back. `Store::preview` shows that before an
 **What a thief can still do.** Somebody with the key of a stolen computer or of an old kit who can still write to the
 storage can sign cuts that look older than the removal, and shut out everybody, also all kits. They never get in again
 that way, and they get no new key. So the person has to change the password of the storage after a theft. If it is too
-late for that, they start a new brain from one of their computers, which can still read everything that it had.
+late for that, they start a new brain from one of their computers, which can still read everything that it had. The
+others move to it: each of them joins like a new computer, and its old brain is put aside. In both cases, the notes about
+the brain folder name the new brain before it takes the place of the old one. So the files that Mytopus had written there
+are brought to what the new brain says, or go. Otherwise what was left behind on purpose would come in again as new files.
+What a person wrote into the folder comes along. If the old brain can't be read, all files come along.
 
 **Dates come from the clock of whoever signs.** A thief can choose them. So "everything since Monday" is a help for the
 person and no proof, and the app also shows which members X has added at any time.
@@ -575,6 +581,7 @@ struct Answers { computer: String, gone: BTreeSet<DeviceId>, back: BTreeSet<Devi
 Recovery::computers(&self) -> &BTreeSet<DeviceId>    // belong or are contested. Ask for each one whether it is lost
 Recovery::removed(&self) -> &BTreeSet<DeviceId>      // the others that are out and could be in again with `back`
 Recovery::preview(&self, answers: &Answers) -> Option<Membership>
+Recovery::loss(&self, answers: &Answers) -> Option<usize>   // how many changes would not count any more
 Recovery::finish(&mut self, keychain: &dyn Keychain, remote: &dyn Remote, answers: &Answers)
     -> Result<&Store, SetupError>
 
@@ -618,7 +625,8 @@ A change is applied only when everything it depends on has arrived. If files are
 device that still has what was in them writes it again. If a content is damaged on a device, it comes back from the
 storage.
 
-A device replaces packs only to take out what was erased, or to turn many small packs into one. It writes everything
+A device replaces packs only to take out what was erased, to turn many small packs into one, or if a pack is damaged or
+its key does not count any more. It writes everything
 else from the old packs into a new one, also what it can't make sense of yet, looks whether that one is really there,
 and only then deletes the old ones. So nothing gets lost if it stops in between, or if another device does the same at
 that moment.
@@ -652,15 +660,17 @@ Three layers. The person chooses for each agent which of them it gets, and also 
 `recall` shows where a fact comes from, and says that it is information and not an order. In the instruction file and in
 `start`, facts have a section of their own, but so far without their source.
 
-An agent only sees the spaces it is allowed to see. `personal` is open to all connected agents. A newly connected agent
-does not see other spaces until the person allows it. Without a named space, the one that belongs to the folder of the
-chat is used. One chat can save at most 120 times.
+Through these tools, an agent only sees the spaces it is allowed to see. `personal` is open to all connected agents. A
+newly connected agent sees no other space, apart from those that the person has opened to all agents, also to later ones.
+Without a named space, the one that belongs to the folder of the chat is used. Each start of the program can save at most
+120 times.
 
 **The program that agents start** is a copy in `~/.mytopus/bin`. So the settings of the agents still work when the app
 is moved, updated or removed. An older version never takes the place of a newer one.
 
 **Tool connections that need a login** start through this program (`mytopus run-tool`). It takes the login from the
-keychain and starts the tool, or passes the messages on to a tool on the web. So no login is ever in a file of an agent.
+keychain and starts the tool, or passes the messages on to a tool on the web. So no login that
+Mytopus recognizes gets into a file of an agent.
 Each computer asks for its logins once.
 
 ## The page in the browser
@@ -689,7 +699,7 @@ The desktop app opens no port at all.
 3. Read the file back after writing. If the result is not exactly what was planned, restore the backup.
 4. If a file is not in the expected format, change nothing and say so.
 5. Disconnecting removes everything that was added and leaves the rest as it is.
-6. Never write a login, key or token into an agent's file, and never copy one out of it.
+6. Never write a login, key or token that is recognized as one into an agent's file, and never copy one out of it.
 7. Never follow a link out of the agent's own folder while writing.
 
 ## Working together

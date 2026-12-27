@@ -4,8 +4,8 @@
 | --- | --- |
 | **Windows** 10 or 11 | [Mytopus-Windows.exe](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Windows.exe) |
 | **Mac** with macOS 12 or newer | [Mytopus-Mac.dmg](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Mac.dmg) |
-| **Linux**: Ubuntu 22.04, Debian 12, Mint 21 or newer | [Mytopus-Linux.deb](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Linux.deb) |
-| **Any other Linux** from 2022 or newer | [Mytopus-Linux.AppImage](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Linux.AppImage) |
+| **Linux** with an Intel or AMD processor: Ubuntu 22.04, Debian 12, Mint 21 or newer | [Mytopus-Linux.deb](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Linux.deb) |
+| **Any other Linux** from 2022 or newer, also with an Intel or AMD processor | [Mytopus-Linux.AppImage](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Linux.AppImage) |
 
 Do you have Mytopus already? Install the new version over it. Your memory stays as it is.
 

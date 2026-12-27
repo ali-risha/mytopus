@@ -1,4 +1,5 @@
-# The automatic tests. `scripts/check.ps1` and `scripts/check.sh` run the same on your computer.
+# The automatic tests. `scripts/check.ps1` and `scripts/check.sh` run most of them on your computer, and say what they
+# leave out.
 #
 # While the repository is private, every started minute of every job costs money (December 2026:
 # Linux 0.6 cents, Windows 1 cent, Mac 6.2 cents), and 12 dollars a month are free. That is why

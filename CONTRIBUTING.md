@@ -79,14 +79,14 @@ GitHub runs these checks for every pull request, so run them before you send one
 
 | What | Command |
 |---|---|
-| Format | `cargo fmt --all --check` |
+| Format | `cargo fmt --all --check`, and the same with `--manifest-path desktop/Cargo.toml` |
 | Common mistakes | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked` |
 | Screens | see [ui/README.md](ui/README.md#run-the-tests) |
-| Known problems and licences of the libraries | `cargo deny --locked check`, with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) |
+| Known problems and licences of the libraries | `cargo deny --locked check`, with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), and the same with `--manifest-path desktop/Cargo.toml` before `check` |
 | Opening a copy without Mytopus | see [below](#the-copy-must-stay-readable) |
 
-All of them at once, with a note about what is missing on your computer:
+All of them at once, except for the last one, with a note about what is missing on your computer:
 
 ```
 scripts/check.sh
@@ -110,6 +110,8 @@ of the storage need a real server program. Without it, they are left out, see
 | `crates/cli` | The program `mytopus` |
 | `ui` | The screens, in plain HTML, CSS and JavaScript |
 | `desktop` | The app: a window around the screens, and the installers |
+| `docs/recovery` | The script that opens a copy without Mytopus, and its test |
+| `scripts` | The checks for your computer, and small helpers for GitHub |
 
 [docs/design.md](docs/design.md) explains how it all works. Please read it before you change something in `crates/core`.
 

@@ -20,6 +20,7 @@ JSON. There is one function, `call(method, params)`. In the desktop app it is a 
 By      {"who": "person" | "agent" | "import" | "folder", "agent": "claude-code" | null,
          "agent_name": "Claude Code" | null, "session": "..." | null, "computer": "Laptop"}
 Diff    [{"file": "SKILL.md" | null, "lines": [{"t": " " | "+" | "-", "s": "text of the line"}]}]
+        `file` can also be "Title", "Area", "Tags" or "State". Null is the text of the entry.
         A line with t = "…" stands for lines that were left out because they are the same.
 Kind    "fact" | "instruction" | "skill" | "tool" | "agent-file" | "task" | "handoff" | "area"
         "area" only appears in `waiting.list` and `activity.list`: the settings of an area were changed on another
@@ -89,11 +90,13 @@ Then the person says for each of the `computers` whether they still have it. `se
 out the ones in `remove`. This list always has to be there, `[]` if they still have all of them. A contested computer that
 is not in `remove` is in again. What is missing of a computer that is shut out does not count later either.
 
-`removed` are other computers that another one has removed. Most of them are probably just old, but a thief can have
+`removed` are other computers that another one has removed. Those that were removed with a recovery kit, or that left by
+themselves, are not in this list, because nobody can take that back. Most of them are probably just old, but a thief can have
 removed one of them. It is only in again if it is in `back`. Then nothing counts that the computer did which had removed it,
 from that moment on, so that can be much. `setup.recover_look` says with the same answers how many changes that would be, or
-null if nobody can know it. It changes nothing. If the answers don't fit together, because a computer that stays had removed one
-that has to come back, the answer is the error `invalid`, and nothing has changed.
+null if nobody can know it. It changes nothing, and it does not notice if the answers don't fit together. `setup.recover`
+does: if a computer that stays had removed one that has to come back, the answer is the error `invalid`, and nothing has
+changed.
 
 After an error such as `offline` or `busy`, the request can be sent again, also with other answers. After two errors the
 person has to open the copy with the key once more: `not_ready` nothing is open any more, because the program was started
@@ -104,9 +107,10 @@ or an earlier try with other answers did arrive in the copy. `not_found` is an i
 computer that was removed itself, so the person has to decide, `locked` its key can't be read from the keychain right now,
 `damaged` the files of the brain on this computer can't be read any more, `newer` a newer Mytopus is needed. In the phases
 `removed` and `contested`, `removed_by` says who has done it: `Doer` is `{"id", "name": "Laptop" or null, "at": time}`, and
-without a name it was a recovery kit. In all other phases it is empty. `kit_saved` is false until `recovery.confirm` was
-successful once. `again` says that this computer may be set up again with `put_aside`, although its brain can be used: it
-probably exists twice, or was probably removed and can't read that. A notice with `can_close` stays until `notices.close`. All others go away by themselves.
+without a name it was a recovery kit. In all other phases it is empty. On the computer that began the brain, `kit_saved` is
+false until `recovery.confirm` was successful once. After joining or restoring it is true at once. `again` says that this computer may be set up again with `put_aside`, although its brain can be used: it
+probably exists twice, or was probably removed and can't read that. A notice with `can_close` can be closed with
+`notices.close`. Some of them go away earlier, when their reason is gone. All others go away by themselves.
 
 The start of the `id` of some notices says where the person can do something about it. The screens show a way to the list
 of computers for these:
@@ -281,7 +285,7 @@ example in two areas, because nobody can say which of them the password is for.
 | `recovery.test` | `{"key"}` | `{"works": bool, "copy": "off" or "works" or "failed", "problem": {"code", "message", "hint"} or null}` |
 
 The test of a kit has four results. `works` is false if it is not the kit of this brain. Otherwise `copy` says whether it
-could bring the memory back: `works` it has just opened the copy, `off` there is no copy, so the kit alone brings nothing
+could bring the memory back: `works` it has just opened the first record and the keys of the copy, up to the newest one, `off` there is no copy, so the kit alone brings nothing
 back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why. If the kit
 is not the one that this computer knows, and the copy can't be reached or its newest changes can't be read, the answer is
 that error and not `works: false`. The kit could be a newer one. If this computer misses keys that the kit can open, it

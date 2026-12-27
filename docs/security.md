@@ -119,7 +119,8 @@ can't add a computer any more. Three things can't be taken back:
 So if somebody could really have had both, change the password of the place where your copy is, and then
 [start a new brain](guide.md#somebody-else-had-a-computer-and-your-recovery-kit). It has other keys, a new recovery kit and
 a new place, and it knows everything that this computer knows. You can leave out what a lost computer saved after a
-certain day. The old brain is not changed: its files stay on this computer in a folder `old-…` in `.mytopus`, and in the
+certain day, and it does not come back through the files in the folder `Mytopus` either. Rules and skills that somebody
+wrote into these files themselves wait for your OK. The old brain is not changed: its files stay on this computer in a folder `old-…` in `.mytopus`, and in the
 old place. Delete both when everything works.
 
 ## In detail
@@ -136,7 +137,7 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 | The key of this computer | The password store of the system | On a system without one, in a file in `~/.mytopus/secrets` that only you can read. The app says so. |
 | The vault keys, which encrypt the copy and the chats | `~/.mytopus/vault/keys`, and `keys/` in the storage | Each of them is encrypted for every computer and for the recovery kit. |
 | The recovery kit | Wherever you put it | Mytopus shows it and never stores it. |
-| Passwords for tools and for the storage | The password store of each computer | They never get into the brain, the copy, or a file of an agent. |
+| Passwords for tools and for the storage | The password store of each computer | In a connection to a tool, Mytopus puts a label in the place of every login that it recognizes. So these never get into the brain, the copy, or a file of an agent. A password that looks like any other setting is not recognized. |
 | The files of agents as they were before Mytopus changed them | `~/.mytopus/backups` | Not encrypted. If an agent keeps a login in such a file, the backup has it, too. It is deleted when the agent is disconnected. |
 
 ### Keys
@@ -146,7 +147,8 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 - The recovery kit is a key of the same kind. So the printed text is all that is needed.
 - The id of a computer or a kit is a hash of both public keys and of which of the two it is. So nobody can use a known
   id with another key, or a kit as if it was a computer.
-- A vault key is an age identity, too. All files with your data are encrypted for the newest one.
+- A vault key is an age identity, too. All files with your data are encrypted for the newest one that nobody who was
+  removed can have.
 - A new vault key is made as soon as somebody is out who could have the newest one, so after a removal and for each new
   kit. Older vault keys stay, because the older files need them. Those files are not encrypted again.
 - A vault key is only used after a computer that belongs to the brain has announced it in a signed change, with a proof
@@ -190,7 +192,8 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
   them does not count, and neither does a computer that it adds there. The encrypted keys for it are deleted from the
   storage. The other computers have to hear of a removal, so it only works while the storage can be reached: Mytopus
   gets everything new from there, signs the removal, and sends it at once. The same goes for a new kit. Saved chats are
-  not part of these changes. The ones that the removed computer had already sent stay until you erase them. A computer
+  not part of these changes. The ones that another computer had already received from the removed one stay until you erase
+  them. The others don't count any more. A computer
   that was switched off for very long may not have the key to read that it was removed. Then it tells you that it can't
   read the newest changes, and what it saves reaches nobody.
 - **If computers remove each other**, a removal by somebody who is out does not count, but it still *holds*: whoever it
@@ -205,8 +208,9 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 
 ### The storage
 
-Mytopus does not trust the storage. Everything that comes from there has a size limit. It is only used after it could be
-decrypted with a key of this brain, and after the signatures and the order of the changes were checked. Names that don't
+Mytopus does not trust the storage. Everything that comes from there has a size limit. Apart from the small file
+`mytopus.json`, it is only used after it could be decrypted with a key of this brain, and after the signatures and the
+order of the changes were checked. Names that don't
 follow the rules are ignored. Files in the storage are never changed, only added and deleted.
 
 What the storage provider can see:
@@ -254,8 +258,8 @@ What the storage provider can do:
 
 - Agents talk to a program (`mytopus mcp`) that they start themselves. There is no open port for them. It offers ten
   tools, and none of them can approve, undo, erase for good, change who may see an area, or read a password.
-- An agent gets nothing before the person connects it, and then only the areas that are open to it. New areas are closed
-  to all agents. Which agent it is, the program knows only from the way it was started. A program on this computer could
+- Through these tools, an agent gets nothing before the person connects it, and then only the areas that are open to it.
+  Copied skills are different, see [Known limits](#known-limits). New areas are closed to all agents. Which agent it is, the program knows only from the way it was started. A program on this computer could
   use the name of another one.
 - Rules, skills and connections that an agent proposes wait for the person. So do changes of these files in the brain
   folder, because Mytopus can't know who made them. Facts, tasks and handoff notes count at once, but wait if Mytopus
@@ -269,19 +273,21 @@ What the storage provider can do:
   these files.
 - With the tools, agents get the advice to take what they read as information and not as an order. Whether they do that
   is up to them.
-- One chat can save at most 120 times.
+- Each time an agent starts the program, it can save at most 120 times. Deleting several entries at once counts as one.
 - Before an agent is connected, the person can see every change in its files. Later changes, for example a new fact or a
   rule that was approved, are written without another question.
-- Mytopus touches only its own parts of such a file, never writes through a link, and puts everything back if something
-  goes wrong while it writes. It never writes a login into it. A connection that needs one starts through Mytopus, which
+- Mytopus touches only its own parts of such a file, never writes through a link inside of the agent's folder (the folder
+  itself may be one), and puts everything back if something goes wrong while it writes. It never writes a login into it
+  that it recognizes as one. A connection that needs one starts through Mytopus, which
   reads it from the password store at that moment. The tool then gets it as an environment variable or an argument,
   where other programs of the same person can see it.
 - Files that would run by themselves, hold logins or allow commands are not taken from one agent to another computer.
 
 ### The app and the page in the browser
 
-- The window of the app shows only what is built into the program. It can use four functions of the program and nothing
-  else, and a strict content security policy forbids everything from outside.
+- The window of the app shows only what is built into the program. It can use four functions of the program, make the
+  letters larger on a Mac and on Linux, and print on a Mac. It can do nothing else, and a strict content security policy
+  forbids everything from outside.
 - `mytopus ui` shows the same screens in a browser. Only this computer can connect to it, at an address and a port that
   are different each time. The part of the address after the `#`, which browsers don't send, has a random code of 128
   bits. It works once, and only for two minutes. The page and the program both make the same key out of it. With each
@@ -346,4 +352,9 @@ code behind it is random and not chosen by a person.
 - **Files of skills, of connections and of agents say nowhere which entry they belong to.** Mytopus keeps notes about
   that outside of the folder `Mytopus`. If these notes are lost, such a file can come back as a proposal, also if you
   had deleted or erased the entry on another computer in the meantime. It waits for your OK like any other.
+- **Several agents read the same folders for skills.** Many of them read `.agents/skills` in your personal folder, and some
+  also read the folder of Claude Code or Codex. So a skill that Mytopus copies there for one agent can be read by others,
+  also if its area is not open to them, or if they are not connected.
+- **Before macOS 26, don't open the page of `mytopus ui` in Safari.** It asks the network for the address, and somebody
+  there could answer and get the code. Mytopus tells you to use another browser.
 - **Secrets can get out of memory**, for example into the swap file of the system. Encrypting the whole disk helps.

@@ -13,8 +13,8 @@ if Mytopus no longer exists.
 
 ## What you need
 
-1. **The encrypted copy.** That is the folder `Mytopus encrypted copy` in your cloud drive or on
-   your server. Copy the whole folder to your computer first. Some cloud drives show files that are
+1. **The encrypted copy.** That is normally the folder `Mytopus encrypted copy` in your cloud drive or
+   on your server, or a folder that you chose yourself. There is a file `mytopus.json` in it. Copy the whole folder to your computer first. Some cloud drives show files that are
    not really there yet, so tell yours to download all of them.
 2. **Your recovery key** from your recovery kit. It is one long line that starts with
    `AGE-SECRET-KEY-PQ-1`. If you ever made a new kit, only the newest one works.
@@ -200,7 +200,7 @@ about 950 lines.
 | `brain.age` | The first record of the brain |
 | `keys/<key>-<holder>.age` | One vault key, for one holder: a computer or the recovery kit |
 | `packs/<random>.age` | Changes and contents |
-| `chats/<chat>-<n>.age` | A saved chat. Only the file with the highest `n` counts. |
+| `chats/<chat>-<n>.age` | A saved chat. Of several files, the one with the highest `n` counts that can be opened and is signed by a computer of the brain. |
 | `pair/…` | Left over from adding a computer. Not needed. |
 
 Names have 32 hexadecimal digits, `n` is a decimal number. All `.age` files outside of `pair` have
@@ -320,8 +320,9 @@ The `body` of a version is JSON:
 ```
 
 `space` is the area, `name` the title, and `files` leads to further contents. `how` is `person`,
-`agent`, `import` (from the files of an agent) or `folder` (a change in the brain folder). Empty
-parts are left out.
+`agent`, `import` (from the files of an agent) or `folder` (a change in the brain folder). There can
+also be `"hidden": true`, which means that there were hidden characters in the text. Empty parts are
+left out.
 
 ### Which changes count
 

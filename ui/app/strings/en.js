@@ -472,7 +472,7 @@ export default {
   'kit.works.hint': 'It has just opened your encrypted copy. Put it back in its safe place.',
   'kit.no_copy': 'This is the right kit, but there is no copy yet.',
   'kit.no_copy.hint': 'Your memory is only on this computer. If the computer is lost, the kit alone brings nothing back. So choose a place for an encrypted copy.',
-  'kit.copy_failed': 'This is the right kit, but it could not open your copy just now.',
+  'kit.copy_failed': 'As far as this computer knows, this is the right kit. But it could not open your copy just now.',
   'kit.works_not': 'This kit does not open your brain.',
   'kit.works_not.hint': 'Compare every group with your kit. If they are all right, it is an old kit. Then make a new one.',
 
