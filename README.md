@@ -135,9 +135,9 @@ their limits.
 
 **What if I lose my computer?** With a copy in another place, only what was not copied yet is lost. If you still have
 another computer with Mytopus, remove the lost one there, on the page **Computers**. If you have none, install Mytopus
-on a new computer and choose **Use my recovery kit**. If somebody else could have the lost one, first change the password
-of the place where your copy is. Mytopus can then also leave out what was saved on the lost computer after a certain day.
-Without a copy, your memory was only on the lost computer.
+on a new computer and choose **Use my recovery kit**. If somebody else could have the lost one, first change the
+password of the place where your copy is. Mytopus can then also leave out what was saved on the lost computer after a
+certain day. Without a copy, your memory was only on the lost computer.
 
 What is on the lost computer stays there. Your memory is not encrypted there, so turn on the encryption of the whole
 disk on every computer (it is called BitLocker or device encryption on Windows, FileVault on a Mac, and LUKS on Linux).
@@ -151,8 +151,8 @@ any more, not even we.
 **Does Mytopus use an AI, or the internet?** It never uses an AI by itself. It goes to the internet only for two things:
 to the place that you chose for the copy, and to a tool on the web, if you connected one that needs Mytopus for that and
 an agent uses it. It sends no data about you to anyone, and does not look for updates. Without the internet, everything
-but these two things works as usual. On Windows, the installer also gets a part from Microsoft (WebView2) if your computer
-does not have it yet.
+but these two things works as usual. On Windows, the installer also gets a part from Microsoft (WebView2) if your
+computer does not have it yet.
 
 **Can I keep passwords in it?** Please use a password manager for that. Mytopus tries to keep passwords out of the
 memory, but it can't recognize every one.

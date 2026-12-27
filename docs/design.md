@@ -438,10 +438,10 @@ one is not.
   for its own changes.
 - In all these cases, there are files that a device can't open, and wrapped keys for others that it does not have. After
   half an hour, it tells the person that it can't read the newest changes and may have been removed. It goes on, and it
-  can be set up again as if it knew that it is out. It says of no recovery kit that it opens the copy, or that it is an old one.
-  If the person makes a new kit there, it advises to keep the one from before. Keys for somebody who is out as far as it
-  knows are no reason. Otherwise the others would say the same as soon as a removed computer goes on that has not heard
-  of it.
+  can be set up again as if it knew that it is out. It says of no recovery kit that it opens the copy, or that it is an
+  old one. If the person makes a new kit there, it advises to keep the one from before. Keys for somebody who is out as
+  far as it knows are no reason. Otherwise the others would say the same as soon as a removed computer goes on that has
+  not heard of it.
 - The wrapped keys of somebody who is out are deleted from the storage, but not if it is contested.
 - Names of devices are cleaned when the members are worked out, because whoever signs them can write anything.
 
@@ -495,10 +495,11 @@ removal shuts out, but takes nothing back. `Store::preview` shows that before an
 storage can sign cuts that look older than the removal, and shut out everybody, also all kits. They never get in again
 that way, and they get no new key. So the person has to change the password of the storage after a theft. If it is too
 late for that, they start a new brain from one of their computers, which can still read everything that it had. The
-others move to it: each of them joins like a new computer, and its old brain is put aside. In both cases, the notes about
-the brain folder name the new brain before it takes the place of the old one. So the files that Mytopus had written there
-are brought to what the new brain says, or go. Otherwise what was left behind on purpose would come in again as new files.
-What a person wrote into the folder comes along. If the old brain can't be read, all files come along.
+others move to it: each of them joins like a new computer, and its old brain is put aside. In both cases, the notes
+about the brain folder name the new brain before it takes the place of the old one. So the files that Mytopus had
+written there are brought to what the new brain says, or go. Otherwise what was left behind on purpose would come in
+again as new files. What a person wrote into the folder comes along. If the old brain can't be read, all files come
+along.
 
 **Dates come from the clock of whoever signs.** A thief can choose them. So "everything since Monday" is a help for the
 person and no proof, and the app also shows which members X has added at any time.
@@ -626,10 +627,9 @@ device that still has what was in them writes it again. If a content is damaged 
 storage.
 
 A device replaces packs only to take out what was erased, to turn many small packs into one, or if a pack is damaged or
-its key does not count any more. It writes everything
-else from the old packs into a new one, also what it can't make sense of yet, looks whether that one is really there,
-and only then deletes the old ones. So nothing gets lost if it stops in between, or if another device does the same at
-that moment.
+its key does not count any more. It writes everything else from the old packs into a new one, also what it can't make
+sense of yet, looks whether that one is really there, and only then deletes the old ones. So nothing gets lost if it
+stops in between, or if another device does the same at that moment.
 
 If the files of a device were copied, or came back from a backup, and both go on, all of their changes count. Mytopus
 says that this device exists twice, because both can do everything in its name. Nobody can notice a copy that only
@@ -661,17 +661,16 @@ Three layers. The person chooses for each agent which of them it gets, and also 
 `start`, facts have a section of their own, but so far without their source.
 
 Through these tools, an agent only sees the spaces it is allowed to see. `personal` is open to all connected agents. A
-newly connected agent sees no other space, apart from those that the person has opened to all agents, also to later ones.
-Without a named space, the one that belongs to the folder of the chat is used. Each start of the program can save at most
-120 times.
+newly connected agent sees no other space, apart from those that the person has opened to all agents, also to later
+ones. Without a named space, the one that belongs to the folder of the chat is used. Each start of the program can save
+at most 120 times.
 
 **The program that agents start** is a copy in `~/.mytopus/bin`. So the settings of the agents still work when the app
 is moved, updated or removed. An older version never takes the place of a newer one.
 
 **Tool connections that need a login** start through this program (`mytopus run-tool`). It takes the login from the
-keychain and starts the tool, or passes the messages on to a tool on the web. So no login that
-Mytopus recognizes gets into a file of an agent.
-Each computer asks for its logins once.
+keychain and starts the tool, or passes the messages on to a tool on the web. So no login that Mytopus recognizes gets
+into a file of an agent. Each computer asks for its logins once.
 
 ## The page in the browser
 

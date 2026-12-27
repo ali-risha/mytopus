@@ -89,8 +89,9 @@ remove yours. Mytopus can't know who of you is right, and clocks can be wrong. S
 
 - **Whoever was removed gets nothing new, and can let nobody in.** The only thing that still works is to shut out
   others, and only from a computer that gets into the place of your copy.
-- **If one removed computer has removed another one, both are shut out until you decide.** On such a computer, Mytopus
-  says **This computer is shut out until you decide**. What is stored there stays there.
+- **If one removed computer has removed another one, both are shut out until you
+  decide.** On such a computer, Mytopus says **This computer is shut out until you decide**. What is stored there stays
+  there.
 - **You decide on a computer that nobody has removed.** The first page tells you about it. Go to **Computers**, remove
   the wrong one, and tick the ones that you still have. They are in again, and what the wrong one did after removing
   them does not count any more. Did that include all your computers? Then click **Decide here** on one of them, and use
@@ -117,11 +118,11 @@ can't add a computer any more. Three things can't be taken back:
   with a code from another computer.
 
 So if somebody could really have had both, change the password of the place where your copy is, and then
-[start a new brain](guide.md#somebody-else-had-a-computer-and-your-recovery-kit). It has other keys, a new recovery kit and
-a new place, and it knows everything that this computer knows. You can leave out what a lost computer saved after a
+[start a new brain](guide.md#somebody-else-had-a-computer-and-your-recovery-kit). It has other keys, a new recovery kit
+and a new place, and it knows everything that this computer knows. You can leave out what a lost computer saved after a
 certain day, and it does not come back through the files in the folder `Mytopus` either. Rules and skills that somebody
-wrote into these files themselves wait for your OK. The old brain is not changed: its files stay on this computer in a folder `old-…` in `.mytopus`, and in the
-old place. Delete both when everything works.
+wrote into these files themselves wait for your OK. The old brain is not changed: its files stay on this computer in a
+folder `old-…` in `.mytopus`, and in the old place. Delete both when everything works.
 
 ## In detail
 
@@ -186,20 +187,20 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
   with six digits, and the person has to say yes on both. The number depends on all messages, and on a random value that
   the first computer keeps to itself until it has settled on one new computer. So somebody in between can't try until
   their number fits. They have one chance in a million. The first computer signs its answer with the key that is part of
-  this number. The answer also names the newest changes that the first computer knows. The new one waits for all of them,
-  so nobody can show it a state in which a removed computer still belongs.
+  this number. The answer also names the newest changes that the first computer knows. The new one waits for all of
+  them, so nobody can show it a state in which a removed computer still belongs.
 - **Removing a computer.** The change names the last changes of the removed one that still count. What it signs beyond
   them does not count, and neither does a computer that it adds there. The encrypted keys for it are deleted from the
   storage. The other computers have to hear of a removal, so it only works while the storage can be reached: Mytopus
   gets everything new from there, signs the removal, and sends it at once. The same goes for a new kit. Saved chats are
-  not part of these changes. The ones that another computer had already received from the removed one stay until you erase
-  them. The others don't count any more. A computer
-  that was switched off for very long may not have the key to read that it was removed. Then it tells you that it can't
-  read the newest changes, and what it saves reaches nobody.
+  not part of these changes. The ones that another computer had already received from the removed one stay until you
+  erase them. The others don't count any more. A computer that was switched off for very long may not have the key to
+  read that it was removed. Then it tells you that it can't read the newest changes, and what it saves reaches nobody.
 - **If computers remove each other**, a removal by somebody who is out does not count, but it still *holds*: whoever it
   names stays out, too. It becomes void as soon as somebody decides against it who knows of it and is not out, or who
   has the recovery kit. Whoever is out can't make anything void, and can't let anybody in. So a thief who can write into
-  the storage can stop your computers, but gets no new key. An addition or a new kit by somebody who is out does nothing.
+  the storage can stop your computers, but gets no new key. An addition or a new kit by somebody who is out does
+  nothing.
 - **Restoring with the kit.** The new computer opens the vault keys with the kit, and checks that this kit belongs to
   this brain, that it was not replaced, and all signatures. Until then, nothing changes in the storage. Now you say for
   each of your computers whether you still have it. Those that are gone are removed with the key of the kit before there
@@ -210,8 +211,8 @@ and [Open your brain without Mytopus](recovery-by-hand.md) describes every file 
 
 Mytopus does not trust the storage. Everything that comes from there has a size limit. Apart from the small file
 `mytopus.json`, it is only used after it could be decrypted with a key of this brain, and after the signatures and the
-order of the changes were checked. Names that don't
-follow the rules are ignored. Files in the storage are never changed, only added and deleted.
+order of the changes were checked. Names that don't follow the rules are ignored. Files in the storage are never
+changed, only added and deleted.
 
 What the storage provider can see:
 
@@ -225,12 +226,12 @@ What the storage provider can see:
 What the storage provider can do:
 
 - **Delete or damage files.** Your computers put back what is missing or can't be opened any more, as long as one of
-  them has it. They see at once if a file is gone or has another size. Other damage they only see when they read the file
-  again, for example when a computer is added or restored. A recovery says which files it could not read before anything
-  is decided.
-- **Slow your computers down, or stop the copy.** Whoever can write there can also leave thousands of useless files, or a
-  file that says that the copy was made by a newer Mytopus. Then your computers ask for an update and send nothing until
-  this file is gone, and you can't remove a computer until then. Your memory on them is not affected.
+  them has it. They see at once if a file is gone or has another size. Other damage they only see when they read the
+  file again, for example when a computer is added or restored. A recovery says which files it could not read before
+  anything is decided.
+- **Slow your computers down, or stop the copy.** Whoever can write there can also leave thousands of useless files, or
+  a file that says that the copy was made by a newer Mytopus. Then your computers ask for an update and send nothing
+  until this file is gone, and you can't remove a computer until then. Your memory on them is not affected.
 - **Hold back files.** Mytopus notices this as soon as a later change arrives whose author had seen the missing one. It
   can't notice newest changes that nobody else has seen, and it does not check chats for this.
 - **Show an old state** to a computer that is restored with nothing but the recovery kit. This computer can't know that
@@ -259,28 +260,28 @@ What the storage provider can do:
 - Agents talk to a program (`mytopus mcp`) that they start themselves. There is no open port for them. It offers ten
   tools, and none of them can approve, undo, erase for good, change who may see an area, or read a password.
 - Through these tools, an agent gets nothing before the person connects it, and then only the areas that are open to it.
-  Copied skills are different, see [Known limits](#known-limits). New areas are closed to all agents. Which agent it is, the program knows only from the way it was started. A program on this computer could
-  use the name of another one.
+  Copied skills are different, see [Known limits](#known-limits). New areas are closed to all agents. Which agent it is,
+  the program knows only from the way it was started. A program on this computer could use the name of another one.
 - Rules, skills and connections that an agent proposes wait for the person. So do changes of these files in the brain
   folder, because Mytopus can't know who made them. Facts, tasks and handoff notes count at once, but wait if Mytopus
   finds something odd in them: an order to an agent, hidden characters, letters that only look like normal ones, a
   dangerous command, sending data away, or asking for passwords. It knows such words in English and 18 other languages.
 - Texts with a password, a key, a token or the number of a payment card are refused. In saved chats, such parts are
   replaced. Only the person can insist on saving one.
-- What the person brings in from an agent counts as approved at once, unless Mytopus finds something odd in it, as above.
-  Then the list says what it is, there is no tick at first, and the entry waits for the OK after it came in. The list
-  shows the beginning of each entry, where its file is, and the names of the other files of a skill, but not what is in
-  these files.
+- What the person brings in from an agent counts as approved at once, unless Mytopus finds something odd in it, as
+  above. Then the list says what it is, there is no tick at first, and the entry waits for the OK after it came in. The
+  list shows the beginning of each entry, where its file is, and the names of the other files of a skill, but not what
+  is in these files.
 - With the tools, agents get the advice to take what they read as information and not as an order. Whether they do that
   is up to them.
 - Each time an agent starts the program, it can save at most 120 times. Deleting several entries at once counts as one.
 - Before an agent is connected, the person can see every change in its files. Later changes, for example a new fact or a
   rule that was approved, are written without another question.
-- Mytopus touches only its own parts of such a file, never writes through a link inside of the agent's folder (the folder
-  itself may be one), and puts everything back if something goes wrong while it writes. It never writes a login into it
-  that it recognizes as one. A connection that needs one starts through Mytopus, which
-  reads it from the password store at that moment. The tool then gets it as an environment variable or an argument,
-  where other programs of the same person can see it.
+- Mytopus touches only its own parts of such a file, never writes through a link inside of the agent's folder (the
+  folder itself may be one), and puts everything back if something goes wrong while it writes. It never writes a login
+  into it that it recognizes as one. A connection that needs one starts through Mytopus, which reads it from the
+  password store at that moment. The tool then gets it as an environment variable or an argument, where other programs
+  of the same person can see it.
 - Files that would run by themselves, hold logins or allow commands are not taken from one agent to another computer.
 
 ### The app and the page in the browser
@@ -337,9 +338,9 @@ code behind it is random and not chosen by a person.
 - **A brain can be filled up.** It takes at most 2,000 changes about members and keys, and 512 MB of changes altogether.
   Normal use stays far away from that: fifty saves a day need about 100 MB in ten years, and replacing a computer takes
   three changes about members and keys. But whoever has the key of a computer, also of a removed one, and can write into
-  the storage, could send so many, also all at once. Mytopus warns you from 80 percent on. In a full brain, nobody can be
-  removed any more. So your computers send nothing of your memory from then on, and a thief reads nothing new. They tell
-  you, and you need [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not affected.
+  the storage, could send so many, also all at once. Mytopus warns you from 80 percent on. In a full brain, nobody can
+  be removed any more. So your computers send nothing of your memory from then on, and a thief reads nothing new. They
+  tell you, and you need [a new brain](#if-somebody-had-your-old-recovery-kit). Your memory on them is not affected.
 - **Whoever is shut out may not hear how it ended.** A computer that you decided against can go on saying that you have
   to decide. The page **Computers** on another one has the right answer.
 - **There is no forward secrecy.** Whoever gets the key of a computer or the kit, and the files from the storage, can
@@ -352,9 +353,9 @@ code behind it is random and not chosen by a person.
 - **Files of skills, of connections and of agents say nowhere which entry they belong to.** Mytopus keeps notes about
   that outside of the folder `Mytopus`. If these notes are lost, such a file can come back as a proposal, also if you
   had deleted or erased the entry on another computer in the meantime. It waits for your OK like any other.
-- **Several agents read the same folders for skills.** Many of them read `.agents/skills` in your personal folder, and some
-  also read the folder of Claude Code or Codex. So a skill that Mytopus copies there for one agent can be read by others,
-  also if its area is not open to them, or if they are not connected.
+- **Several agents read the same folders for skills.** Many of them read `.agents/skills` in your personal folder, and
+  some also read the folder of Claude Code or Codex. So a skill that Mytopus copies there for one agent can be read by
+  others, also if its area is not open to them, or if they are not connected.
 - **Before macOS 26, don't open the page of `mytopus ui` in Safari.** It asks the network for the address, and somebody
   there could answer and get the code. Mytopus tells you to use another browser.
 - **Secrets can get out of memory**, for example into the swap file of the system. Encrypting the whole disk helps.

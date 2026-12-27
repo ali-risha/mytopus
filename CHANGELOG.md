@@ -16,5 +16,6 @@ only tested with made-up samples.
 - An encrypted copy in a cloud drive, any other folder, a web folder (WebDAV), S3 or a server with SSH. It keeps several
   computers up to date.
 - A recovery kit, and [a way to open the copy without Mytopus](docs/recovery-by-hand.md).
-- Help when a computer is lost, stolen or unknown to you: remove it, and leave out what it saved since that day. If somebody
-  else had your recovery kit as well, a new brain takes over everything, and your other computers can move to it.
+- Help when a computer is lost, stolen or unknown to you: remove it, and leave out what it saved since that day. If
+  somebody else had your recovery kit as well, a new brain takes over everything, and your other computers can move to
+  it.

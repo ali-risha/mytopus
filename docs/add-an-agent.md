@@ -1,13 +1,13 @@
 # Add an agent
 
-Mytopus describes every agent in one small table: where it keeps its files, how they are written, and how much text
-it can take. The careful work is the same for all agents and already done: changing only our own part, checking the
-result, undoing it. So a new agent is mostly looking things up, and then about 60 lines.
+Mytopus describes every agent in one small table: where it keeps its files, how they are written, and how much text it
+can take. The careful work is the same for all agents and already done: changing only our own part, checking the result,
+undoing it. So a new agent is mostly looking things up, and then about 60 lines.
 
 ## Without programming
 
-- **Use your agent now.** In the app, open *Agents* and go to *Use another agent*. You get a short text to copy into
-  the settings of your agent, where its tools are listed. After that, the agent can use your brain.
+- **Use your agent now.** In the app, open *Agents* and go to *Use another agent*. You get a short text to copy into the
+  settings of your agent, where its tools are listed. After that, the agent can use your brain.
 - **Does your agent read the folder `.agents` in your home folder?** Then also connect *Other agents* in the app. It
   puts your instructions and skills there. It is offered as soon as this folder exists.
 - **Get it into the list.** Open an issue with the name of the agent and the address of its documentation. That is all
@@ -111,22 +111,21 @@ also read the old chats of the agent (`crates/agents/src/chats`), it is the same
 computer. `machine.dir("OTTER_HOME", ".otter")` is the folder in the variable, or else the one in the home folder.
 
 **`text`**: our part goes to the end of the first of the `files` that has something in it. If there is none, the last
-one is made. The agent does not read further than `largest`, so Mytopus leaves its part out before the file gets
-longer than that. `limits` says how long our part can be: at most half of `largest`, because the person's own text
-needs room, too. For special cases, see `hermes.rs` (`never_new`), `opencode.rs` (`instead`) and `antigravity.rs`
-(`others`).
+one is made. The agent does not read further than `largest`, so Mytopus leaves its part out before the file gets longer
+than that. `limits` says how long our part can be: at most half of `largest`, because the person's own text needs room,
+too. For special cases, see `hermes.rs` (`never_new`), `opencode.rs` (`instead`) and `antigravity.rs` (`others`).
 
 **`tools`**: `local` describes a program on this computer, and `web` an address on the web, both in the agent's own
-words. An empty part such as `"env": {}` is left out by itself. If the agent can't open addresses, `web` is `None`,
-and Mytopus does that for it. `Format::Json` is for agents that accept nothing but plain JSON, and `Format::Jsonc` for
-those that also allow comments. Take 40 for `longest_name` unless the documentation says less.
+words. An empty part such as `"env": {}` is left out by itself. If the agent can't open addresses, `web` is `None`, and
+Mytopus does that for it. `Format::Json` is for agents that accept nothing but plain JSON, and `Format::Jsonc` for those
+that also allow comments. Take 40 for `longest_name` unless the documentation says less.
 
 **`hook`** is the start note: it tells the agent about open tasks when a chat starts. `list` is the way to the list in
 the file. `runner` is what the agent starts programs with on Windows (on Mac and Linux, it is always `sh`). Use
-`Runner::Program` if the agent can do it without a shell, because then no space or sign in the name of a folder does
-any harm. `entry` can use `start.program` and `start.args`, or `start.line`, which is both in one line with the right
-quotes for the shell. `output` is what Mytopus has to print so that the agent reads the text. The file can be the same
-as the one for the tools. Only TOML does not work here yet, because Mytopus can't add to a list in such a file.
+`Runner::Program` if the agent can do it without a shell, because then no space or sign in the name of a folder does any
+harm. `entry` can use `start.program` and `start.args`, or `start.line`, which is both in one line with the right quotes
+for the shell. `output` is what Mytopus has to print so that the agent reads the text. The file can be the same as the
+one for the tools. Only TOML does not work here yet, because Mytopus can't add to a list in such a file.
 
 **`skills`**: take `Folder::Shared` if the agent reads `~/.agents/skills`, so that all agents use the same copy.
 Otherwise it is `Folder::Own` with a folder of the agent. `also` names every other folder that the agent reads, so that
@@ -138,11 +137,11 @@ files of this agent. `extras` are files that only this agent understands, such a
 bring both to another computer. **So never add a file that runs by itself, gives permissions, can hold logins, or that
 one of the other parts changes.** Somebody could use it to get into the person's other computers.
 
-**`memories`** is a function that reads what the agent has remembered. `codex.rs` is a short example. `sections`
-makes one note of each heading in a Markdown file.
+**`memories`** is a function that reads what the agent has remembered. `codex.rs` is a short example. `sections` makes
+one note of each heading in a Markdown file.
 
-**`notes`** are for the person, so write one or two plain sentences: what to do after connecting, or what does not
-work with this agent. No technical words. A test looks for the usual ones.
+**`notes`** are for the person, so write one or two plain sentences: what to do after connecting, or what does not work
+with this agent. No technical words. A test looks for the usual ones.
 
 ## 4. What Mytopus writes into the agent's files
 
@@ -165,9 +164,9 @@ them:
 
 ## 5. Test it
 
-The tests use a made-up computer in a temporary folder. **Never use the files of an agent that you work with**, not
-even to look something up, and never copy them into a test. All samples are invented. `login(1)` makes up a login while
-the test runs, so that nobody takes it for a real one.
+The tests use a made-up computer in a temporary folder. **Never use the files of an agent that you work with**, not even
+to look something up, and never copy them into a test. All samples are invented. `login(1)` makes up a login while the
+test runs, so that nobody takes it for a real one.
 
 Copy the tests of an agent that is similar, for example `crates/agents/tests/connect_agents/cursor.rs`, and add your
 file to `main.rs` there. It needs four tests, one for each of these functions:
@@ -210,8 +209,8 @@ don't have it, say that instead.
 - A file in an unknown format is not touched, and the person reads why.
 - Each file is read again after writing, and if something is wrong, everything is put back. As long as the agent is
   connected, Mytopus also keeps a copy of every file from before.
-- Mytopus never writes a login that it recognizes into an agent's file. When a tool connection goes into the brain, a label takes the
-  place of every login that Mytopus recognizes.
+- Mytopus never writes a login that it recognizes into an agent's file. When a tool connection goes into the brain, a
+  label takes the place of every login that Mytopus recognizes.
 - A skill, a file or a tool connection from Mytopus that the person changes is theirs from then on. Only the text
   between our two marker lines is always replaced, and the first of these lines says so.
 - Links inside of the agent's folder are never followed while writing. The folder itself may be a link.
