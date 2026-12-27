@@ -9,8 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mytopus_agents::Os;
-use mytopus_core::files;
-use mytopus_core::ids::DeviceId;
+use mytopus_core::ids::{DeviceId, VaultId};
 use mytopus_core::keychain::{self, Keychain, KeychainKind};
 use mytopus_core::keys::PairCode;
 use mytopus_core::pairing::{Joining, Step, Stop, VALID_MS};
@@ -18,6 +17,7 @@ use mytopus_core::remote::Remote;
 use mytopus_core::setup::{self, Answers, Opened, Recovery, SetupError};
 use mytopus_core::store::{Lock, StoreError, lock, now_ms};
 use mytopus_core::take_over::take_over;
+use mytopus_core::{files, folder};
 use mytopus_storage::Place;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -289,6 +289,9 @@ struct Begin {
     known_keys: Option<KnownKeys>,
     /// The new brain has everything from the old one. So the settings still fit.
     goes_on: bool,
+    /// The new brain, if only that one counts from now on. Without it, everything in the readable
+    /// folder comes in.
+    replaces: Option<VaultId>,
 }
 
 /// What was done until now of a move that has not come to its end.
@@ -379,6 +382,15 @@ impl Inner {
         })
     }
 
+    /// Whether this computer may go over to the brain of another computer. The person has to agree to
+    /// that on both of them. So this may also put a brain aside that works.
+    fn may_join(&self, put_aside: bool) -> Answer<()> {
+        match self.may_set_up(put_aside) {
+            Err(e) if e.code == Code::Exists && put_aside => Ok(()),
+            other => other,
+        }
+    }
+
     /// Whether a brain may be set up here. If this computer was removed from its old one, or most
     /// likely was and can't read that, or if there is a copy of it somewhere, or if the old one can't
     /// be opened and the person wants to go on without it, then it may. In any other case an existing
@@ -441,7 +453,13 @@ impl Inner {
     fn move_in(&self, room: &Room, begin: &Begin, may_go: impl FnOnce() -> bool) -> Answer<bool> {
         let home = &self.places.home;
         let mut access = hold(&self.brain);
+        // What is in a brain that can't be read is maybe only left in the readable folder.
+        let is_kept = begin.goes_on || access.open().is_ok();
         access.close();
+        let _folder = match &begin.replaces {
+            Some(vault) if is_kept => Some(folder::hand_over(home, vault)?),
+            _ => None,
+        };
         let aside = home.join(format!("old-{}", now_ms()));
         let mut undo = Undo::default();
         let result = self.try_to_move_in(&room.path, begin, &aside, may_go, &mut undo);
@@ -545,6 +563,7 @@ impl Inner {
             kit_saved: false,
             known_keys: Some(known_in(&opened)),
             goes_on: request.take_over,
+            replaces: request.take_over.then(|| opened.store.vault().clone()),
         };
         drop(opened);
         self.move_in(&room, &begin, || true)?;
@@ -682,6 +701,7 @@ impl Inner {
             kit_saved: true,
             known_keys: Some(known),
             goes_on: false,
+            replaces: Some(store.vault().clone()),
         };
         self.move_in(&open.room, &begin, || true)?;
         *slot = None;
@@ -700,7 +720,7 @@ impl Inner {
         let home = &self.places.home;
         let place = place::settle(request.place, &self.places)?;
         self.give_up_others();
-        self.may_set_up(request.put_aside)?;
+        self.may_join(request.put_aside)?;
         let remote = open_existing(&place, request.secret.clone(), home)?;
         let joining = Joining::new(code, &request.computer_name);
         let talk = Arc::new(JoinTalk {
@@ -725,6 +745,7 @@ impl Inner {
                 kit_saved: true,
                 known_keys: None,
                 goes_on: false,
+                replaces: None,
             },
             arrived: None,
             talk: Arc::clone(&talk),
@@ -798,7 +819,11 @@ impl Inner {
         let talk = Arc::clone(&join.talk);
         if talk.is_open() && join.arrived.is_none() {
             // Maybe a brain was set up in another way in the meantime.
-            let room = match self.room(Duration::ZERO, join.put_aside) {
+            let room = self.hold_setup(Duration::ZERO).and_then(|lock| {
+                self.may_join(join.put_aside)?;
+                self.empty_room(lock)
+            });
+            let room = match room {
                 Err(e) if e.code == Code::Busy => return Ok(()),
                 other => other?,
             };
@@ -811,6 +836,7 @@ impl Inner {
                 Step::Expired => talk.set(JoinHow::Expired, None),
                 Step::Done(opened) => {
                     join.begin.known_keys = Some(known_in(&opened));
+                    join.begin.replaces = Some(opened.store.vault().clone());
                     join.arrived = Some(room);
                 }
             }

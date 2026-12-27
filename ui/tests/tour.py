@@ -311,6 +311,7 @@ TOUR = [
     Stop("computers, out already", "#/computers/computer-3", (sees("It is removed already."),)),
     Stop("computers, too late", "#/computers/computer-3", (tick("I don’t know this computer"), click("Next"), click(CHANGED), sees("This can’t be undone any more in this brain.")), prepare=too_late),
     Stop("computers, a new brain", "#/computers", NEW_BRAIN),
+    Stop("computers, move to a new brain", "#/computers", (fold("Somebody else had a computer and my recovery kit"), click("Move to the new brain"), title("Move to the new brain"))),
     Stop("computers, a new brain without", "#/computers", (*NEW_BRAIN, click("Next"), tick("Desktop"), sees("First day without it"))),
     Stop("computers, a new brain is ready", "#/computers", (*NEW_BRAIN, click("Next"), click("Start the new brain"), click("I have saved it"), type_the_end_of_the_key, click("Check"), title("Your new brain is ready"))),
     Stop("this computer twice", "#/home", (sees("seems to exist twice"),), prepare=exists_twice),

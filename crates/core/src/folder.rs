@@ -25,9 +25,10 @@ use crate::items::{BrainError, Draft, MAX_FILES, View, Who};
 use crate::names::{check_rel_path, file_key, same_file_name, slug};
 use crate::op::Kind;
 use crate::spaces::is_space_id;
-use crate::store::{Store, StoreError, lock, now_ms};
+use crate::store::{Lock, Store, StoreError, lock, now_ms};
 use crate::tasks::TaskState;
 
+const CHECKOUT: &str = "checkout.json";
 const START: &str = "START-HERE.md";
 const START_TEXT: &str = "\
 # Your brain
@@ -103,6 +104,9 @@ struct Checkout {
     /// before the notes were lost. The brain can have moved on since they were written.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     found: BTreeSet<String>,
+    /// The brain that takes the place of this one, see [`hand_over`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next: Option<VaultId>,
 }
 
 /// A computer in a brain. When it is set up again, it gets a new id, also in the same brain.
@@ -427,6 +431,24 @@ fn wanted(views: &[View], notes: &BTreeMap<String, Note>) -> BTreeMap<String, Wa
     result
 }
 
+/// Say that another brain is about to take the place of the one that is here, and that the old one
+/// is kept as a whole. Then the files that Mytopus wrote for the old one say nothing new. Without
+/// this, everything that was left behind on purpose would come into the new brain through them.
+///
+/// Nobody else works with the folder as long as the result lives.
+pub fn hand_over(home: &Path, next: &VaultId) -> Result<Lock, FolderError> {
+    let held = lock(&home.join("folder.lock"), Duration::from_secs(5))?;
+    let path = home.join(CHECKOUT);
+    let data = files::read(&path, 1 << 30).map_err(at(&path))?;
+    let checkout = data.and_then(|data| serde_json::from_slice::<Checkout>(&data).ok());
+    if let Some(mut checkout) = checkout {
+        checkout.next = Some(next.clone());
+        let text = serde_json::to_vec(&checkout).expect("the notes are valid JSON");
+        files::replace(&path, &text).map_err(at(&path))?;
+    }
+    Ok(held)
+}
+
 /// Bring the folder and the brain to the same state.
 pub fn sync(store: &mut Store, dir: &Path) -> Result<Report, FolderError> {
     let _lock = match lock(&store.dir().join("folder.lock"), Duration::ZERO) {
@@ -491,7 +513,11 @@ impl<'a> Run<'a> {
             .owner
             .as_ref()
             .is_some_and(|o| o.vault == owner.vault);
+        let mut left = None;
         if checkout.folder != dir || !is_same_brain {
+            if checkout.folder == dir && checkout.next.as_ref() == Some(&owner.vault) {
+                left = Some(std::mem::take(&mut checkout.files));
+            }
             checkout = Checkout {
                 folder: dir.to_owned(),
                 ..Checkout::default()
@@ -510,10 +536,29 @@ impl<'a> Run<'a> {
             report: Report::default(),
         };
         run.scan("", 0)?;
-        if is_new_here {
-            run.look_around();
+        match left {
+            Some(notes) => run.leave_behind(notes),
+            None if is_new_here => run.look_around(),
+            None => {}
         }
         Ok(run)
+    }
+
+    /// The brain that these notes are about was put aside. A file that still is as Mytopus wrote it
+    /// is brought to what the new brain says, or goes if that does not know it. Everything else was
+    /// written by somebody, so it is looked at like any other file.
+    fn leave_behind(&mut self, notes: BTreeMap<String, Note>) {
+        let mut touched = BTreeSet::new();
+        for (path, note) in &notes {
+            let stat = self.disk.get(path).copied();
+            if !stat.is_some_and(|stat| self.is_same(path, note, stat)) {
+                touched.insert(note.item.clone());
+            }
+        }
+        let notes = notes.into_iter();
+        let notes = notes.filter(|(_, note)| !touched.contains(&note.item));
+        self.checkout.files = notes.collect();
+        self.checkout.found = self.disk.keys().cloned().collect();
     }
 
     /// This computer has just become a part of the brain, maybe once more, or its notes were lost.
@@ -1304,7 +1349,7 @@ enum Origin {
 }
 
 fn checkout_file(store: &Store) -> PathBuf {
-    store.dir().join("checkout.json")
+    store.dir().join(CHECKOUT)
 }
 
 fn at(path: &Path) -> impl FnOnce(io::Error) -> FolderError {

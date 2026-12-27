@@ -214,6 +214,7 @@ class Program:
         self.join_answers = ["waiting", "asking"]
         self.join_after_yes = ["waiting", "ready"]  # the person still has to say yes on the other computer
         self.joining = None
+        self.has_joined = False
         self.join_agreed = False
         self.add_answers = [("waiting", None), ("asking", "New laptop")]
         self.add_now = None
@@ -514,9 +515,12 @@ class Program:
         letters = "".join(c for c in code.upper() if c.isalnum())
         if len(letters) != 25 or any(c not in CODE_LETTERS for c in letters):
             raise Problem("wrong", "This code is not complete or has a typing mistake.", "A code has 25 letters and digits. Compare it with the other computer.")
-        self.may_set_up(put_aside)
+        # The person has to say yes on both computers. So this may also put a brain aside that works.
+        if not (self.phase == "ready" and put_aside):
+            self.may_set_up(put_aside)
         self.need_brain(place, secret)
         self.joining = (computer_name, place)
+        self.has_joined = False
         self.join_left = list(self.join_answers)
         self.join_agreed = False
 
@@ -524,7 +528,8 @@ class Program:
         if self.joining is None:
             raise NOT_JOINING
         state = next_of(self.join_left)
-        if state == "ready" and self.phase != "ready":
+        if state == "ready" and not self.has_joined:
+            self.has_joined = True
             self.start(self.joining[0])
             self.kit_saved = True
             self.use_place(self.joining[1])
@@ -535,7 +540,7 @@ class Program:
         """A no always counts, or the answer says that it came too late."""
         if self.joining is None or (yes and self.join_left[0] in ("refused", "expired")):
             raise NOT_JOINING
-        if self.phase == "ready":
+        if self.has_joined:
             raise TOO_LATE
         if not yes:
             self.join_left = ["refused"]

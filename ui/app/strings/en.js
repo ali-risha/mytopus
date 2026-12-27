@@ -416,7 +416,7 @@ export default {
   'place.port.wrong': 'A port is a number from 1 to 65535. The usual one is 22.',
   'place.path': 'Folder on the server',
   'place.other': 'There is already a different brain in this place',
-  'place.other.hint': 'Nothing was changed there. Two brains can’t share one place, so choose another one.',
+  'place.other.hint': 'Nothing was changed there. Two brains can’t share one place, so choose another one. In a cloud drive, make a new empty folder, and choose it with “Another folder”.',
   'place.empty': 'There is no brain in this place',
   'place.empty.hint': 'Choose the place that your other computer uses. In a cloud drive it can take a while until all files are here.',
   'server.title': 'Is this your server?',
@@ -769,6 +769,11 @@ export default {
 
   // A new brain that takes over what the old one knows.
   'renew': 'Start a new brain with everything in it',
+  'move': 'Move to the new brain',
+  'move.offer': 'Have you started a new brain on another computer already? Then this one can move there.',
+  'move.text': 'This computer leaves the old brain and joins the new one. For that, you get a code on the computer with the new brain.',
+  'move.old': 'The old brain stays on this computer, in the data folder of Mytopus. What only this computer knew stays there too, and does not come along.',
+  'move.place': 'When Mytopus asks for the place of the copy, choose the new one and not the old one.',
   'renew.text': 'This helps when somebody else had one of your computers and your recovery kit too. Then they could always get back into the old brain.',
   'renew.comes': 'Your memory with its older versions, your areas, chats, settings and connected agents come along.',
   'renew.kit': 'You get a new recovery kit. Your old one does not open the new brain.',
@@ -783,8 +788,8 @@ export default {
   'renew.working': 'Your memory is moving into the new brain. This can take a few minutes. Please leave Mytopus open.',
   'renew.done': 'Your new brain is ready',
   'renew.done.text': 'It is only on this computer so far. This is left to do:',
-  'renew.done.place': 'Choose a place for the encrypted copy. It has to be an empty folder, not the old one.',
-  'renew.done.others': 'Then set up Mytopus again on your other computers and add them.',
+  'renew.done.place': 'Choose a place for the encrypted copy. It has to be an empty folder, not the old one. In a cloud drive, make a new folder first, then choose it with “Another folder”.',
+  'renew.done.others': 'Then open the page “Computers” on each of your other computers. Under “Somebody else had a computer and my recovery kit”, click “Move to the new brain”.',
   'renew.done.old': 'When everything works, you can delete the old copy.',
 
   'computers.no_copy': 'Your computers need a place where they meet.',

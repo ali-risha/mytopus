@@ -135,7 +135,9 @@ either. This also comes only after half an hour. The computer can then be set up
 In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
 stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if
-it fails, everything stays as it was. `put_aside` never replaces a brain that works, unless `again` is true.
+it fails, everything stays as it was. `put_aside` never replaces a brain that works, unless `again` is
+true. Only `setup.join_start` may do that, because the person then has to say yes on another computer, too. That is how
+a computer moves to a new brain.
 
 `setup.create` with `take_over` makes a **new brain that knows everything** this computer knows: all entries with their
 older versions, what waits for the person, the areas and the chats. The settings and the connected agents stay as well.

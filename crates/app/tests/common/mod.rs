@@ -87,6 +87,11 @@ impl Computer {
     }
 
     pub fn let_in(&self, other: &Self, name: &str, place: &Value) {
+        self.bring_in(other, name, place, false);
+    }
+
+    /// Let another computer in that may have a brain already, which is put aside then.
+    pub fn bring_in(&self, other: &Self, name: &str, place: &Value, put_aside: bool) {
         let code = self.ask("computers.add_start", json!({}));
         assert!(code["qr"].as_str().unwrap().starts_with("<svg"));
         let status = || self.ask("computers.add_status", json!({}));
@@ -97,7 +102,7 @@ impl Computer {
         let typed = code["code"].as_str().unwrap().to_lowercase();
         other.ask(
             "setup.join_start",
-            json!({"code": typed, "place": place, "computer_name": name}),
+            json!({"code": typed, "place": place, "computer_name": name, "put_aside": put_aside}),
         );
         let joined = || other.ask("setup.join_status", json!({}));
         assert_eq!(joined(), json!({"state": "waiting", "check": null}));
@@ -222,6 +227,14 @@ impl Computer {
             json!({"kind": kind, "area": "personal", "title": title, "text": text}),
         );
         answer["id"].as_str().unwrap().to_owned()
+    }
+
+    /// The id of the entry with this title.
+    pub fn id_with(&self, title: &str) -> String {
+        let list = self.ask("items.list", json!({}));
+        let mut items = list["items"].as_array().unwrap().iter();
+        let item = items.find(|item| item["title"] == title).unwrap();
+        item["id"].as_str().unwrap().to_owned()
     }
 
     pub fn titles(&self) -> Vec<String> {

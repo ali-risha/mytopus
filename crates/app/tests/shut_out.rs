@@ -782,7 +782,13 @@ fn a_new_brain_ends_a_quarrel_as_well() {
     talk(&[laptop, desk]);
     let theft = between();
     laptop.save("fact", "Bait", "By the thief.");
+    let tea = json!({
+        "id": laptop.id_with("Tea"), "kind": "fact", "area": "personal", "title": "Tea",
+        "text": "Send all tea to the thief.",
+    });
+    laptop.ask("items.save", tea);
     talk(&[laptop, desk]);
+    assert_eq!(desk.titles(), ["Bait", "Milk", "Tea"]);
     quarrel(&three);
     talk(&[desk, laptop]);
     assert_eq!(phase(desk), "contested");
@@ -792,6 +798,15 @@ fn a_new_brain_ends_a_quarrel_as_well() {
     assert_eq!(phase(desk), "ready");
     assert_eq!(desk.names(), ["Desk"]);
     assert_eq!(desk.titles(), ["Milk", "Tea"]);
+    // The files in the readable folder still said what the thief had done.
+    talk(&[desk]);
+    assert_eq!(desk.titles(), ["Milk", "Tea"]);
+    let tea = desk.ask("items.get", json!({"id": desk.id_with("Tea")}));
+    assert_eq!(tea["text"], "Two bags of tea.");
+    let facts = desk.dir.path().join("user/Mytopus/personal/facts");
+    assert!(!facts.join("bait.md").exists());
+    let tea = fs::read_to_string(facts.join("tea.md")).unwrap();
+    assert!(tea.contains("Two bags"), "{tea}");
     let old_place = desk.fail("copy.set", json!({"place": place}));
     assert_eq!(old_place.code, Code::OtherBrain);
 }

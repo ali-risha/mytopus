@@ -36,7 +36,8 @@ const LONGEST_NAME = 60;
 
 /**
  * `first` is 'start', or 'join' or 'recover' for a computer that was removed, or 'again' if the brain on this computer can't
- * be opened or used, or if this computer exists twice. `isLocked` says that only its key can't be read. `leave()` goes back
+ * be opened or used, or if this computer exists twice, or 'move' if this computer leaves its brain for a new one on another
+ * computer. `isLocked` says that only its key can't be read. `leave()` goes back
  * to where the person was before, and is null if they were nowhere. `renew()` begins a new brain that knows what the old one
  * knows, and is null if that one can't be read. `done()` opens the finished app.
  */
@@ -44,7 +45,7 @@ export class Setup extends Part {
   way = ['join', 'recover'].includes(this.props.first) ? this.props.first : null;
   step = this.way ? 'computer' : 'start';
   /** A part of the requests that make the new brain: the person knows that the old one is put aside then. */
-  aside = this.props.first === 'again' ? { put_aside: true } : {};
+  aside = ['again', 'move'].includes(this.props.first) ? { put_aside: true } : {};
   /** Something was already done for the new brain. */
   hasBegun = false;
   isBack = false;
@@ -132,6 +133,7 @@ export class Setup extends Part {
   start(look) {
     const { first, isLocked, leave, renew } = this.props;
     const choose = (way) => this.goTo('computer', { way });
+    if (first === 'move') return move({ go: () => choose('join'), leave });
     return first === 'again' ? startAgain({ isLocked, choose, leave, renew }) : start({ look, isBack: this.isBack, choose, leave });
   }
 
@@ -207,6 +209,17 @@ const startAgain = ({ isLocked, choose, leave, renew }) =>
       renew ? wayIn('plus', 'renew', 'setup.again.renew', renew) : wayIn('plus', 'setup.new', 'setup.again.new', () => choose('new')),
     ),
     foot(button(t('back'), leave)),
+  );
+
+/** Somebody else can open the old brain, and there is a new one on another computer. */
+const move = ({ go, leave }) =>
+  h(
+    'div',
+    { key: 'move', class: 'stack' },
+    stepHead(t('move'), t('move.text')),
+    h('p', null, t('move.old')),
+    h('p', null, t('move.place')),
+    foot(button(t('next'), go, { kind: 'main' }), button(t('back'), leave)),
   );
 
 class ComputerStep extends Part {

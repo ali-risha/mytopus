@@ -309,6 +309,7 @@ fn the_folder_stays_as_it_is() {
     let (mut new, _) = Computer::first("Desk");
     take_over(&old.desk.opened, &mut new.opened).unwrap();
     let notes = |computer: &Computer| computer.dir.path().join("checkout.json");
+    drop(folder::hand_over(old.desk.dir.path(), new.opened.store.vault()).unwrap());
     std::fs::copy(notes(&old.desk), notes(&new)).unwrap();
     let story_before = story(&new.opened);
     for _ in 0..2 {

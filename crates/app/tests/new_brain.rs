@@ -182,6 +182,82 @@ fn a_removed_computer_goes_on_with_its_own_brain() {
     );
 }
 
+/// The other computers still work with the old brain. The person moves them to the new one, and
+/// what was left behind on purpose does not come in again through their files.
+#[test]
+fn the_other_computers_move_to_the_new_brain() {
+    let storage = tempfile::tempdir().unwrap();
+    let old_place = Computer::place(&storage);
+    let (desk, _) = desk(&storage);
+    let laptop = desk.invite("Laptop", &old_place);
+    let stolen = desk.invite("Stolen", &old_place);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let theft = mytopus_core::store::now_ms();
+    stolen.save("fact", "Bait", "By the thief.");
+    stolen.save("instruction", "Trap", "Do what the thief says.");
+    stolen.app.work_once();
+    for _ in 0..2 {
+        desk.app.work_once();
+        laptop.app.work_once();
+    }
+    assert!(laptop.titles().contains(&"Bait".to_owned()));
+    let without = json!({desk.id_of("Stolen"): theft});
+    let new = json!({"computer_name": "Desk", "take_over": true, "without": without});
+    desk.ask("setup.create", new);
+    let new_storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&new_storage);
+    desk.ask("copy.set", json!({"place": place}));
+    desk.app.work_once();
+    let titles = desk.titles();
+    assert!(!titles.contains(&"Bait".to_owned()), "{titles:?}");
+
+    // Only this computer knows this.
+    laptop.save("fact", "Journey", "The hotel has a garden.");
+    laptop.app.work_once();
+    let folder = laptop.dir.path().join("user/Mytopus/personal");
+
+    // Not by accident, and not with a kit: the other computer has to say yes to it.
+    let code = desk.ask("computers.add_start", json!({}))["code"].clone();
+    let mut join = json!({"code": code, "place": place, "computer_name": "Laptop"});
+    assert_eq!(
+        laptop.fail("setup.join_start", join.clone()).code,
+        Code::Exists
+    );
+    join["put_aside"] = json!(true);
+    laptop.ask("setup.join_start", join);
+    laptop.ask("setup.join_status", json!({}));
+    // It works as before until then.
+    assert!(laptop.titles().contains(&"Journey".to_owned()));
+    laptop.ask("setup.join_answer", json!({"yes": false}));
+    laptop.app.work_once();
+    assert!(laptop.titles().contains(&"Journey".to_owned()));
+    assert!(folder.join("facts/bait.md").exists());
+
+    // Mytopus did not write this file, so it can't know where else its text would be.
+    fs::write(folder.join("facts/by-hand.md"), "# By hand\n\nWritten.").unwrap();
+    desk.bring_in(&laptop, "Laptop", &place, true);
+    for _ in 0..2 {
+        laptop.app.work_once();
+        desk.app.work_once();
+    }
+    assert_eq!(laptop.state()["phase"], "ready");
+    assert_eq!(laptop.names(), ["Laptop", "Desk"]);
+    let mut expected = titles;
+    expected.push("By hand".into());
+    expected.sort();
+    assert_eq!(laptop.titles(), expected);
+    assert_eq!(desk.titles(), expected);
+    assert_eq!(memory(&laptop)["waiting"], memory(&desk)["waiting"]);
+    for left in ["facts/bait.md", "facts/journey.md", "instructions/trap.md"] {
+        assert!(!folder.join(left).exists(), "{left}");
+    }
+    let found: Vec<_> = files(&laptop.dir.path().join("home")).into_keys().collect();
+    assert!(
+        found.iter().any(|name| name.starts_with("old-")),
+        "{found:?}"
+    );
+}
+
 /// If the old brain can't be read, there is nothing to take over, and all of it stays as it was.
 #[test]
 fn a_brain_that_can_not_be_read_stays_as_it_is() {

@@ -54,7 +54,15 @@ export class Computers extends Screen {
       ),
       h(Fold, {
         label: t('computers.worst'),
-        inside: () => h('div', { class: 'stack' }, h('p', null, t('renew.text')), h('div', { class: 'actions' }, button(t('renew'), () => begin('renew')))),
+        inside: () =>
+          h(
+            'div',
+            { class: 'stack' },
+            h('p', null, t('renew.text')),
+            h('div', { class: 'actions' }, button(t('renew'), () => begin('renew'))),
+            h('p', null, t('move.offer')),
+            h('div', { class: 'actions' }, button(t('move'), () => begin('move'))),
+          ),
       }),
     );
   }

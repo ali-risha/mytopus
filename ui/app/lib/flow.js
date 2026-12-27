@@ -7,5 +7,5 @@ export function whenBegun(show) {
   start = show;
 }
 
-/** 'again', 'regain' or 'renew', see main.js. */
+/** 'again', 'move', 'regain' or 'renew', see main.js. */
 export const begin = (what) => start(what);

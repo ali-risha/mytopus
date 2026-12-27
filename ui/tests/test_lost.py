@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 
 from mock.data import NEW_COMPUTER, quarrel
 from mock.program import HOUR, Problem
+from test_states import CODE
 
 PASSWORD = "First change the password of your storage"
 WHEN = "Since when is it gone?"
@@ -486,6 +487,34 @@ def test_it_takes_a_while(open_app):
     app.click("Start the new brain")
     app.settle()
     assert len(held.requests) == 1
+
+
+MOVE = "Move to the new brain"
+
+
+def test_another_computer_moves_to_the_new_brain(open_app):
+    app = open_app(path="#/computers")
+    app.fold("Somebody else had a computer and my recovery kit").click()
+    app.click(MOVE)
+    app.title(MOVE)
+    app.has_focus(MOVE)
+    app.sees("choose the new one and not the old one")
+    app.click("Back")
+    app.title("Computers and recovery")
+    app.fold("Somebody else had a computer and my recovery kit").click()
+    app.click(MOVE)
+    app.look()
+    app.settle()
+    app.title(MOVE)  # it does not end because the brain works
+    app.click("Next")
+    app.click("Next")
+    app.title("Where is your copy?")
+    app.click("Next")
+    app.field("Code from the other computer").fill(CODE)
+    app.click("Next")
+    app.click("Yes, the same number")
+    app.title("Which agents should share the memory?")
+    assert app.asked("setup.join_start")["put_aside"] is True
 
 
 # ---- this computer exists twice, or can't read what is new ----
