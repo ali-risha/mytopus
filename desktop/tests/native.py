@@ -17,7 +17,8 @@ user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, w
 DIALOG = "#32770"
 TRAY = "tray_icon_app"
 
-WM_CLOSE, WM_SETTEXT, WM_GETTEXT, WM_COMMAND, WM_LBUTTONUP = 0x10, 0x0C, 0x0D, 0x111, 0x202
+WM_CLOSE, WM_GETTEXT, WM_COMMAND, WM_LBUTTONUP = 0x10, 0x0D, 0x111, 0x202
+EM_SETSEL, EM_REPLACESEL = 0xB1, 0xC2
 BM_CLICK = 0xF5
 # Presses a button of a message, by its number.
 TDM_CLICK_BUTTON = 0x400 + 102
@@ -123,10 +124,13 @@ def post(window, message, first=0, second=0):
     assert user32.PostMessageW(window, message, first, second)
 
 
-def send_text(window, text):
+def write(field, text):
+    """Write over what is in the field, like with the keyboard. If the text was only set, the dialog would not know that
+    a person changed it. Then it still takes the name that it suggested, if Windows hides the endings of files."""
     buffer = ctypes.create_unicode_buffer(text)
-    done = user32.SendMessageTimeoutW(window, WM_SETTEXT, 0, ctypes.addressof(buffer), 2, 5000, None)
-    assert done, "The field does not answer."
+    for message, first, second in ((EM_SETSEL, 0, -1), (EM_REPLACESEL, 1, ctypes.addressof(buffer))):
+        user32.SendMessageTimeoutW(field, message, first, second, 2, 5000, None)
+    assert content_of(field) == text, "The field does not take the text."
 
 
 def wait_until(look, what, seconds=30):
@@ -166,7 +170,7 @@ def field_of(dialog):
 def choose_path(dialog, path):
     """Type a path into a dialog for files or folders, and press its main button until it has it."""
     field = field_of(dialog)
-    send_text(field, str(path))
+    write(field, str(path))
     post(dialog, WM_COMMAND, IDOK)
     # A dialog for folders only goes there at first. Then nothing but the name of the folder stays in the field.
     wait_until(lambda: is_gone(dialog) or content_of(field) == path.name, "the dialog knows the path")
