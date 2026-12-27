@@ -31,7 +31,13 @@ unmaintained = "workspace"
 # Each entry needs the number of the notice, a reason and a date on which we look
 # at it again:
 #   { id = "RUSTSEC-0000-0000", reason = "why it can't hurt Mytopus", expiry = "2027-01-31" }
-ignore = []
+ignore = [
+    # zbus, only on Linux: another program of the same person can cut Mytopus off from the
+    # keychain or from the windows of the desktop. It can't read anything, and Mytopus says that the
+    # keychain does not answer. Only zbus 6.9 is repaired, and neither Tauri nor keyring can use
+    # that yet.
+    { id = "RUSTSEC-2026-0724", reason = "only a standstill, no repaired version fits yet", expiry = "2027-01-31" },
+]
 
 # Only licences that let everybody use, change and pass on Mytopus freely.
 [licenses]
