@@ -203,6 +203,7 @@ impl Walk {
             let Ok(entries) = fs::read_dir(&folder) else {
                 continue;
             };
+            let mut deeper = Vec::new();
             for entry in entries.take(self.most.in_one.min(left)) {
                 left -= 1;
                 let Ok(entry) = entry else {
@@ -217,10 +218,13 @@ impl Walk {
                     continue;
                 };
                 if entry.is_folder && level < self.depth && !(self.closed)(&name) {
-                    folders.push_back((entry.path.clone(), level + 1));
+                    deeper.push((entry.path.clone(), level + 1));
                 }
                 found.push(entry);
             }
+            // Some systems list a folder in another order each time.
+            deeper.sort_unstable();
+            folders.extend(deeper);
         }
         found.sort_unstable_by(|one, other| one.path.cmp(&other.path));
         found

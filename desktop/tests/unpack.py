@@ -1,6 +1,6 @@
 """Looks into an installer for Windows without starting it.
 
-    python desktop/tests/unpack.py Mytopus_0.1.0_x64-setup.exe [empty folder]
+    python desktop/tests/unpack.py Mytopus_0.1.1_x64-setup.exe [empty folder]
 """
 
 import lzma
