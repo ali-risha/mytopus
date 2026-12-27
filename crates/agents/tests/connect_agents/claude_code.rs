@@ -390,6 +390,7 @@ fn finds_what_the_agent_knows() {
         "file agents/reviewer.md",
         "file commands/deploy.md",
         "file keybindings.json",
+        "skill deploy: SKILL.md",
     ];
     check_found(computer, ID, &found);
 }

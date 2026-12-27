@@ -3,10 +3,10 @@
 import { call, can, startWithComputer } from '../bridge.js';
 import { focusOn, h, Part } from '../lib/dom.js';
 import { go } from '../lib/router.js';
-import { t, visible } from '../lib/text.js';
+import { t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
 import { ABOUT_PAGE, Answer, button, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble, wholePage } from '../lib/ui.js';
-import { broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan } from './connect.js';
+import { bringInWords, broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan, whichArea } from './connect.js';
 import { KitSteps } from './kit.js';
 import { JoinStep } from './pairing.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
@@ -417,8 +417,8 @@ class KnownStep extends Part {
 
   view({ agents, next }) {
     const lists = [...this.lists.values()];
-    const count = lists.reduce((sum, list) => sum + list.keys.length, 0);
     const isLoaded = lists.length === agents.length && lists.every((list) => list.isLoaded);
+    const isAnyNew = lists.some((list) => list.fresh.length > 0);
     const areas = this.areas.data?.areas ?? [];
     return h(
       'form',
@@ -435,36 +435,36 @@ class KnownStep extends Part {
           },
         }),
       ),
-      count > 0 &&
-        areas.length > 1 &&
-        h(Field, {
-          label: t('known.area'),
-          tag: 'select',
-          value: this.area,
-          options: areas.map((area) => ({ value: area.id, label: visible(area.title) })),
-          onchange: (event) => {
-            this.area = event.target.value;
-          },
-        }),
-      count > 0 || !isLoaded
+      whichArea({
+        lists,
+        areas,
+        area: this.area,
+        choose: (area) => {
+          this.area = area;
+          this.update();
+        },
+      }),
+      isAnyNew || !isLoaded
         ? foot(
-            button(isLoaded ? t('known.bring_in', { n: count }) : t('known.bring_in.any'), null, { kind: 'main', type: 'submit', disabled: !isLoaded }),
+            button(isLoaded ? bringInWords(lists) : t('known.bring_in.any'), null, { kind: 'main', type: 'submit', disabled: !isLoaded }),
             button(t('skip.step'), () => next(null)),
           )
-        : foot(button(t('next'), () => next(null), { kind: 'main' })),
+        : foot(button(t('next'), null, { kind: 'main', type: 'submit' })),
     );
   }
 
+  /** Every agent whose things the person has seen is done then, also if nothing of it has a tick. */
   async go() {
     const { brought } = this;
-    for (const list of this.lists.values()) {
-      if (list.keys.length === 0) continue;
+    const lists = [...this.lists.values()].filter((list) => list.isShown);
+    for (const list of lists) {
+      if (list.hasDecided) continue;
       const { saved, waiting, skipped } = await list.bringIn(this.area);
       brought.saved += saved;
       brought.waiting += waiting;
       brought.skipped.push(...skipped);
     }
-    this.props.next(brought);
+    this.props.next(lists.length > 0 ? brought : null);
   }
 }
 
@@ -517,7 +517,7 @@ class Done extends Part {
         h('li', null, icon('waiting'), h('p', null, t('setup.done.ok'))),
         h('li', null, icon('folder'), h('p', null, t('setup.done.folder'), ' ', theirs(look.brain_folder, 'span', { class: 'path' }))),
       ),
-      brought && broughtIn(brought, (label) => button(label, () => this.leave('waiting'))),
+      brought && broughtIn(brought, (label, screen) => button(label, () => this.leave(screen))),
       this.aboutAgents(),
       this.starts !== null &&
         h(Tick, {

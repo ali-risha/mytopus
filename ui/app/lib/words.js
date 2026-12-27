@@ -66,6 +66,21 @@ export const movedManyTo = (areas, id, n) => say('moved.many', { n, area: areaTi
 /** An agent's name from the list of agents, or its id. */
 export const agentName = (agents, id) => agents?.find((agent) => agent.id === id)?.name ?? id;
 
+// With the name of the plugin or the folder, and without it.
+const SOURCES = new Map([
+  ['account', ['from.account', 'from.account']],
+  ['plugin', ['from.plugin', 'from.plugin.any']],
+  ['command', ['from.command', 'from.command']],
+  ['project', ['from.project', 'from.project.any']],
+]);
+
+/** Where an agent has something from, as children for h(). Null if it is just the person's or the agent's own. */
+export function fromWhere(source) {
+  if (!source || !SOURCES.has(source.kind)) return null;
+  const [named, any] = SOURCES.get(source.kind);
+  return source.name ? say(named, { name: source.name }) : t(any);
+}
+
 /** Where the copy is kept, in one line. */
 export function placeText(place) {
   if (place.type === 'folder') return place.path;

@@ -14,7 +14,7 @@ import re
 import threading
 import time
 
-from .contract import ERROR_CODES, METHODS, check_answer, check_request
+from .contract import ERROR_CODES, INCOMING_KINDS, METHODS, check_answer, check_request
 
 MINUTE = 60_000
 HOUR = 60 * MINUTE
@@ -47,6 +47,9 @@ WHEN_SHUT_OUT = {"computers.list", "computers.look", "computers.remove", "copy.n
 
 EVERYTHING = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
 NOTHING = dict.fromkeys(EVERYTHING, False)
+# What agents learned about the person comes in by itself, everything else waits for an OK.
+USUAL_WAYS = {**dict.fromkeys(INCOMING_KINDS, "ask"), "facts": "auto"}
+HOME = "C:\\Users\\sam"
 
 
 class Problem(Exception):
@@ -171,7 +174,7 @@ class Program:
         self.brain_folder = "C:\\Users\\sam\\Mytopus"
         self.data_folder = "C:\\Users\\sam\\.mytopus"
         self.keychain = "system"
-        self.settings = {"theme": "system", "language": "en", "approve_on_each_computer": False}
+        self.settings = {"theme": "system", "language": "en", "approve_on_each_computer": False, "sync": dict(USUAL_WAYS)}
 
         self.items = {}
         self.log = []
@@ -243,6 +246,8 @@ class Program:
             "name": name,
             "installed": True,
             "connected": True,
+            "reviewed": False,
+            "folder": None,
             "options": None,
             "last_used": last_used,
             "outdated": False,
@@ -250,6 +255,20 @@ class Program:
             "left_out": [],
             "problem": None,
             "changes": [],
+        }
+
+    @staticmethod
+    def new_custom(agent_id, name, folder, connected=False):
+        """An agent that Mytopus does not know, with its folder. Mytopus reads everything in there."""
+        return {
+            **Program.new_other(agent_id, name),
+            "connected": connected,
+            "folder": folder,
+            "options": dict(NOTHING),
+            "changes": [
+                {"part": "text", "path": f"{folder}\\AGENTS.md", "why": "Your rules and most useful facts, between two marker lines.", "what": "new", "lines": [{"t": "+", "s": "## What to know about me"}]},
+                {"part": "skills", "path": f"{folder}\\skills\\check-a-page\\SKILL.md", "why": "A copy of your skill “Check a page”.", "what": "new", "lines": [{"t": "+", "s": "# Check a page"}]},
+            ],
         }
 
     def new_key(self):
@@ -286,14 +305,14 @@ class Program:
             "contested": contested,
         }
 
-    def add(self, kind, area, title, text, by=None, at=None, tags=(), files=(), fields=None, waiting=False, reasons=(), logged=True):
+    def add(self, kind, area, title, text, by=None, at=None, tags=(), files=(), fields=None, waiting=False, reasons=(), logged=True, source=None):
         """A new item. Returns its id."""
         item_id = self.new_id("item")
         self.items[item_id] = {"kind": kind, "fields": dict(fields or {}), "versions": [], "current": None, "choice": []}
-        self.put(item_id, by or person(), at, "created", waiting, reasons, logged, title=title, text=text, area=area, tags=list(tags), files=[dict(f) for f in files])
+        self.put(item_id, by or person(), at, "created", waiting, reasons, logged, source, title=title, text=text, area=area, tags=list(tags), files=[dict(f) for f in files])
         return item_id
 
-    def put(self, item_id, by, at=None, what="changed", waiting=False, reasons=(), logged=True, **content):
+    def put(self, item_id, by, at=None, what="changed", waiting=False, reasons=(), logged=True, source=None, **content):
         """A new version of an item. Returns the id of the version."""
         item = self.items[item_id]
         before = self.shown(item) if item["versions"] else {}
@@ -312,6 +331,7 @@ class Program:
             "waiting": waiting,
             "rejected": False,
             "reasons": list(reasons),
+            "source": source,
             "undone": False,
             "before": item["current"],
         }
@@ -414,7 +434,7 @@ class Program:
         self.revision += 1
 
     def do_setup_look(self):
-        known = [a for a in self.agents if not (a["connected"] and a["options"] is None)]
+        known = [a for a in self.agents if a["folder"] is None and not (a["connected"] and a["options"] is None)]
         return {
             "computer_name": "Sam's laptop",
             "brain_folder": self.brain_folder,
@@ -714,6 +734,7 @@ class Program:
                     "at": version["at"],
                     "is_new": item["current"] is None,
                     "reasons": version["reasons"],
+                    "source": version["source"],
                     "text": version["text"],
                     "diff": self.diff_of(item, version),
                 }
@@ -909,7 +930,7 @@ class Program:
     def need_known(self, agent_id):
         """An agent whose files Mytopus can change."""
         one = self.need_agent(agent_id)
-        if one["connected"] and one["options"] is None:
+        if one["connected"] and one["options"] is None and one["folder"] is None:
             raise Problem("not_allowed", "Mytopus doesn't know the files of this agent.")
         return one
 
@@ -922,19 +943,47 @@ class Program:
             agents.append(shown)
         return {"agents": agents}
 
-    def do_agents_other(self, name):
+    def check_agent_folder(self, folder):
+        """Mytopus reads everything in this folder, so it has to be one that belongs to the agent alone."""
+        path = folder.rstrip("\\/").casefold()
+        if not folder.startswith("/") and folder[1:3] != ":\\":
+            raise Problem("invalid", "This is not the full path of a folder.", "Choose the folder on the screen, or copy its full path.")
+        if len(path) < 3:
+            raise Problem("invalid", "This is a whole drive.", "Choose the folder of the agent in it.")
+        if "missing" in path:
+            raise Problem("invalid", "This folder does not exist.", "Look for a mistake in the path.")
+        if path == HOME.casefold():
+            raise Problem("invalid", "This is your home folder, with everything that you have.", "Choose the folder of the agent in it.")
+        if any(path.startswith(own.casefold()) for own in (self.brain_folder, self.data_folder)):
+            raise Problem("invalid", "This folder belongs to Mytopus itself.", "Choose the folder of the agent.")
+        for one in self.agents:
+            own = one["changes"][0]["path"].casefold().rpartition("\\")[0] if one["changes"] else None
+            if own and f"{path}\\".startswith(f"{own}\\"):
+                raise Problem("invalid", f"This folder belongs to {one['name']}, which Mytopus knows already.", "Connect that agent instead.")
+
+    def do_agents_other(self, name, folder):
         if not name.strip():
             raise Problem("invalid", "The agent needs a name.")
         if any(a["name"].casefold() == name.strip().casefold() for a in self.agents):
             raise Problem("exists", "This agent is already in the list.", "Look for it above.")
+        if folder is not None:
+            self.check_agent_folder(folder)
         agent_id = self.new_id("other")
-        self.agents.append(self.new_other(agent_id, name.strip()))
+        self.agents.append(self.new_other(agent_id, name.strip()) if folder is None else self.new_custom(agent_id, name.strip(), folder))
         self.revision += 1
-        return {"id": agent_id, "text": '{\n  "mytopus": {\n    "command": "mytopus",\n    "args": ["serve", "--agent", "' + agent_id + '"]\n  }\n}'}
+        return self.do_agents_text(agent_id)
+
+    def do_agents_text(self, id):
+        one = next((a for a in self.agents if a["id"] == id), None)
+        if one is None or (one["folder"] is None and not (one["connected"] and one["options"] is None)):
+            raise Problem("not_found", "You did not add this agent.")
+        return {"id": id, "text": '{\n  "mytopus": {\n    "command": "mytopus",\n    "args": ["serve", "--agent", "' + id + '"]\n  }\n}'}
 
     def do_agents_forget(self, id):
         one = self.need_agent(id)
-        if one["options"] is not None or not one["connected"]:
+        if one["folder"] is not None and one["connected"]:
+            raise Problem("not_allowed", "This agent is still connected.", "Disconnect it first.")
+        if one["folder"] is None and (one["options"] is not None or not one["connected"]):
             raise Problem("not_allowed", "This agent can only be disconnected.")
         self.agents.remove(one)
         self.revision += 1
@@ -995,9 +1044,13 @@ class Program:
         self.revision += 1
         return {"notes": one["left_out"] + self.connect_notes}
 
+    @staticmethod
+    def let_go(one):
+        one.update({"connected": False, "options": None if one["folder"] is None else dict(NOTHING)})
+
     def do_agents_disconnect(self, id, stamp):
         self.check_stamp(id, True, stamp)
-        self.need_known(id).update({"connected": False, "options": None})
+        self.let_go(self.need_known(id))
         self.revision += 1
         return {"notes": []}
 
@@ -1008,7 +1061,7 @@ class Program:
             if one["connected"] and one["problem"]:
                 problems.append({"agent": one["name"], "problem": one["problem"]})
             else:
-                one.update({"connected": False, "options": None})
+                self.let_go(one)
         self.revision += 1
         return {"problems": problems}
 
@@ -1016,22 +1069,26 @@ class Program:
         self.need_agent(id)
         return {"found": self.known.get(id, [])}
 
-    def do_agents_bring_in(self, id, area, keys):
+    def do_agents_bring_in(self, id, area, keys, left):
         one = self.need_agent(id)
         self.need_area(area)
         saved, waiting, skipped = 0, 0, []
         for found in self.known.get(id, []):
+            found["left"] = found["left"] or found["key"] in left
             if found["key"] not in keys:
                 continue
             if found["problem"] or found["known"]:
                 skipped.append({"title": found["title"], "why": found["problem"] or "It was already here."})
                 continue
             is_odd = bool(found["reasons"])
+            place = found["area"] or area  # what belongs to a project stays there
             files = [{"path": path, "text": f"This is {path}."} for path in dict.fromkeys(found["files"])]
-            self.add(found["kind"], area, found["title"], found["preview"], agent(id, one["name"], who="import"), files=files, waiting=is_odd, reasons=found["reasons"])
-            found["known"] = True
+            self.add(found["kind"], place, found["title"], found["preview"], agent(id, one["name"], who="import"), files=files, waiting=is_odd, reasons=found["reasons"], source=found["source"])
+            found.update(known=True, left=False)
             saved += 1
             waiting += is_odd
+        one["reviewed"] = True
+        self.revision += 1
         return {"saved": saved, "waiting": waiting, "skipped": skipped}
 
     # ---- tasks ----
@@ -1363,10 +1420,11 @@ class Program:
     # ---- settings ----
 
     def do_settings_get(self):
-        return {**self.settings, "brain_folder": self.brain_folder, "data_folder": self.data_folder}
+        return {**self.settings, "sync": dict(self.settings["sync"]), "brain_folder": self.brain_folder, "data_folder": self.data_folder}
 
-    def do_settings_set(self, **changes):
+    def do_settings_set(self, sync=None, **changes):
         self.settings.update(changes)
+        self.settings["sync"].update(sync or {})
 
     def do_export(self, path):
         if not path.startswith("/") and path[1:3] != ":\\":

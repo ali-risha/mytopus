@@ -2,8 +2,8 @@
 //! their own. The formats are described on <https://agents.md> and <https://agentskills.io>.
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::shared::Shared;
+use super::super::skills::{Folder, Skills};
 use super::super::text::Text;
 use crate::Limits;
 
@@ -22,9 +22,7 @@ pub(super) static AGENT: Agent = Agent {
     }),
     skills: Some(Skills {
         folder: Folder::Shared,
-        also: &[],
-        deep: false,
-        built_in: None,
+        ..Skills::SIMPLE
     }),
     notes: &[
         "This is for agents that Mytopus does not know yet. It helps if the agent reads the folder \

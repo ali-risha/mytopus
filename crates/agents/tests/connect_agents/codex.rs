@@ -237,6 +237,7 @@ enabled = false
         r#"{"name":"docs","type":"http","url":"https://docs.example/mcp?key=${secret:docs/key}&lang=de","headers":{"Accept":"text/plain","Authorization":"Bearer ${secret:docs/DOCS_LOGIN}","X-Api-Key":{"secret":"docs/X-Api-Key"},"X-Team":{"secret":"docs/X-Team"}}}"#,
         "file agents/tester.toml",
         "file prompts/review.md",
+        "skill review: SKILL.md",
     ];
     check_found(computer, ID, &found);
 }

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::brain::Access;
 use crate::config::{FileProblem, Status};
 use crate::error::{Answer, ApiError};
-use crate::{Brain, Inner, hold};
+use crate::{Brain, Inner, hold, sync};
 
 /// How often to look for something to do.
 const TICK: Duration = Duration::from_secs(2);
@@ -31,6 +31,9 @@ const COPY_AT_MOST: Duration = Duration::from_secs(15 * 60);
 /// After a problem with the Git history.
 const HISTORY_PAUSE: Duration = Duration::from_secs(60);
 const CHATS_EVERY: Duration = Duration::from_secs(120);
+const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// Somebody may still be writing what was found, so look again before it counts.
+const SYNC_AGAIN: Duration = Duration::from_secs(4);
 /// Changes often come together, so wait a moment before passing them on.
 const SETTLE: Duration = Duration::from_millis(1500);
 /// If the program whose turn it is has not been seen for so long, somebody else goes on.
@@ -116,6 +119,9 @@ struct Worker {
     folder_at: Instant,
     copy_at: Instant,
     chats_at: Instant,
+    sync_at: Instant,
+    /// What was new in the files of the agents the last time.
+    found: sync::Found,
     failed: u32,
     /// Parts of the work in which Mytopus itself made a mistake: how often in a row, and when to
     /// try them again.
@@ -132,6 +138,7 @@ pub(crate) enum Part {
     Agents,
     Copy,
     Chats,
+    Sync,
 }
 
 impl Part {
@@ -144,6 +151,7 @@ impl Part {
             Self::Agents => "keeping your agents up to date",
             Self::Copy => "updating the encrypted copy",
             Self::Chats => "saving chats",
+            Self::Sync => "looking for what is new in your agents",
         }
     }
 }
@@ -167,6 +175,9 @@ pub(crate) fn once(app: &Arc<Inner>) {
     let mut worker = Worker::new(app.clone());
     worker.folder();
     worker.history();
+    // The first look only notes what is new, the second one brings it in.
+    worker.sync();
+    worker.sync();
     worker.agents();
     worker.chats();
     worker.copy();
@@ -194,6 +205,8 @@ impl Worker {
             copy_at: now,
             // The start of a program is busy enough.
             chats_at: now + Duration::from_secs(20),
+            sync_at: now + Duration::from_secs(5),
+            found: sync::Found::default(),
             failed: 0,
             broken: BTreeMap::new(),
         }
@@ -277,6 +290,9 @@ impl Worker {
         if now >= self.chats_at {
             self.careful(Part::Chats, Self::chats);
         }
+        if now >= self.sync_at {
+            self.careful(Part::Sync, Self::sync);
+        }
     }
 
     fn wake_file(&self) -> PathBuf {
@@ -327,7 +343,9 @@ impl Worker {
         let mut seen = std::mem::take(&mut self.seen);
         let last = &mut seen;
         let _ = self.with(|app, brain| {
-            let result = folder::sync_again(brain.store, &app.places.brain, last);
+            // Agents can write there, too. So the choice for what they learn counts here as well.
+            let ask = brain.config.asks_about_facts();
+            let result = folder::sync_again(brain.store, &app.places.brain, last, ask);
             let (problem, files) = match result {
                 Ok(None) => return Ok(()),
                 Ok(Some(report)) if report.busy => return Ok(()),
@@ -406,6 +424,20 @@ impl Worker {
                 self.copy_at = Instant::now() + pause.min(COPY_AT_MOST);
             }
         }
+    }
+
+    fn sync(&mut self) {
+        let start = Instant::now();
+        let mut found = std::mem::take(&mut self.found);
+        let last = &mut found;
+        let result = self.with(|app, brain| app.sync_agents(brain, last));
+        self.found = found;
+        let pause = match result {
+            Ok(sync::Next::Soon) => SYNC_AGAIN,
+            _ => SYNC_EVERY,
+        };
+        // An agent with very many files must not keep this computer busy all the time.
+        self.sync_at = Instant::now() + pause.max(start.elapsed() * 20);
     }
 
     fn chats(&mut self) {

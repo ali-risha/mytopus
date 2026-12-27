@@ -5,9 +5,10 @@
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
 use super::super::hooks::{Hook, Runner};
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills, Whose};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
 use crate::Limits;
@@ -58,10 +59,17 @@ pub(super) static AGENT: Agent = Agent {
     skills: Some(Skills {
         folder: Folder::Shared,
         also: &["skills"],
-        deep: false,
-        built_in: None,
+        // Those that were not installed from a list of plugins are in `_direct`.
+        added: &[("installed-plugins/*/*", Whose::Plugin)],
+        ..Skills::SIMPLE
     }),
     rules: &["instructions/**/*.instructions.md"],
     extras: &["agents/*.agent.md"],
+    project: Project {
+        instructions: &["AGENTS.md", ".github/copilot-instructions.md"],
+        rules: &[".github/instructions/**/*.instructions.md"],
+        skills: &[".github/skills", ".agents/skills"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };

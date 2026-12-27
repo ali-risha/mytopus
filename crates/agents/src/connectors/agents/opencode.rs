@@ -4,8 +4,9 @@
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
 use crate::Limits;
@@ -52,11 +53,17 @@ pub(super) static AGENT: Agent = Agent {
     skills: Some(Skills {
         folder: Folder::Shared,
         also: &["skills", "~/.claude/skills"],
-        deep: false,
-        built_in: None,
+        ..Skills::SIMPLE
     }),
     // Files in `plugins` run on their own, so they never move.
     extras: &["agents/**/*.md", "commands/**/*.md", "themes/*.json"],
+    commands: &["commands/**/*.md"],
     notes: &["OpenCode can't show your open tasks when a chat starts. You can ask it for them."],
+    project: Project {
+        instructions: &["AGENTS.md"],
+        skills: &[".opencode/skills", ".agents/skills"],
+        commands: &[".opencode/commands/**/*.md"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };

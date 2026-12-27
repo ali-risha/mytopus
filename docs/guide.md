@@ -239,12 +239,18 @@ You can come back at any time, change the ticks, and click **Make these changes*
 
 This works if your agent can use tools. The standard for that is called *MCP*, so look for this word in its settings.
 
-1. At the end of the page **Agents**, below **Use another agent**, type in its name and click **Get the text**.
+1. At the end of the page **Agents**, below **Use another agent**, type in its name and click **Add this agent**.
 2. Copy the text into the settings of the agent, where its tools are listed.
 3. Start the agent again.
 
 If your agent also reads the folder `.agents` in your personal folder, connect **Other agents** on the same page.
 Mytopus then puts your rules, facts and skills into this folder.
+
+**Does your agent keep its things in a folder of its own?** Then also choose this folder below **Its folder**, before you
+click **Add this agent**. The agent then gets a page like the others. Mytopus looks for skills, instructions and memory
+in this folder and in all folders in it, never outside of it, and shows you what it found before anything comes in. It
+leaves out files with logins. It can't know which files your agent reads, so it only writes into this folder if you
+tick that yourself.
 
 ### Disconnect an agent
 
@@ -270,8 +276,55 @@ that. The list shows the beginning of each entry, where its file is, and the nam
 take the tick away from everything that you don't know, for example a skill that you once got from somewhere, or open
 its files first.
 
-The files of the agent stay as they are. Some entries can't come in, for example because there is a password in them.
-Mytopus lists them with the reason. What is already in your memory does not come in twice.
+Some skills are not from you: they came with your account, for example from your company, or with a plugin. Mytopus
+says so and puts no tick there. Tick only what all your agents may know.
+
+The files of the agent stay as they are. Some entries can't come in, for example because there is a password in them, or
+because a skill needs other parts of its plugin. Mytopus lists them with the reason. What is already in your memory does
+not come in twice.
+
+### What comes in later
+
+After you have looked once, Mytopus keeps looking about every minute, as long as the app is open or one of your agents
+is running. It finds what is new in the files of your connected agents, and what has changed there.
+
+In the **Settings**, below **What comes in from your agents**, you choose for each kind of thing what happens then:
+
+- **By itself:** it counts at once, and your other agents get it. You can undo it on the first page.
+- **After my OK:** it [waits for you](#say-ok-to-new-things).
+- **Leave it alone:** Mytopus does not touch it. Your agents can't save such things themselves either.
+
+| Kind | At first |
+|---|---|
+| What they learned about you | By itself |
+| Your instructions, skills, ready-made commands, connections to tools, extras of one agent | After my OK |
+| Skills from your account and from plugins | After my OK |
+| Things in the folders of your areas | After my OK |
+
+With **Everything by itself**, nothing of all this waits any more. That is comfortable, but skills and connections can
+start programs, so think about it first. Two things always stay the same: what looks odd waits for your OK, and passwords
+don't come in.
+
+Good to know:
+
+- What you left out, refused or deleted does not come back by itself.
+- If you and an agent change the same thing, Mytopus puts both changes together. If that does not work, it asks you.
+- What an agent deletes in its own files stays in your memory.
+- If you delete the area in which an agent saves what it learns, nothing more comes in from it. Open its page and look at
+  what it knows once more.
+- If you don't let what they learned count **by itself**, facts that you change in the folder `Mytopus` wait for your OK
+  too. Mytopus can't know whether it was you or an agent.
+- Two agents can write down the same thing in different words, and two of your computers can bring in the same thing at
+  the same time. Then you have it twice. Delete one of them.
+- Things in the folder of an [area](#keep-things-apart-with-areas) only count in this area. That is also true for the
+  memory that Claude Code keeps for a folder.
+
+### What Mytopus can't bring along
+
+- **Logins,** for example to your mail or your calendar. Each agent needs its own, so sign in there once.
+- **What the maker of an agent keeps on its own servers,** for example the memory of GitHub Copilot, or the memory of a
+  chat app. No program on your computer can read it.
+- **Parts of a plugin that only work in one agent.** Its skills can often be used by the others.
 
 ## Talk to an agent about your memory
 

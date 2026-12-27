@@ -180,7 +180,7 @@ impl From<BrainError> for ApiError {
             }
             BrainError::ChangedAgain => Self::new(Code::Changed, message)
                 .hint("Open it to see all its versions and change it there."),
-            BrainError::Invalid(_) => Self::new(Code::Invalid, message),
+            BrainError::Invalid(_) | BrainError::NotHereYet => Self::new(Code::Invalid, message),
         }
     }
 }

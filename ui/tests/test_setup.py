@@ -113,7 +113,7 @@ def test_start_new(open_app):
     app.click("Bring in 2 entries")
 
     app.title("Your shared memory is ready")
-    assert app.asked("agents.bring_in") == {"id": "claude-code", "area": "personal", "keys": ["a", "c"]}
+    assert app.asked("agents.bring_in") == {"id": "claude-code", "area": "personal", "keys": ["a", "c"], "left": ["b", "f"]}
     app.sees("2 entries were brought in.", app.program.brain_folder)
     app.click("Open Mytopus")
     app.title("Everything is fine")
@@ -838,6 +838,54 @@ def test_something_odd_that_an_agent_knows(open_app):
     app.title("One thing waits for your OK")
 
 
+def test_bring_in_nothing_at_all(open_app):
+    """Every agent that was on the page is looked at then, also the ones without any tick."""
+    app = open_app("new")
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.title("What your agents already know")
+    app.click("Take away all ticks")
+    app.field("The website uses pnpm").uncheck()
+    app.click("Bring in nothing")
+    app.title("Your shared memory is ready")
+    app.sees("Nothing was brought in.", "From now on, Mytopus keeps looking for what is new.")
+    assert app.program.called("agents.bring_in") == [
+        {"id": "claude-code", "area": "personal", "keys": [], "left": ["a", "b", "c", "f"]},
+        {"id": "codex", "area": "personal", "keys": [], "left": ["e"]},
+    ]
+    app.click("Open Settings")
+    app.title("Settings")
+    app.has_focus("Settings")
+
+
+def test_agents_that_know_nothing_yet(open_app):
+    """There is nothing to choose, but from now on Mytopus may look for what is new."""
+
+    def prepare(app):
+        app.program.known = {}
+
+    app = open_app("new", prepare=prepare)
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.sees("There is nothing new here.")
+    app.click("Next")
+    app.title("Your shared memory is ready")
+    assert [request["id"] for request in app.program.called("agents.bring_in")] == ["claude-code", "codex"]
+
+
+def test_an_agent_that_could_not_be_looked_at(open_app):
+    """Nobody has seen what it knows, so nothing is decided about it."""
+    app = open_app("new")
+    app.expects("agents.look")
+    app.program.errors["agents.look"] = [Problem("agent_file", "A file of this agent can't be read.")]
+    to_agents(app)
+    app.click("Connect 2 agents")
+    app.sees("A file of this agent can't be read.")
+    app.button("Bring in", exact=False).click()
+    app.title("Your shared memory is ready")
+    assert len(app.program.called("agents.bring_in")) == 1
+
+
 def test_one_agent_does_not_give_away_what_it_knows(open_app):
     """What the others know is there already. The person can try again, and the last page counts everything."""
     app = open_app("new")
@@ -845,10 +893,10 @@ def test_one_agent_does_not_give_away_what_it_knows(open_app):
     bring_in = app.program.do_agents_bring_in
     failures = [Problem("agent_file", "A file of Codex can't be read.", "Close Codex, then try again.")]
 
-    def once(id, area, keys):
+    def once(id, area, keys, left):
         if id == "codex" and failures:
             raise failures.pop()
-        return bring_in(id, area, keys)
+        return bring_in(id, area, keys, left)
 
     app.program.do_agents_bring_in = once
     to_agents(app)
@@ -859,6 +907,8 @@ def test_one_agent_does_not_give_away_what_it_knows(open_app):
     app.click("Bring in one entry")
     app.title("Your shared memory is ready")
     app.sees("4 entries were brought in.")
+    # Claude Code was done after the first try.
+    assert [request["id"] for request in app.program.called("agents.bring_in")] == ["claude-code", "codex", "codex"]
 
 
 def test_a_computer_without_password_store(open_app):

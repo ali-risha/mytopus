@@ -11,14 +11,16 @@ use mytopus_core::names::check_rel_path;
 use serde_json::Value;
 
 use super::agent::Agent;
-use super::copies::{Folder, LARGEST_EXTRA, Skills};
+use super::commands::{as_skill, commands};
+use super::copies::LARGEST_EXTRA;
 use super::edit::{LARGEST_FILE, Node, Settings, Step, decode, markdown};
-use super::files::{self, below, hash};
-use super::folders::{matching, setting, skill_files, skill_folders, skill_name, split};
+use super::files::{self, hash};
+use super::folders::{matching, name_from, setting, skill_files, split};
 use super::logins::read_tool;
 use super::shared::Shared;
+use super::skills::is_one_of;
 use super::tools::{Tools, holds, is_mytopus};
-use crate::{Found, FoundItem, Machine, Record, Skill};
+use crate::{Found, FoundItem, Machine, Record, Skill, Source};
 
 const MOST_NOTES: usize = 5_000;
 /// Longest title, in characters.
@@ -35,18 +37,10 @@ pub(crate) struct Note {
 impl Note {
     /// `about` says in one line what it is. If it is empty, the first line of the text does.
     pub fn new(origin: &Path, about: &str, text: &str) -> Self {
-        let first_line = |text: &str| {
-            let signs = ['#', '-', '*', '>', '_', ' ', '\t'];
-            let lines = text
-                .lines()
-                .map(|line| line.replace(['`'], "").replace("**", ""));
-            let mut lines = lines.map(|line| line.trim_matches(signs).to_owned());
-            lines.find(|line| !line.is_empty())
-        };
         let about = first_line(about).or_else(|| first_line(text));
         let about = about.unwrap_or_default();
         let text = text.trim();
-        let title = shorten(&about);
+        let title = shorten(&about, LONGEST_TITLE);
         // What did not fit into the title must not get lost.
         let is_lost = title != about && first_line(text).as_ref() != Some(&about);
         Self {
@@ -60,12 +54,22 @@ impl Note {
     }
 }
 
-/// Cuts a long line after a whole word.
-fn shorten(line: &str) -> String {
-    if line.chars().count() <= LONGEST_TITLE {
+/// The first line that says something, without the signs of Markdown around it.
+pub(crate) fn first_line(text: &str) -> Option<String> {
+    let signs = ['#', '-', '*', '>', '_', ' ', '\t'];
+    let lines = text
+        .lines()
+        .map(|line| line.replace(['`'], "").replace("**", ""));
+    let mut lines = lines.map(|line| line.trim_matches(signs).to_owned());
+    lines.find(|line| !line.is_empty())
+}
+
+/// Cuts a long line after a whole word. `longest` is the number of characters.
+pub(crate) fn shorten(line: &str, longest: usize) -> String {
+    if line.chars().count() <= longest {
         return line.to_owned();
     }
-    let cut: String = line.chars().take(LONGEST_TITLE).collect();
+    let cut: String = line.chars().take(longest).collect();
     let words = cut
         .rsplit_once(' ')
         .map_or(cut.as_str(), |(words, _)| words);
@@ -83,7 +87,14 @@ pub(crate) fn sections(origin: &Path, text: &str) -> Vec<Note> {
     };
     let levels: Vec<usize> = text.lines().map(level_of).collect();
     let has_several = |level: &usize| levels.iter().filter(|other| *other == level).count() > 1;
-    let split_at = (1..=6).find(has_several).unwrap_or(0);
+    // A note under the only heading is the same note when others come below it later.
+    let only = || {
+        let mut filled = text.lines().zip(&levels);
+        let (_, level) = filled.find(|(line, _)| !line.trim().is_empty())?;
+        let has_text = filled.any(|(line, _)| !line.trim().is_empty());
+        has_text.then_some(*level)
+    };
+    let split_at = (1..=6).find(has_several).or_else(only).unwrap_or(0);
 
     let mut parts = vec![("", Vec::new())];
     for (line, level) in text.lines().zip(&levels) {
@@ -100,8 +111,43 @@ pub(crate) fn sections(origin: &Path, text: &str) -> Vec<Note> {
         .collect()
 }
 
+/// Reads files with memories: one for each memory, with settings at its top that say what it is
+/// about, or several under headings. A `MEMORY.md` can also be an index that names the others.
+pub(crate) fn remembered(files: &[PathBuf]) -> Vec<Note> {
+    let read = |path: &PathBuf| {
+        let Some(text) = text(path) else {
+            return Vec::new();
+        };
+        if path.file_name().is_some_and(|name| name == "MEMORY.md") {
+            let folder = path.parent().unwrap_or(path);
+            let names = files.iter().filter_map(|file| name_from(folder, file));
+            return sections(path, &without_index(&text, &names.collect()));
+        }
+        let (settings, rest) = split(&text);
+        let Some(settings) = settings else {
+            return sections(path, &text);
+        };
+        let name = || setting(&settings, "name").map(|name| name.replace(['-', '_'], " "));
+        let about = setting(&settings, "description").or_else(name);
+        vec![Note::new(path, &about.unwrap_or_default(), rest)]
+    };
+    files.iter().flat_map(read).collect()
+}
+
+/// Leaves out the lines that only point to one of the other files.
+fn without_index(text: &str, names: &BTreeSet<String>) -> String {
+    let points = |line: &str| {
+        let target = line
+            .split_once("](")
+            .and_then(|(_, rest)| rest.split_once(')'));
+        target.is_some_and(|(name, _)| names.contains(name.trim_start_matches("./")))
+    };
+    let lines: Vec<&str> = text.lines().filter(|line| !points(line)).collect();
+    lines.join("\n")
+}
+
 /// The content of a file, if it is a real one and not too large.
-fn content(path: &Path, largest: usize) -> Option<Vec<u8>> {
+pub(crate) fn content(path: &Path, largest: usize) -> Option<Vec<u8>> {
     let size = files::look(path).ok()??.len();
     if size > largest as u64 {
         return None;
@@ -115,7 +161,59 @@ pub(crate) fn text(path: &Path) -> Option<String> {
     decode(&data).ok().map(|(_, text)| text.to_owned())
 }
 
-pub(crate) fn find(agent: &'static Agent, machine: &Machine, last: &Record) -> Vec<Found> {
+/// The person's own text in a file with instructions, without the Mytopus part.
+pub(crate) fn instructions(path: &Path) -> Option<String> {
+    filled(&markdown::without(&text(path)?).ok()?)
+}
+
+/// The same for a rule in a file of its own, if it always counts.
+pub(crate) fn rule(path: &Path) -> Option<String> {
+    let text = text(path)?;
+    let (settings, rest) = split(&text);
+    if settings.is_some_and(|settings| !is_general(&settings)) {
+        return None;
+    }
+    filled(&markdown::without(rest).ok()?)
+}
+
+/// The SHA-256 of all files that Mytopus wrote.
+pub(crate) type Ours = BTreeMap<PathBuf, String>;
+
+fn is_ours(ours: &Ours, path: &Path, data: &[u8]) -> bool {
+    ours.get(path).is_some_and(|old| *old == hash(data))
+}
+
+/// Reads one skill. A part of it would look like all of it, so if a file can't be read, the whole
+/// skill is left out. So is one that Mytopus wrote.
+pub(crate) fn read_skill(folder: &Path, ours: &Ours) -> Option<Skill> {
+    let name = folder.file_name()?.to_str()?.to_owned();
+    let paths = skill_files(folder);
+    if paths.len() > MAX_FILES {
+        return None;
+    }
+    let mut files = BTreeMap::new();
+    let mut size = 0;
+    let mut all_ours = true;
+    for (file, path) in paths {
+        check_rel_path(&format!("{name}/{file}")).ok()?;
+        let data = content(&path, MAX_BLOB)?;
+        size += data.len();
+        if size > MAX_FILES_TOTAL {
+            return None;
+        }
+        all_ours &= is_ours(ours, &path, &data);
+        files.insert(file, data);
+    }
+    (!all_ours).then_some(Skill { name, files })
+}
+
+/// `folder` is the agent's settings folder.
+pub(crate) fn find(
+    agent: &'static Agent,
+    machine: &Machine,
+    folder: &Path,
+    last: &Record,
+) -> Vec<Found> {
     let mut ours = last.files.clone();
     if let Ok(shared) = Shared::open(machine) {
         ours.extend(shared.files());
@@ -124,7 +222,7 @@ pub(crate) fn find(agent: &'static Agent, machine: &Machine, last: &Record) -> V
         agent,
         machine,
         last,
-        folder: (agent.folder)(machine),
+        folder: folder.to_owned(),
         ours,
         found: Vec::new(),
     };
@@ -134,6 +232,7 @@ pub(crate) fn find(agent: &'static Agent, machine: &Machine, last: &Record) -> V
     search.skills();
     search.tools();
     search.extras();
+    search.commands();
     search.found
 }
 
@@ -142,8 +241,7 @@ struct Search<'a> {
     machine: &'a Machine,
     last: &'a Record,
     folder: PathBuf,
-    /// The SHA-256 of all files that Mytopus wrote.
-    ours: BTreeMap<PathBuf, String>,
+    ours: Ours,
     found: Vec<Found>,
 }
 
@@ -151,12 +249,13 @@ impl Search<'_> {
     fn push(&mut self, origin: &Path, what: FoundItem) {
         self.found.push(Found {
             origin: origin.to_owned(),
+            from: Source::Own,
             what,
         });
     }
 
     fn is_ours(&self, path: &Path, data: &[u8]) -> bool {
-        self.ours.get(path).is_some_and(|old| *old == hash(data))
+        is_ours(&self.ours, path, data)
     }
 
     /// All files that fit the patterns, under names that work on every computer.
@@ -175,10 +274,16 @@ impl Search<'_> {
         };
         let names = table.files.iter();
         let mut paths: Vec<PathBuf> = names.map(|name| self.folder.join(name)).collect();
-        paths.extend((table.others)(self.machine));
+        paths.extend((table.others)(self.machine, &self.folder));
         for path in paths {
-            let own = text(&path).and_then(|text| markdown::without(&text).ok());
-            if let Some(text) = own.as_deref().and_then(filled) {
+            // The form of GitHub Copilot, with settings that say for which files it counts.
+            let is_rule = path.to_string_lossy().ends_with(".instructions.md");
+            let text = if is_rule {
+                rule(&path)
+            } else {
+                instructions(&path)
+            };
+            if let Some(text) = text {
                 self.push(&path, FoundItem::Instructions { text });
             }
         }
@@ -216,66 +321,25 @@ impl Search<'_> {
         }
     }
 
-    /// The skills in the agent's own folder and in the shared one. Those in the folder of another
-    /// agent are found there.
+    /// The skills in the folders of the agent and in the shared one, those of the account and those
+    /// of plugins. Those in the folder of another agent are found there.
     fn skills(&mut self) {
         let Some(table) = &self.agent.skills else {
             return;
         };
-        let mut folders = vec![table.folder(self.machine, &self.folder)];
-        folders.extend(table.others(self.machine, &self.folder));
-        let is_shared = |folder: &Path| {
-            table.folder == Folder::Shared && folder.starts_with(Shared::root(self.machine))
-        };
-        folders.retain(|folder| folder.starts_with(&self.folder) || is_shared(folder));
-        let built_in = self.built_in(table);
-        let mut paths: Vec<PathBuf> = Vec::new();
-        for folder in folders {
-            for path in skill_folders(&folder, table.deep, false) {
-                let folder_name = || Some(path.file_name()?.to_str()?.to_owned());
-                let name = skill_name(&path).or_else(folder_name);
-                if !paths.contains(&path) && !name.is_some_and(|name| built_in.contains(&name)) {
-                    paths.push(path);
-                }
+        let built_in = table.built_in(&self.folder);
+        for (path, from) in table.all(self.machine, &self.folder, false) {
+            if from == Source::Own && is_one_of(&path, &built_in) {
+                continue;
+            }
+            if let Some(skill) = read_skill(&path, &self.ours) {
+                self.found.push(Found {
+                    origin: path,
+                    from,
+                    what: FoundItem::Skill(skill),
+                });
             }
         }
-        for path in paths {
-            if let Some(skill) = self.skill(&path) {
-                self.push(&path, FoundItem::Skill(skill));
-            }
-        }
-    }
-
-    /// The names of the skills that came with the agent.
-    fn built_in(&self, table: &Skills) -> BTreeSet<String> {
-        let list = table.built_in.map(|name| below(&self.folder, name));
-        let list = list.and_then(|path| text(&path)).unwrap_or_default();
-        let names = list.lines().filter_map(|line| line.split_once(':'));
-        names.map(|(name, _)| name.trim().to_owned()).collect()
-    }
-
-    /// Reads one skill. A part of it would look like all of it, so if a file can't be read, the
-    /// whole skill is left out.
-    fn skill(&self, folder: &Path) -> Option<Skill> {
-        let name = folder.file_name()?.to_str()?.to_owned();
-        let paths = skill_files(folder);
-        if paths.len() > MAX_FILES {
-            return None;
-        }
-        let mut files = BTreeMap::new();
-        let mut size = 0;
-        let mut is_ours = true;
-        for (file, path) in paths {
-            check_rel_path(&format!("{name}/{file}")).ok()?;
-            let data = content(&path, MAX_BLOB)?;
-            size += data.len();
-            if size > MAX_FILES_TOTAL {
-                return None;
-            }
-            is_ours &= self.is_ours(&path, &data);
-            files.insert(file, data);
-        }
-        (!is_ours).then_some(Skill { name, files })
     }
 
     fn tools(&mut self) {
@@ -319,6 +383,22 @@ impl Search<'_> {
                 && !self.is_ours(&path, &data)
             {
                 self.push(&path, FoundItem::File { name, data });
+            }
+        }
+    }
+
+    /// Commands, as skills that other agents understand.
+    fn commands(&mut self) {
+        for (path, name) in commands(&self.folder, self.agent.commands) {
+            if let Some(data) = content(&path, LARGEST_EXTRA)
+                && !self.is_ours(&path, &data)
+                && let Some(skill) = as_skill(&name, &data)
+            {
+                self.found.push(Found {
+                    origin: path,
+                    from: Source::Command,
+                    what: FoundItem::Skill(skill),
+                });
             }
         }
     }
@@ -412,7 +492,10 @@ mod tests {
             split("# A\n1\n# B\n## C\n2"),
             own(&[("A", "1"), ("B", "## C\n2")])
         );
-        assert_eq!(split("# A\nx\n## B\ny"), own(&[("A", "# A\nx\n## B\ny")]));
+        assert_eq!(split("# A\nx\n## B\ny"), own(&[("A", "x\n## B\ny")]));
+        assert_eq!(split("# A\nx"), own(&[("A", "x")]));
+        assert_eq!(split("# A\n"), own(&[("A", "# A")]));
+        assert_eq!(split("x\n# A\ny"), own(&[("x", "x\n# A\ny")]));
         assert_eq!(split("just text"), own(&[("just text", "just text")]));
         assert_eq!(split("\n \n"), own(&[]));
     }

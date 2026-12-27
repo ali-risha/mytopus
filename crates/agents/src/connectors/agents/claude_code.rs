@@ -1,20 +1,20 @@
 //! Claude Code. Documentation: <https://code.claude.com/docs/en/claude-directory>, and the pages
 //! `mcp`, `hooks`, `memory`, `skills` and `settings` next to it.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::{Format, Settings, Step, What};
-use super::super::find::{Note, sections, text};
-use super::super::folders::{inside, matching, setting, split};
+use super::super::find::{Note, remembered, text};
+use super::super::folders::{folders_like, inside, matching, skill_folders};
 use super::super::hooks::{Hook, Runner};
+use super::super::project::Project;
+use super::super::skills::{Place, Skills, Whose, of_installed_plugins};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
-use crate::{Limits, Machine};
+use crate::{Limits, Machine, Source};
 
 pub(super) static AGENT: Agent = Agent {
     id: "claude-code",
@@ -53,10 +53,10 @@ pub(super) static AGENT: Agent = Agent {
         output: start_note,
     }),
     skills: Some(Skills {
-        folder: Folder::Own("skills"),
-        also: &[],
-        deep: false,
-        built_in: None,
+        // Those that the person switched on at claude.ai.
+        added: &[("skills/synced", Whose::Account)],
+        more: plugins,
+        ..Skills::SIMPLE
     }),
     rules: &["rules/**/*.md"],
     extras: &[
@@ -68,7 +68,14 @@ pub(super) static AGENT: Agent = Agent {
         "themes/*.json",
         "keybindings.json",
     ],
+    commands: &["commands/**/*.md"],
     memories,
+    project: Project {
+        instructions: &["CLAUDE.md", ".claude/CLAUDE.md"],
+        rules: &[".claude/rules/**/*.md"],
+        skills: &[".claude/skills"],
+        commands: &[".claude/commands/**/*.md"],
+    },
     ..Agent::EMPTY
 };
 
@@ -114,34 +121,26 @@ fn chosen_place(folder: &Path, machine: &Machine) -> Option<PathBuf> {
 
 /// One folder with memories: a file for each, and an index that names them all.
 fn notes(place: &Path) -> Vec<Note> {
-    let files = matching(place, "**/*.md");
-    let names: BTreeSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-    let read = |(name, path): &(String, PathBuf)| {
-        let Some(text) = text(path) else {
-            return Vec::new();
-        };
-        if name == "MEMORY.md" {
-            return sections(path, &without_index(&text, &names));
-        }
-        let (settings, rest) = split(&text);
-        let Some(settings) = settings else {
-            return sections(path, &text);
-        };
-        let name = || setting(&settings, "name").map(|name| name.replace(['-', '_'], " "));
-        let about = setting(&settings, "description").or_else(name);
-        vec![Note::new(path, &about.unwrap_or_default(), rest)]
-    };
-    files.iter().flat_map(read).collect()
+    let files = matching(place, "**/*.md").into_iter();
+    remembered(&files.map(|(_, path)| path).collect::<Vec<_>>())
 }
 
-/// Leaves out the lines that only point to one of the other files.
-fn without_index(text: &str, names: &BTreeSet<&str>) -> String {
-    let points = |line: &str| {
-        let target = line
-            .split_once("](")
-            .and_then(|(_, rest)| rest.split_once(')'));
-        target.is_some_and(|(name, _)| names.contains(name.trim_start_matches("./")))
+/// The skills of plugins. The documentation calls the variable a folder for the cache, but it moves
+/// all of `plugins`.
+fn plugins(machine: &Machine, folder: &Path) -> Vec<Place> {
+    let moved = machine
+        .var("CLAUDE_CODE_PLUGIN_CACHE_DIR")
+        .map(PathBuf::from);
+    let folder = match moved.filter(|folder| folder.is_absolute()) {
+        Some(moved) => moved,
+        None => match folders_like(folder, "plugins").pop() {
+            Some(folder) => folder,
+            None => return Vec::new(),
+        },
     };
-    let lines: Vec<&str> = text.lines().filter(|line| !points(line)).collect();
-    lines.join("\n")
+    // Plugins that came with the account.
+    let synced = skill_folders(&folder.join("synced"), true, false).into_iter();
+    let mut skills: Vec<Place> = synced.map(|path| (path, Source::Account)).collect();
+    skills.extend(of_installed_plugins(&folder));
+    skills
 }

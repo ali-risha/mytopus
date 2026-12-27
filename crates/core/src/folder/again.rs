@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{FolderError, MAX_DEPTH, MAX_SCAN, Report, Stat, TIME_IS_VAGUE_MS, stat_of, sync};
+use super::{FolderError, MAX_DEPTH, MAX_SCAN, Report, Stat, TIME_IS_VAGUE_MS, stat_of, sync_with};
 use crate::ids::DeviceId;
 use crate::store::{Store, now_ms};
 
@@ -34,11 +34,13 @@ impl Settled {
     }
 }
 
-/// Like [`sync`], but `None` if nothing has changed since the last time.
+/// Like [`sync`](super::sync), but `None` if nothing has changed since the last time. `ask` lets
+/// everything wait for the person, also what would count at once otherwise.
 pub fn sync_again(
     store: &mut Store,
     dir: &Path,
     last: &mut Last,
+    ask: bool,
 ) -> Result<Option<Report>, FolderError> {
     // This comes first. A file that is changed while we work looks new the next time.
     let now = now_ms();
@@ -51,7 +53,7 @@ pub fn sync_again(
         }
     }
     last.0 = None;
-    let report = sync(store, dir)?;
+    let report = sync_with(store, dir, ask)?;
     // A file could change again within its last moment without looking different.
     let is_vague = |stat: &Stat| (now - stat.time / 1_000_000).abs() <= TIME_IS_VAGUE_MS;
     let is_quiet = !report.busy && !report.unfinished && report.taken == 0 && report.written == 0;

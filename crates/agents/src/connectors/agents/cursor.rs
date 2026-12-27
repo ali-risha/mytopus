@@ -1,17 +1,19 @@
-//! Cursor. Documentation: <https://cursor.com/docs>, pages `mcp`, `hooks`, `skills` and
-//! `subagents`.
+//! The app Grok Build, which was called Cursor until the end of November 2026. It still uses the
+//! folders of Cursor. Documentation: <https://cursor.com/docs>, pages `mcp`, `hooks`, `skills` and
+//! `subagents`. The program for the terminal is another agent, see `grok.rs`.
 
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
 use super::super::hooks::{Hook, Runner};
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills};
 use super::super::tools::{Listing, Tools, Which};
 
 pub(super) static AGENT: Agent = Agent {
     id: "cursor",
-    name: "Cursor",
+    name: "Grok Build (Cursor)",
     folder: |machine| machine.home.join(".cursor"),
     signs: |machine| vec![machine.app_config().join("Cursor")],
     tools: Some(Tools {
@@ -37,13 +39,18 @@ pub(super) static AGENT: Agent = Agent {
     skills: Some(Skills {
         folder: Folder::Shared,
         also: &["skills", "~/.claude/skills", "~/.codex/skills"],
-        deep: false,
-        built_in: None,
+        ..Skills::SIMPLE
     }),
     extras: &["agents/*.md"],
     notes: &[
-        "Cursor keeps your personal rules inside the app, so Mytopus can't add your instructions \
-         there. Cursor can look them up with the Mytopus tools.",
+        "Grok Build keeps your personal rules inside the app, so Mytopus can't add your \
+         instructions there. It can look them up with the Mytopus tools.",
     ],
+    project: Project {
+        instructions: &["AGENTS.md"],
+        rules: &[".cursor/rules/**/*.mdc"],
+        skills: &[".cursor/skills", ".agents/skills"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };

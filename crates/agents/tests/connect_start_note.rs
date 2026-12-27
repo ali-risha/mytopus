@@ -117,11 +117,8 @@ fn entry_for(agent: &dyn Connector, home: &Path, program: &Path) -> Option<Map<S
     };
     let wanted = Wanted {
         program: program.to_owned(),
-        text: String::new(),
-        skills: Vec::new(),
-        tools: Vec::new(),
         hooks: true,
-        files: BTreeMap::new(),
+        ..Wanted::default()
     };
     let plan = agent.plan(&machine, &wanted, &Record::default()).unwrap();
     let files = plan.changes.iter().filter_map(|change| {

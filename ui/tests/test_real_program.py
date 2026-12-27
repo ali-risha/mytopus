@@ -159,8 +159,10 @@ def test_everyday_things(start):
     desk.ask("tasks.set", id=task, state="done")
     assert desk.ask("tasks.list", area="personal")["tasks"][0]["state"] == "done"
 
-    other = desk.ask("agents.other", name="Kitchen helper")
+    other = desk.ask("agents.other", name="Kitchen helper", folder=None)
     assert "mcpServers" in other["text"]
+    assert desk.ask("agents.text", id=other["id"]) == other
+    assert desk.refused("agents.text", id="codex") == "not_found"
     assert desk.ask("agents.list")["agents"][-1]["name"] == "Kitchen helper"
     desk.ask("agents.forget", id=other["id"])
     login = {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": {"secret": "shop/AUTH"}}}
@@ -353,7 +355,12 @@ def test_agents(start):
     found = desk.ask("agents.look", id="claude-code")["found"]
     assert {(f["kind"], f["known"]) for f in found} == {("instruction", False), ("skill", False), ("tool", False)}
     assert login not in json.dumps(found)
-    answer = desk.ask("agents.bring_in", id="claude-code", area="personal", keys=[f["key"] for f in found])
+    assert not any(f["left"] for f in found)
+    keys = [f["key"] for f in found]
+    assert desk.ask("agents.bring_in", id="claude-code", area="personal", keys=[], left=keys) == {"saved": 0, "waiting": 0, "skipped": []}
+    assert all(f["left"] and not f["known"] for f in desk.ask("agents.look", id="claude-code")["found"])
+    # The person can still change their mind.
+    answer = desk.ask("agents.bring_in", id="claude-code", area="personal", keys=keys, left=[])
     assert answer == {"saved": 3, "waiting": 0, "skipped": []}
     assert all(f["known"] for f in desk.ask("agents.look", id="claude-code")["found"])
     assert desk.ask("secrets.list")["secrets"] == [{"name": "files/FILES_KEY", "tools": ["files"], "saved": False}]

@@ -106,7 +106,7 @@ def lines(new, same=()):
     return [{"t": " ", "s": s} for s in same] + [{"t": "+", "s": s} for s in new]
 
 
-def an_agent(names, folder, connected=True, installed=True, last_used=None, notes=(), left_out=(), outdated=False, problem=None):
+def an_agent(names, folder, connected=True, installed=True, last_used=None, notes=(), left_out=(), outdated=False, problem=None, reviewed=None):
     """`notes` are true for every person. `left_out` says what this person's memory has that the agent can't get."""
     agent_id, name = names
     home = f"C:\\Users\\sam\\{folder}"
@@ -115,6 +115,8 @@ def an_agent(names, folder, connected=True, installed=True, last_used=None, note
         "name": name,
         "installed": installed,
         "connected": connected,
+        "reviewed": connected if reviewed is None else reviewed,
+        "folder": None,
         "options": options() if connected else None,
         "last_used": last_used,
         "outdated": outdated,
@@ -171,9 +173,38 @@ def general():
     return one
 
 
-def found(key, kind, title, preview, path, known=False, problem=None, reasons=(), files=()):
-    """Something that an agent already knows."""
-    return {"key": key, "kind": kind, "title": title, "preview": preview, "path": path, "known": known, "problem": problem, "reasons": list(reasons), "files": list(files)}
+def source(kind, name=None):
+    """Where an agent has something from: account, plugin, command or project."""
+    return {"kind": kind, "name": name}
+
+
+def found(key, kind, title, preview, path, known=False, problem=None, reasons=(), files=(), source=None, area=None, left=False):
+    """Something that an agent already knows. `area` is only there for something from a project. `left`: the person did not want it."""
+    return {
+        "key": key,
+        "kind": kind,
+        "title": title,
+        "preview": preview,
+        "path": path,
+        "known": known,
+        "problem": problem,
+        "reasons": list(reasons),
+        "files": list(files),
+        "source": source,
+        "area": area,
+        "left": left,
+    }
+
+
+def from_everywhere(home):
+    """Something from each source, as an agent has it after some weeks of use."""
+    return [
+        found("own", "fact", "Holidays in August", "The bakery is closed for two weeks in August.", f"{home}\\notes.md"),
+        found("command", "skill", "Tidy up", "Sort the files in this folder and say what was moved.", f"{home}\\commands\\tidy-up.md", source=source("command")),
+        found("project", "instruction", "Prices with two digits", "Write 2.50 and not 2.5.", "C:\\Users\\sam\\code\\bakery\\RULES.md", source=source("project", "bakery"), area="projects/bakery"),
+        found("account", "skill", "Travel costs", "How the company wants to have the bills of a journey.", f"{home}\\account\\travel-costs", source=source("account")),
+        found("plugin", "skill", "Draw a chart", "Makes a picture from a table.", f"{home}\\plugins\\charts\\draw", source=source("plugin", "Charts")),
+    ]
 
 
 def odd_skill(key, home):
@@ -408,6 +439,7 @@ def hostile():
             "notes": [f"{title} {SCRIPT}"],
             "left_out": [f"{title} was left out: {PICTURE}"],
             "problem": {"code": "agent_file", "message": f"{PICTURE} is not as expected.", "hint": SCRIPT} if n % 4 == 1 else None,
+            "reviewed": n % 4 != 0,
         }
         for n, title in enumerate(TITLES)
     ]
@@ -417,12 +449,19 @@ def hostile():
         one["changes"][0]["lines"] = [{"t": "+", "s": title} for title in TITLES]
         one["changes"][2]["lines"] = [{"t": "+", "s": f"Line {n}"} for n in range(3000)]
     program.agents += [program.new_other(f"other-{n}", title, last_used=None if n % 2 else ago(n * DAY)) for n, title in enumerate(TITLES)]
+    program.agents += [program.new_custom(f"custom-{n}", title, f"C:\\{title}", connected=n % 2 == 0) for n, title in enumerate(TITLES)]
     program.secrets = [{"name": title, "tools": TITLES[: n % 4], "value": None if n % 2 else SCRIPT} for n, title in enumerate(TITLES)]
     program.known = {
         "agent-0": [
             found(f"k{n}", "skill", title, title, f"C:\\{title}", problem=PICTURE if n % 6 == 5 else None, reasons=[title, PICTURE] if n % 2 else [], files=TITLES[: n % 4] + TITLES * (n % 5 == 4))
             for n, title in enumerate(TITLES)
-        ]
+        ],
+        # The names of plugins and folders are hostile too.
+        "agent-2": [
+            found(f"{kind}{n}", "skill", f"{kind} {n}", title, f"C:\\{title}", reasons=[title] if n % 5 == 4 else [], source=source(kind, title), area="personal" if kind == "project" else None, left=n % 3 == 2)
+            for kind in ("plugin", "project")
+            for n, title in enumerate(TITLES)
+        ],
     }
     program.areas += [
         program.new_area(f"projects/{n}/{title[:40]}", title, all_agents=n % 2 == 0, agents=[f"agent-{n}"], chats="full", folders=[f"C:\\{title}"] * 3)
@@ -443,7 +482,7 @@ def hostile():
         program.put(many, who[n % len(who)], ago(10 * MINUTE), text=f"# Skill, version {n}", logged=False)
 
     for n, title in enumerate(TITLES):
-        program.add((*kinds, "area")[n % 7], places[n], title, "\n".join(TITLES), who[n], ago(n * MINUTE), waiting=True, reasons=[title, PICTURE])
+        program.add((*kinds, "area")[n % 7], places[n], title, "\n".join(TITLES), who[n], ago(n * MINUTE), waiting=True, reasons=[title, PICTURE], source=source(("plugin", "project")[n % 2], title))
     program.add("instruction", "personal", "Far down", FAR_DOWN, who[0], ago(0), waiting=True, reasons=["An agent wants to add a rule."])
     program.add("skill", "personal", "Very long proposal", "# Start\n" + TEN_THOUSAND_LINES, who[0], ago(1), waiting=True, reasons=["An agent wants to add a skill."], files=[{"path": "run.py", "text": SCRIPT}])
     for n in range(3):

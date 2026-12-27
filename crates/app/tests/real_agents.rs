@@ -43,7 +43,7 @@ const CLAUDE_APP: &str = if cfg!(windows) {
     ".config/Claude/claude_desktop_config.json"
 };
 
-fn agents() -> [Files; 10] {
+fn agents() -> [Files; 11] {
     [
         Files {
             id: "claude-code",
@@ -74,6 +74,16 @@ fn agents() -> [Files; 10] {
                 "{\n  // mine\n  \"mcpServers\": {\"own-tool\": {\"command\": \"own-program\"}},\n}\n",
             )),
             skill: Some(".cursor/skills/own"),
+        },
+        Files {
+            id: "grok",
+            // Mytopus has a file of its own there.
+            text: None,
+            settings: Some((
+                ".grok/config.toml",
+                "# My settings\n[mcp_servers.own-tool]\ncommand = \"own-program\"\n",
+            )),
+            skill: Some(".grok/skills/own"),
         },
         Files {
             id: "copilot",

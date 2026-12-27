@@ -565,7 +565,7 @@ fn looks_closely_only_after_a_change() {
     let mut last = folder::Last::default();
     let mut look = |brain: &mut Brain| {
         let Brain { store, dir, .. } = brain;
-        folder::sync_again(store, dir, &mut last).unwrap()
+        folder::sync_again(store, dir, &mut last, false).unwrap()
     };
     let make_old = |brain: &Brain| {
         for path in brain

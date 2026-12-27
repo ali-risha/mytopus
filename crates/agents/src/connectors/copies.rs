@@ -8,13 +8,15 @@ use mytopus_core::guard::clean;
 use mytopus_core::names::{check_rel_path, file_key, same_file_name};
 use mytopus_core::screen::screen;
 
+use super::commands::{self, as_skill, command_name};
 use super::draft::{Draft, shown};
 use super::edit::decode;
 use super::files::{self, below, hash};
-use super::folders::{fits, name_from, name_in, skill_folders, skill_name};
+use super::folders::{fits, name_from, name_in, skill_name};
 use super::shared::Shared;
+use super::skills::{Folder, Skills, is_one_of};
 use super::tools;
-use crate::{AgentError, Machine, Skill, Wanted};
+use crate::{AgentError, Skill, Source, Wanted};
 
 /// Larger customizations are left out.
 pub(crate) const LARGEST_EXTRA: usize = 1024 * 1024;
@@ -23,51 +25,12 @@ type Files = BTreeMap<String, Vec<u8>>;
 /// SHA-256 by file name.
 type Hashes = BTreeMap<String, String>;
 
-/// Where an agent takes skills from.
-pub(crate) struct Skills {
-    /// Where ours go.
-    pub folder: Folder,
-    /// More folders that the agent reads. In its own folder, or in the home folder if they start
-    /// with `~/`.
-    pub also: &'static [&'static str],
-    /// The agent finds skills at any depth, not only directly in these folders.
-    pub deep: bool,
-    /// A list of skills that came with the agent, inside of its folder: one `name:...` per line.
-    pub built_in: Option<&'static str>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Folder {
-    /// In the agent's own folder.
-    Own(&'static str),
-    /// `~/.agents/skills`, which many agents read.
-    Shared,
-}
-
-impl Skills {
-    /// The folder that our copies go to.
-    pub fn folder(&self, machine: &Machine, agent_folder: &Path) -> PathBuf {
-        match self.folder {
-            Folder::Own(name) => below(agent_folder, name),
-            Folder::Shared => Shared::root(machine).join("skills"),
-        }
-    }
-
-    /// The other folders that the agent reads.
-    pub fn others(&self, machine: &Machine, agent_folder: &Path) -> Vec<PathBuf> {
-        let path = |name: &&str| match name.strip_prefix("~/") {
-            Some(name) => below(&machine.home, name),
-            None => below(agent_folder, name),
-        };
-        self.also.iter().map(path).collect()
-    }
-}
-
 /// Copies what is wanted, brings older copies up to date, and removes those not wanted any more.
 pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), AgentError> {
-    plan_skills(draft, wanted.map_or(&[], |wanted| &wanted.skills))?;
-    let nothing = Files::new();
-    plan_extras(draft, wanted.map_or(&nothing, |wanted| &wanted.files))
+    let nothing = Wanted::default();
+    let wanted = wanted.unwrap_or(&nothing);
+    plan_skills(draft, wanted)?;
+    plan_extras(draft, wanted)
 }
 
 /// Files that belong together: a skill, or a single customization.
@@ -165,6 +128,88 @@ fn settle(draft: &mut Draft, group: &Group) -> Result<Outcome, AgentError> {
     Ok(Outcome::Ours(hashes.collect()))
 }
 
+/// Something that belongs to the person and that the brain knows, too.
+struct Original<'a> {
+    /// For the person, such as `your skill "tea"`.
+    title: String,
+    /// The names of the files start here.
+    base: &'a Path,
+    wanted: &'a Files,
+    /// The content that the brain has as an earlier version.
+    settled: Hashes,
+    /// Folders of other skills. What is in them belongs to those.
+    others: &'a [PathBuf],
+}
+
+/// Brings an original up to date, if nothing gets lost by that: every file that changes or goes away
+/// must be one that the brain has as an earlier version. Otherwise nothing changes at all. The
+/// original still belongs to the person, so it is in no record, and it stays after disconnecting.
+///
+/// Returns whether it was an earlier version, so that it is up to date now.
+fn update_original(draft: &mut Draft, original: &Original) -> Result<bool, AgentError> {
+    let Original {
+        base,
+        wanted,
+        settled,
+        ..
+    } = original;
+    let shared = Shared::root(draft.machine);
+    let Some(place) = [&draft.folder, &shared]
+        .into_iter()
+        .find(|place| base.starts_with(place))
+    else {
+        return Ok(false);
+    };
+    let mut changes = Vec::new();
+    let mut is_known = false;
+    let names: BTreeSet<&String> = wanted.keys().chain(settled.keys()).collect();
+    for name in names {
+        let path = below(base, name);
+        if has_link(&path, place) {
+            return Ok(false);
+        }
+        let now = match draft.read(&path) {
+            Ok(now) => now,
+            Err(AgentError::Link(_) | AgentError::Unknown { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let new = wanted.get(name);
+        let old = settled.get(name);
+        let is_settled = now.as_ref().is_some_and(|now| old == Some(&hash(now)));
+        is_known |= is_settled;
+        match (&now, new) {
+            (Some(now), Some(new)) if says_the_same(now, new) => continue,
+            (Some(_), _) if !is_settled => return Ok(false),
+            // The person deleted it, and the brain does not know that yet.
+            (None, Some(_)) if old.is_some() => return Ok(false),
+            // Windows and Mac see one file here.
+            (Some(_), None) if wanted.keys().any(|other| same_file_name(other, name)) => {
+                return Ok(false);
+            }
+            (None, None) => continue,
+            _ => {}
+        }
+        let is_in = |folder: &PathBuf| folder != base && path.starts_with(folder);
+        if original.others.iter().any(is_in) {
+            return Ok(false);
+        }
+        changes.push((path, now, new.cloned()));
+    }
+    if is_known {
+        let why = format!("Updates {} in {}", original.title, draft.agent.name);
+        for (path, before, after) in changes {
+            draft.change(&path, before, after, why.clone());
+        }
+    }
+    Ok(is_known)
+}
+
+/// Whether there is a link on the way to a file, wherever it leads. The file may be missing.
+fn has_link(path: &Path, place: &Path) -> bool {
+    let mut parts = path.ancestors().take_while(|part| *part != place);
+    parts.any(|part| files::look(part).is_ok_and(|there| there.is_some_and(|it| it.is_symlink())))
+}
+
 /// Whether two files say the same. The brain keeps texts in one form, but a file of the person can
 /// have the line ends of Windows, a mark at its start, empty lines at its end, or invisible
 /// characters that came along when somebody copied a text. If they seem to be hidden on purpose,
@@ -214,9 +259,9 @@ fn remember(draft: &mut Draft, group: &Group, outcome: &Outcome) {
     }
 }
 
-/// The files from the last record in a folder, by their names from there on.
-fn recorded(draft: &Draft, folder: &Path) -> Hashes {
-    let inside = draft.last.files.iter().filter_map(|(path, hash)| {
+/// The files from a list that are in a folder, by their names from there on.
+fn within(files: &BTreeMap<PathBuf, String>, folder: &Path) -> Hashes {
+    let inside = files.iter().filter_map(|(path, hash)| {
         let name = name_from(folder, path)?;
         check_rel_path(&name).ok()?;
         Some((name, hash.clone()))
@@ -224,7 +269,7 @@ fn recorded(draft: &Draft, folder: &Path) -> Hashes {
     inside.collect()
 }
 
-fn plan_skills(draft: &mut Draft, wanted: &[Skill]) -> Result<(), AgentError> {
+fn plan_skills(draft: &mut Draft, wanted: &Wanted) -> Result<(), AgentError> {
     let agent = draft.agent;
     let Some(table) = &agent.skills else {
         return Ok(());
@@ -237,14 +282,14 @@ fn plan_skills(draft: &mut Draft, wanted: &[Skill]) -> Result<(), AgentError> {
     }
     // What this agent got from us, by the name of the skill.
     let mut written: BTreeMap<String, Hashes> = BTreeMap::new();
-    for (name, hash) in recorded(draft, &folder) {
+    for (name, hash) in within(&draft.last.files, &folder) {
         if let Some((skill, file)) = name.split_once('/') {
             let files = written.entry(skill.to_owned()).or_default();
             files.insert(file.to_owned(), hash);
         }
     }
     if draft.leads_out(&folder.join(tools::OWN)) {
-        if !wanted.is_empty() || !written.is_empty() {
+        if !wanted.skills.is_empty() || !written.is_empty() {
             draft.note(format!(
                 "The skill folder {} is a link to another place. Mytopus does not write through \
                  links, so it did not change any skills there.",
@@ -253,7 +298,12 @@ fn plan_skills(draft: &mut Draft, wanted: &[Skill]) -> Result<(), AgentError> {
         }
         return Ok(());
     }
-    let goals = goals(draft, table, &folder, wanted, &written);
+    let goals = if wanted.skills.is_empty() {
+        BTreeMap::new()
+    } else {
+        let twins = twins(draft, table, &folder, &wanted.files, &written);
+        goals(draft, &twins, &folder, wanted)?
+    };
     let mut names: BTreeSet<String> = written.keys().cloned().collect();
     names.extend(goals.keys().map(|&name| name.to_owned()));
     if let Some(shared) = &draft.shared {
@@ -310,37 +360,134 @@ fn plan_skills(draft: &mut Draft, wanted: &[Skill]) -> Result<(), AgentError> {
     Ok(())
 }
 
-/// The skills that should be there, by name. Tells the person about those that can't be.
-fn goals<'a>(
-    draft: &mut Draft,
+/// Something that the agent has from elsewhere. A skill with the same name would show up twice.
+struct Twin {
+    path: PathBuf,
+    /// The name of its folder.
+    folder_name: Option<String>,
+    /// The name that it gives itself.
+    own_name: Option<String>,
+    /// A command as a skill.
+    command: Option<Skill>,
+    /// Whether the person or the agent made it, in a folder of this agent or in the shared one.
+    is_own: bool,
+}
+
+struct Twins {
+    all: Vec<Twin>,
+    /// The folders of all skills, also of ours.
+    places: Vec<PathBuf>,
+}
+
+impl Twin {
+    fn has_name(&self, name: &str) -> bool {
+        let folder_name = self.folder_name.as_ref();
+        folder_name.is_some_and(|folder_name| same_file_name(folder_name, name))
+    }
+
+    fn calls_itself(&self, name: Option<&String>) -> bool {
+        name.is_some() && self.own_name.as_ref() == name
+    }
+
+    /// Which of the skills it is. Two can fit: one by the name of the folder, and one by the name in
+    /// `SKILL.md`. Only one of them may ever change it, or else they would take turns.
+    fn is_version_of<'a>(&self, skills: &'a [Skill]) -> Option<&'a Skill> {
+        let mut by_folder = skills.iter();
+        let by_folder = by_folder.find(|skill| self.has_name(&skill.name));
+        let own_name = |skill: &&Skill| self.calls_itself(own_name(skill).as_ref());
+        by_folder.or_else(|| skills.iter().find(own_name))
+    }
+
+    /// Whether all files are there and say the same.
+    fn has_all(&self, files: &Files) -> bool {
+        files.iter().all(|(name, data)| {
+            let there = match &self.command {
+                Some(command) => command.files.get(name).cloned(),
+                None => files::read(&below(&self.path, name)).ok().flatten(),
+            };
+            there.is_some_and(|there| says_the_same(&there, data))
+        })
+    }
+}
+
+/// The name that a skill gives itself.
+fn own_name(skill: &Skill) -> Option<String> {
+    skill.files.get("SKILL.md").and_then(|data| name_in(data))
+}
+
+/// All skills and commands that the agent has from elsewhere: from the person, the account, plugins
+/// and other agents. `files` are the customizations that the agent gets. Some of them are commands.
+fn twins(
+    draft: &Draft,
     table: &Skills,
     folder: &Path,
-    wanted: &'a [Skill],
+    files: &Files,
     written: &BTreeMap<String, Hashes>,
-) -> BTreeMap<&'a str, &'a Skill> {
-    let agent = draft.agent.name;
-    // All skills the agent has from elsewhere. Two with the same name would show up twice.
-    let mut others = Vec::new();
-    if !wanted.is_empty() {
-        for other in table.others(draft.machine, &draft.folder) {
-            others.extend(skill_folders(&other, table.deep, true));
-        }
-        others.retain(|other| !other.starts_with(folder));
-        let ours = |path: &PathBuf| {
-            let name = path.file_name().and_then(|name| name.to_str());
-            let in_notes = |name| draft.shared.as_ref().is_some_and(|s| s.get(name).is_some());
-            name.is_some_and(|name| written.contains_key(name) || in_notes(name))
-        };
-        let beside = skill_folders(folder, false, true);
-        others.extend(beside.into_iter().filter(|path| !ours(path)));
+) -> Twins {
+    let built_in = table.built_in(&draft.folder);
+    let of_others = table.of_others(draft.machine).into_iter();
+    let mut paths: Vec<(PathBuf, bool)> = of_others.map(|path| (path, false)).collect();
+    for (path, from) in table.all(draft.machine, &draft.folder, true) {
+        let is_own = from == Source::Own && !is_one_of(&path, &built_in);
+        paths.push((path, is_own));
     }
-    let others: Vec<(Option<String>, PathBuf)> = others
-        .into_iter()
-        .map(|path| (skill_name(&path), path))
-        .collect();
+    let places = paths.iter().map(|(path, _)| path.clone()).collect();
+    // A skill of ours can have others in it.
+    let is_ours = |path: &PathBuf| {
+        let name = name_from(folder, path).unwrap_or_default();
+        let name = name.split('/').next().unwrap_or_default();
+        let in_notes = |shared: &Shared| shared.get(name).is_some();
+        written.contains_key(name) || draft.shared.as_ref().is_some_and(in_notes)
+    };
+    paths.retain(|(path, _)| !is_ours(path));
+    let skills = paths.into_iter().map(|(path, is_own)| Twin {
+        folder_name: path.file_name().and_then(|n| n.to_str()).map(Into::into),
+        own_name: skill_name(&path),
+        command: None,
+        path,
+        is_own,
+    });
 
+    let patterns = draft.agent.commands;
+    let mut commands: Vec<(PathBuf, Skill)> = Vec::new();
+    for (path, name) in commands::commands(&draft.folder, patterns) {
+        let data = files::read(&path).ok().flatten().unwrap_or_default();
+        // Ours goes away again if it is not wanted any more.
+        let is_ours = draft.last.files.get(&path) == Some(&hash(&data));
+        if let Some(skill) = as_skill(&name, &data).filter(|_| !is_ours) {
+            commands.push((path, skill));
+        }
+    }
+    for (name, data) in files {
+        let skill = command_name(patterns, name).and_then(|name| as_skill(name, data));
+        if let Some(skill) = skill.filter(|_| check_rel_path(name).is_ok()) {
+            commands.push((below(&draft.folder, name), skill));
+        }
+    }
+    let commands = commands.into_iter().map(|(path, skill)| Twin {
+        path,
+        folder_name: Some(skill.name.clone()),
+        own_name: Some(skill.name.clone()),
+        command: Some(skill),
+        is_own: false,
+    });
+    Twins {
+        all: skills.chain(commands).collect(),
+        places,
+    }
+}
+
+/// The skills that should be there, by name. Tells the person about those that can't be. Those that
+/// the person has already are not among them, but they are brought up to date.
+fn goals<'a>(
+    draft: &mut Draft,
+    twins: &Twins,
+    folder: &Path,
+    wanted: &'a Wanted,
+) -> Result<BTreeMap<&'a str, &'a Skill>, AgentError> {
+    let agent = draft.agent.name;
     let mut goals: BTreeMap<&str, &Skill> = BTreeMap::new();
-    for skill in wanted {
+    for skill in &wanted.skills {
         let title = format!("The skill {}", shown(&skill.name));
         if let Err(why) = check_skill(skill) {
             draft.note(format!("{title} was left out: {why}."));
@@ -352,33 +499,48 @@ fn goals<'a>(
             ));
             continue;
         }
-        let own_name = skill.files.get("SKILL.md").and_then(|data| name_in(data));
-        let twin = others.iter().find(|(name, path)| {
-            // In the same place it is not a twin but the thing itself. `settle` looks at that.
-            let same_place = *path == folder.join(&skill.name);
-            let folder_name = path.file_name().and_then(|name| name.to_str());
-            !same_place
-                && (folder_name.is_some_and(|name| same_file_name(name, &skill.name))
-                    || name.is_some() && *name == own_name)
-        });
-        if let Some((_, path)) = twin {
-            let is_same = |(name, data): (&String, &Vec<u8>)| {
-                let there = files::read(&below(path, name)).ok().flatten();
-                there.is_some_and(|there| says_the_same(&there, data))
+        let own_name = own_name(skill);
+        let is_twin =
+            |twin: &&Twin| twin.has_name(&skill.name) || twin.calls_itself(own_name.as_ref());
+        let same: Vec<&Twin> = twins.all.iter().filter(is_twin).collect();
+        let mut is_there = false;
+        for twin in &same {
+            let is_original = twin.is_own
+                && twin
+                    .is_version_of(&wanted.skills)
+                    .is_some_and(|other| other.name == skill.name);
+            let original = Original {
+                title: format!("your skill {}", shown(&skill.name)),
+                base: &twin.path,
+                wanted: &skill.files,
+                settled: within(&wanted.settled, &twin.path),
+                others: &twins.places,
             };
-            if !skill.files.iter().all(is_same) {
-                draft.note(format!(
-                    "There is already a skill {} for {agent} in {}. Mytopus did not add a second \
-                     one.",
-                    shown(&skill.name),
-                    path.display()
-                ));
-            }
+            is_there |= is_original && update_original(draft, &original)?;
+            is_there |= twin.has_all(&skill.files);
+        }
+        if is_there {
+            continue;
+        }
+        // In the same place it is not a twin but the thing itself. `settle` looks at that.
+        let same_place = folder.join(&skill.name);
+        if let Some(twin) = same.first()
+            && same.iter().all(|twin| twin.path != same_place)
+        {
+            let kind = match twin.command {
+                Some(_) => "command",
+                None => "skill",
+            };
+            draft.note(format!(
+                "There is already a {kind} {} for {agent} in {}. Mytopus did not add a second one.",
+                shown(&skill.name),
+                twin.path.display()
+            ));
             continue;
         }
         goals.insert(&skill.name, skill);
     }
-    goals
+    Ok(goals)
 }
 
 fn check_skill(skill: &Skill) -> Result<(), String> {
@@ -405,7 +567,8 @@ fn check_skill(skill: &Skill) -> Result<(), String> {
     Ok(())
 }
 
-fn plan_extras(draft: &mut Draft, wanted: &Files) -> Result<(), AgentError> {
+fn plan_extras(draft: &mut Draft, all: &Wanted) -> Result<(), AgentError> {
+    let wanted = &all.files;
     let agent = draft.agent;
     if !wanted.is_empty() && agent.movable().next().is_none() {
         draft.note(format!(
@@ -430,7 +593,7 @@ fn plan_extras(draft: &mut Draft, wanted: &Files) -> Result<(), AgentError> {
         };
         draft.note(format!("The file {} was left out: {problem}.", shown(name)));
     }
-    let mut written = recorded(draft, &draft.folder);
+    let mut written = within(&draft.last.files, &draft.folder);
     written.retain(|name, _| fits_table(name));
     let mut names: BTreeSet<&str> = written.keys().map(String::as_str).collect();
     names.extend(goals.keys());
@@ -445,6 +608,22 @@ fn plan_extras(draft: &mut Draft, wanted: &Files) -> Result<(), AgentError> {
                 .into_iter()
                 .collect(),
         };
+        if let (Some(wanted), None) = (group.wanted, old) {
+            let settled = all.settled.get(&below(&group.base, name));
+            let original = Original {
+                title: format!("your file {}", shown(name)),
+                base: &group.base,
+                wanted,
+                settled: settled
+                    .map(|hash| (name.to_owned(), hash.clone()))
+                    .into_iter()
+                    .collect(),
+                others: &[],
+            };
+            if update_original(draft, &original)? {
+                continue;
+            }
+        }
         let outcome = settle(draft, &group)?;
         remember(draft, &group, &outcome);
     }

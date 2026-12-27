@@ -6,9 +6,10 @@ use std::path::Path;
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
 use super::super::find::{Note, text};
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
 use crate::{Limits, Machine, Os};
@@ -47,8 +48,8 @@ pub(super) static AGENT: Agent = Agent {
         // Hermes sorts skills into groups, so ours are a group of their own.
         folder: Folder::Own("skills/mytopus"),
         also: &["skills"],
-        deep: true,
-        built_in: Some("skills/.bundled_manifest"),
+        list_of_built_in: Some("skills/.bundled_manifest"),
+        ..Skills::SIMPLE
     }),
     extras: &["skins/*.yaml"],
     memories,
@@ -56,6 +57,10 @@ pub(super) static AGENT: Agent = Agent {
         "After connecting, close Hermes and start it again.",
         "Hermes can't show your open tasks when a chat starts. You can ask it for them.",
     ],
+    project: Project {
+        instructions: &["AGENTS.md"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };
 

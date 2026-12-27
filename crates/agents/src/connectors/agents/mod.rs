@@ -8,17 +8,19 @@ mod copilot;
 mod cursor;
 mod dsh;
 mod general;
+mod grok;
 mod hermes;
 mod opencode;
 
 use super::agent::Agent;
 
 /// All agents, in the order in which people see them.
-pub(crate) const ALL: [&Agent; 10] = [
+pub(crate) const ALL: [&Agent; 11] = [
     &claude_code::AGENT,
     &claude_desktop::AGENT,
     &codex::AGENT,
     &cursor::AGENT,
+    &grok::AGENT,
     &copilot::AGENT,
     &antigravity::AGENT,
     &opencode::AGENT,
@@ -58,6 +60,9 @@ mod tests {
                 .as_ref()
                 .is_some_and(|h| h.format == Format::Toml);
             assert!(!is_toml, "{id}: Mytopus can't add to a list in TOML yet");
+            for command in agent.commands {
+                assert!(agent.extras.contains(command), "{id}: {command}");
+            }
             for note in agent.notes {
                 assert!(note.ends_with('.'), "{note}");
             }
@@ -84,6 +89,7 @@ mod tests {
                 "opencode.jsonc",
                 "claude_desktop_config.json",
                 "auth.json",
+                "mcp_credentials.json",
                 ".credentials.json",
                 ".claude.json",
                 ".env",

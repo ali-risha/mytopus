@@ -10,6 +10,8 @@ undoing it. So a new agent is mostly looking things up, and then about 60 lines.
   settings of your agent, where its tools are listed. After that, the agent can use your brain.
 - **Does your agent read the folder `.agents` in your home folder?** Then also connect *Other agents* in the app. It
   puts your instructions and skills there. It is offered as soon as this folder exists.
+- **Does it keep everything in one folder?** *Use another agent* also takes this folder. Mytopus then looks for skills,
+  instructions, memories and commands in it and in all folders below, and can put your instructions and skills there.
 - **Get it into the list.** Open an issue with the name of the agent and the address of its documentation. That is all
   we need. Please never send us the settings files of your agent, because there can be passwords in them.
 
@@ -30,9 +32,11 @@ feature is better than an entry that keeps the agent from starting.
 | Which file with the person's own instructions does it read in every chat, and how much of it? | `text`, `limits` |
 | Where are its tool connections (MCP servers), and what does an entry look like? | `tools` |
 | Can it run a program when a chat starts, and read what the program prints? | `hook` |
-| From which folders does it take skills (folders with a `SKILL.md`)? | `skills` |
+| From which folders does it take skills (folders with a `SKILL.md`)? Where are those of plugins and of the account? | `skills` |
 | Which other files can the person write for it: rules, commands, helpers, colours? | `rules`, `extras` |
+| Which of these files are ready-made commands, so texts that the person starts by their name? | `commands` |
 | Does it remember things on its own, in files that can be read? | `memories` |
+| What does it read in the folder of a project? | `project` |
 | What does the person have to do after connecting? | `notes` |
 
 ## 2. Write the table
@@ -45,9 +49,10 @@ Make a file in `crates/agents/src/connectors/agents/`. This is a made-up agent t
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
 use super::super::hooks::{Hook, Runner};
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills, Whose};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
 use crate::Limits;
@@ -88,10 +93,17 @@ pub(super) static AGENT: Agent = Agent {
     skills: Some(Skills {
         folder: Folder::Shared,
         also: &["skills"],
-        deep: false,
-        built_in: None,
+        added: &[("plugins/*", Whose::Plugin)],
+        ..Skills::SIMPLE
     }),
-    extras: &["commands/**/*.md"],
+    extras: &["commands/**/*.md", "colors/*.json"],
+    commands: &["commands/**/*.md"],
+    project: Project {
+        instructions: &["AGENTS.md"],
+        rules: &[".otter/rules/**/*.md"],
+        skills: &[".otter/skills", ".agents/skills"],
+        commands: &[".otter/commands/**/*.md"],
+    },
     notes: &["Otter reads its settings only when it starts. Close it and open it again."],
     ..Agent::EMPTY
 };
@@ -108,12 +120,14 @@ see in the app. The number in the type of `ALL` goes up by one.
 also read the old chats of the agent (`crates/agents/src/chats`), it is the same id there.
 
 **`folder` and `signs`** get the computer as `machine`. Never ask the system directly, so that tests can use a made-up
-computer. `machine.dir("OTTER_HOME", ".otter")` is the folder in the variable, or else the one in the home folder.
+computer. `machine.dir("OTTER_HOME", ".otter")` is the folder in the variable, or else the one in the home folder. If
+another program also keeps something in this folder, its names go into `of_others`, as in `grok.rs`.
 
 **`text`**: our part goes to the end of the first of the `files` that has something in it. If there is none, the last
 one is made. The agent does not read further than `largest`, so Mytopus leaves its part out before the file gets longer
 than that. `limits` says how long our part can be: at most half of `largest`, because the person's own text needs room,
-too. For special cases, see `hermes.rs` (`never_new`), `opencode.rs` (`instead`) and `antigravity.rs` (`others`).
+too. If the agent reads all files of a folder, our part gets a file of its own there, as in `grok.rs`. For special
+cases, see `hermes.rs` (`never_new`), `opencode.rs` (`instead`) and `antigravity.rs` (`others`).
 
 **`tools`**: `local` describes a program on this computer, and `web` an address on the web, both in the agent's own
 words. An empty part such as `"env": {}` is left out by itself. If the agent can't open addresses, `web` is `None`, and
@@ -129,7 +143,15 @@ one for the tools. Only TOML does not work here yet, because Mytopus can't add t
 
 **`skills`**: take `Folder::Shared` if the agent reads `~/.agents/skills`, so that all agents use the same copy.
 Otherwise it is `Folder::Own` with a folder of the agent. `also` names every other folder that the agent reads, so that
-nobody gets a skill twice.
+nobody gets a skill twice. In its own folders, Mytopus finds skills at any depth.
+
+**`added`** in `skills` are more folders with skills, as patterns, and whose they are: `Whose::Plugin` if each of the
+folders is a plugin with this name, `Whose::Account` if they come with the account at the maker, and `Whose::Person` for
+the person's own. The person decides about them separately, and the agent never gets a second copy. If a pattern is not
+enough, for example because old versions of plugins stay on the disk, write a function for `more`, as in
+`claude_code.rs`. Skills that came with the agent itself must not be found: leave their folder out, or name their list
+in `list_of_built_in`. Folders with names such as `cache`, `logs` or `sessions` are never opened during the search
+(`is_storage` in `folders.rs` has all of them).
 
 **`rules` and `extras`** are patterns. `*` is any part of one name, and `**` any number of folders. `rules` are files
 with instructions. Those that always count can come into the brain as instructions, and those for only some files stay
@@ -137,8 +159,15 @@ files of this agent. `extras` are files that only this agent understands, such a
 bring both to another computer. **So never add a file that runs by itself, gives permissions, can hold logins, or that
 one of the other parts changes.** Somebody could use it to get into the person's other computers.
 
+**`commands`** are those of the `extras` that are ready-made commands in Markdown. Other agents get them as skills. The
+name comes from the part of the path that the pattern leaves open: `commands/team/deploy.md` becomes `team-deploy`.
+
+**`project`** says what the agent reads in the folder of a project. Mytopus only looks at these places and never
+searches the rest of the project. `skills` are folders, all others are patterns. Leave out files that are meant for one
+person alone, such as `CLAUDE.local.md`. Start from `..Project::NOTHING` if the agent does not have all four.
+
 **`memories`** is a function that reads what the agent has remembered. `codex.rs` is a short example. `sections` makes
-one note of each heading in a Markdown file.
+one note of each heading in a Markdown file, and `remembered` reads files with one memory each.
 
 **`notes`** are for the person, so write one or two plain sentences: what to do after connecting, or what does not work
 with this agent. No technical words. A test looks for the usual ones.
@@ -187,6 +216,9 @@ Then add the agent to the lists that go through all agents:
 |---|---|
 | `connect_agents/overview.rs` | `all_agents_are_known_by_their_id`, `installed_agents_are_seen`, `moved_folders_are_found` (if a variable can move the folder), `the_start_note_has_the_form_that_each_agent_reads` |
 | `connect_agents/skills.rs` | `every_agent_gets_them_where_it_looks_for_them` (if it has skills) |
+| `connect_agents/plugins.rs` | `other_agents_have_plugins_too` (if it has plugins) |
+| `connect_agents/commands.rs` | `every_agent_with_commands_offers_them` (if it has commands) |
+| `connect_agents/projects.rs` | `every_agent_has_its_places` |
 | `connect_start_note.rs` | `check` and `shells` (only if the agent starts programs with `cmd.exe`) |
 | `crates/app/tests/real_agents.rs` | `agents` |
 

@@ -5,6 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
+from mock.data import PICTURE
 from mock.program import HOUR, Problem, agent, person
 from window import in_the_background
 
@@ -388,6 +389,26 @@ def test_a_yes_that_does_not_work(waiting):
 
 
 # ---- other kinds ----
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "words"),
+    [
+        ("account", None, "From your account"),
+        ("plugin", "Charts", "From the plugin Charts"),
+        ("plugin", PICTURE, f"From the plugin {PICTURE}"),
+        ("command", None, "A ready-made command, as a skill for your other agents"),
+        ("project", "bakery", "Only for work in the folder bakery"),
+    ],
+)
+def test_where_it_is_from(waiting, kind, name, words):
+    waiting.go(propose(waiting, "Draw a chart", "Makes a picture.", kind="skill", source={"kind": kind, "name": name}))
+    expect(detail(waiting).get_by_text(words, exact=True)).to_be_visible()
+    waiting.is_tidy()
+    # What an agent made itself needs no such line.
+    waiting.go("#/waiting")
+    open_one(waiting, "Say what you tested")
+    expect(detail(waiting).get_by_text(words, exact=True)).to_have_count(0)
 
 
 def test_the_settings_of_an_area(waiting):

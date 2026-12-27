@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use mytopus_agents::connectors::{apply, by_id};
+use mytopus_agents::connectors::{apply, by_id, custom};
 use mytopus_agents::{
-    AgentError, Connector, Found, FoundItem, Machine, Os, Plan, Record, Setting, Skill, Tool,
-    Transport, Wanted,
+    AgentError, Connector, Found, FoundItem, Machine, Os, Plan, Record, Setting, Skill, Source,
+    Tool, Transport, Wanted,
 };
 use mytopus_core::guard::clean;
 use tempfile::TempDir;
@@ -30,6 +30,11 @@ impl Computer {
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().join("Zoë 语");
         fs::create_dir(&home).unwrap();
+        // On a Mac, the folder for temporary files is behind a link.
+        let home = match cfg!(unix) {
+            true => fs::canonicalize(&home).unwrap(),
+            false => home,
+        };
         let machine = Machine {
             os: if cfg!(windows) {
                 Os::Windows
@@ -114,8 +119,16 @@ impl Computer {
         self.records.remove(id);
     }
 
+    /// An agent, or the one that Mytopus does not know.
+    pub fn agent(&self, id: &str) -> Box<dyn Connector> {
+        match id {
+            CUSTOM => custom(id, "Otter", self.path("my otter")),
+            _ => agent(id),
+        }
+    }
+
     pub fn plan(&self, id: &str, wanted: &Wanted) -> Result<Plan, AgentError> {
-        agent(id).plan(&self.machine, wanted, &self.record(id))
+        self.agent(id).plan(&self.machine, wanted, &self.record(id))
     }
 
     /// Connects an agent or brings it up to date. Returns the notes for the person.
@@ -129,7 +142,7 @@ impl Computer {
     }
 
     pub fn plan_removal(&self, id: &str) -> Result<Plan, AgentError> {
-        agent(id).plan_removal(&self.machine, &self.record(id))
+        self.agent(id).plan_removal(&self.machine, &self.record(id))
     }
 
     /// Takes an agent off again. Returns the notes for the person.
@@ -154,22 +167,19 @@ impl Computer {
     }
 
     pub fn find(&self, id: &str) -> Vec<Found> {
-        agent(id).find(&self.machine, &self.record(id)).unwrap()
+        self.agent(id)
+            .find(&self.machine, &self.record(id))
+            .unwrap()
     }
 
     /// What `find` returns, in short lines that are easy to compare.
     pub fn found(&self, id: &str) -> Vec<String> {
-        let show = |found: Found| match found.what {
-            FoundItem::Fact { title, text } => format!("fact {title}: {text}"),
-            FoundItem::Instructions { text } => format!("instructions {text}"),
-            FoundItem::Skill(skill) => {
-                let files: Vec<&str> = skill.files.keys().map(String::as_str).collect();
-                format!("skill {}: {}", skill.name, files.join(", "))
-            }
-            FoundItem::Tool(tool) => serde_json::to_string(&tool).unwrap(),
-            FoundItem::File { name, .. } => format!("file {name}"),
-        };
-        self.find(id).into_iter().map(show).collect()
+        self.find(id).iter().map(show).collect()
+    }
+
+    /// The same, with whose it is.
+    pub fn sources(&self, id: &str) -> Vec<String> {
+        self.find(id).iter().map(with_source).collect()
     }
 
     /// What the app wants for an agent after the person brought everything in that it knows. The
@@ -200,6 +210,34 @@ impl Computer {
         }
         wanted
     }
+}
+
+/// The id of an agent in the folder `my otter`, which Mytopus does not know.
+pub const CUSTOM: &str = "my-otter";
+
+fn show(found: &Found) -> String {
+    match &found.what {
+        FoundItem::Fact { title, text } => format!("fact {title}: {text}"),
+        FoundItem::Instructions { text } => format!("instructions {text}"),
+        FoundItem::Skill(skill) => {
+            let files: Vec<&str> = skill.files.keys().map(String::as_str).collect();
+            format!("skill {}: {}", skill.name, files.join(", "))
+        }
+        FoundItem::Tool(tool) => serde_json::to_string(tool).unwrap(),
+        FoundItem::File { name, .. } => format!("file {name}"),
+    }
+}
+
+/// One thing that was found, in a short line that starts with whose it is.
+pub fn with_source(found: &Found) -> String {
+    let source = match &found.from {
+        Source::Own => "own".to_owned(),
+        Source::Account => "account".to_owned(),
+        Source::Plugin(name) => format!("plugin {name}"),
+        Source::Command => "command".to_owned(),
+        Source::Project(_) => "project".to_owned(),
+    };
+    format!("{source}: {}", show(found))
 }
 
 pub fn agent(id: &str) -> Box<dyn Connector> {
@@ -306,11 +344,7 @@ pub fn skill(name: &str, text: &str) -> Skill {
 pub fn nothing() -> Wanted {
     Wanted {
         program: program(),
-        text: String::new(),
-        skills: Vec::new(),
-        tools: Vec::new(),
-        hooks: false,
-        files: BTreeMap::new(),
+        ..Wanted::default()
     }
 }
 

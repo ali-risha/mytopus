@@ -34,7 +34,16 @@ Place   {"type": "folder", "path"} |
 Kit     {"key": "AGE-SECRET-KEY-PQ-1...", "groups": ["AGE-SECRET-KEY-PQ-1", "ABCDEF", ...], "qr": "<svg ...>",
          "ask": "Type the last 6 letters", "file_name": "Mytopus recovery kit.txt", "file_text": "..."}
 Options {"text": bool, "skills": bool, "tools": bool, "extras": bool, "start_note": bool}
+Source  {"kind": "account" | "plugin" | "command" | "project", "name": "..." | null}
+Way     "auto" | "ask" | "off"
+Sync    {"facts": Way, "rules": Way, "skills": Way, "added_skills": Way, "commands": Way, "tools": Way, "extras": Way,
+         "projects": Way}
 ```
+
+`Source` says where an agent has something from, and is null if the person or the agent just made it. `account`: it came
+with the person's account at the maker of the agent. `plugin`: it belongs to the plugin `name`. `command`: it is a
+ready-made command, written as a skill so that other agents understand it. `project`: it is in the project folder `name`
+and only counts for work there.
 
 `Place` never has a password. Where one is needed (`webdav`, `s3`), it is sent once as `secret` and goes to the keychain
 of the computer. `sftp` uses the SSH keys that the computer already has.
@@ -184,7 +193,7 @@ are not named stay as they are.
 
 ```
 Waiting {"id", "version", "kind", "area", "title", "by": By, "at", "is_new": bool, "reasons": ["plain sentence"],
-         "text", "diff": Diff}
+         "source": Source or null, "text", "diff": Diff}
 Choice  {"id", "kind", "area", "title", "versions": [{"version", "by": By, "at", "text", "diff": Diff}]}
 ```
 
@@ -219,13 +228,13 @@ Group   {"key", "by": By, "from", "to",
 
 | Method | Request | Answer |
 |---|---|---|
-| `agents.list` | `{}` | `{"agents": [{"id", "name", "installed": bool, "connected": bool, "options": Options or null, "last_used": time or null, "outdated": bool, "notes": ["plain sentence"], "problem": {"code", "message", "hint"} or null}]}` |
+| `agents.list` | `{}` | `{"agents": [{"id", "name", "installed": bool, "connected": bool, "reviewed": bool, "folder": "path" or null, "options": Options or null, "last_used": time or null, "outdated": bool, "notes": ["plain sentence"], "problem": {"code", "message", "hint"} or null}]}` |
 | `agents.preview` | `{"id", "options"?: Options, "remove"?: bool}` | `{"changes": [{"path", "why", "what": "new" or "changed" or "removed", "diff": Diff}], "notes": [], "stamp"}` |
 | `agents.connect` | `{"id", "options": Options, "stamp"}` | `{"notes": []}` |
 | `agents.disconnect` | `{"id", "stamp"}` | `{"notes": []}` |
-| `agents.disconnect_all` | `{}` | `{"problems": [{"agent": "Cursor", "problem": {"code", "message", "hint"}}]}`, also works on a computer that was removed |
-| `agents.look` | `{"id"}` | `{"found": [{"key", "kind", "title", "preview", "path", "known": bool, "problem": "plain sentence" or null, "reasons": ["plain sentence"], "files": ["path"]}]}`, what the agent already knows. `reasons` say what looks odd in it, `files` are the other files that belong to it. The screen shows both. |
-| `agents.bring_in` | `{"id", "area", "keys": []}` | `{"saved": 12, "waiting": 1, "skipped": [{"title", "why"}]}`. So many of the saved things wait for an OK, because something in them looks odd. |
+| `agents.disconnect_all` | `{}` | `{"problems": [{"agent": "Grok Build (Cursor)", "problem": {"code", "message", "hint"}}]}`, also works on a computer that was removed |
+| `agents.look` | `{"id"}` | `{"found": [{"key", "kind", "title", "preview", "path", "known": bool, "problem": "plain sentence" or null, "reasons": ["plain sentence"], "files": ["path"], "source": Source or null, "area": "area id" or null, "left": bool}]}`, what the agent already knows. `reasons` say what looks odd in it, `files` are the other files that belong to it. The screen shows both. |
+| `agents.bring_in` | `{"id", "area", "keys": [], "left": []}` | `{"saved": 12, "waiting": 1, "skipped": [{"title", "why"}]}`. So many of the saved things wait for an OK, because something in them looks odd. |
 
 `stamp` comes from `agents.preview`. If the files changed since then, `agents.connect` changes nothing and fails with
 `changed`, so nothing is ever written that the person did not see.
@@ -234,12 +243,30 @@ Group   {"key", "by": By, "from", "to",
 skills. `tools`: connections to tools. `extras`: things that only this agent understands, such as its commands and
 themes, for example on a new computer. `start_note`: open tasks and the last handoff at the start of each chat.
 
+**What an agent already knows.** `keys` are the things that the person wants to have in the memory, and `left` the ones
+that were shown to them without a tick. Those never come in by themselves later. `keys` may be empty. Every successful
+`agents.bring_in` makes the agent `reviewed`: the person has decided about what it already knows, and from then on Mytopus
+keeps looking for what is new there, as `sync` in the settings says. In `agents.look`, `area` is only set for something from
+a project. It always goes into this area, whatever `area` is for the rest. `left`: the person did not want this, refused it,
+or deleted what became of it. The screen shows it without a tick. They can still bring it in.
+
 ### Agents that Mytopus does not know
 
 | Method | Request | Answer |
 |---|---|---|
-| `agents.other` | `{"name"}` | `{"id", "text"}`. The text goes into the settings of the other agent, where its tools (MCP servers) are listed. From then on it is in `agents.list` with `connected` true and `options` null. |
-| `agents.forget` | `{"id"}` | `{}`, removes such an agent from the list |
+| `agents.other` | `{"name", "folder": "path" or null}` | `{"id", "text"}`. The text goes into the settings of the other agent, where its tools (MCP servers) are listed. |
+| `agents.text` | `{"id"}` | `{"id", "text"}`, the same text once more. Only for agents that the person added, with or without a folder, otherwise the error is `not_found`. |
+| `agents.forget` | `{"id"}` | `{}`, removes such an agent from the list. With a folder, it must not be connected any more, otherwise the error is `not_allowed`. |
+
+Without a `folder`, the agent is in `agents.list` from then on with `connected` true and `options` null.
+
+With a `folder`, it is a custom agent: Mytopus reads what is in this folder and in all folders in it. It is in `agents.list`
+with `connected` false, `installed` true and `folder` set, which is null for all other agents. It is connected with
+`agents.preview` and `agents.connect` like any other one. Only `text` and `skills` of its `options` count, and all of them
+are off at first, because Mytopus can't know whether the agent reads files that it writes.
+
+The error `exists` is about the name. `invalid` is about the folder: its path is not complete, it is not there, or it is a
+whole drive, the home folder, a folder of Mytopus, or in the folder of an agent that Mytopus knows.
 
 ### Passwords and keys of tool connections
 
@@ -353,10 +380,25 @@ program itself does the same when it ends: without a yes that has arrived, that 
 
 | Method | Request | Answer |
 |---|---|---|
-| `settings.get` | `{}` | `{"theme": "system" or "light" or "dark", "language": "en", "approve_on_each_computer": bool, "brain_folder", "data_folder"}` |
-| `settings.set` | any of `theme`, `language`, `approve_on_each_computer` | `{}` |
+| `settings.get` | `{}` | `{"theme": "system" or "light" or "dark", "language": "en", "approve_on_each_computer": bool, "sync": Sync, "brain_folder", "data_folder"}` |
+| `settings.set` | any of `theme`, `language`, `approve_on_each_computer`, `sync` | `{}`. `sync` has only the kinds that change, the others stay. |
 | `export` | `{"path"}` | `{"files": 120}`, everything as readable files in a new folder |
 | `open` | `{"what": "brain_folder" or "data_folder"}` | `{}`, shows the folder on the screen |
+
+`sync` says for each kind of thing how it comes from the agents into the memory: `auto` by itself, `ask` after the person's
+OK, and `off` not at all. It counts for what Mytopus finds in the files of `reviewed` agents, and for what agents save
+themselves. It takes nothing away that is already in the memory. What looks odd always waits for an OK.
+
+| Kind | What | At first |
+|---|---|---|
+| `facts` | what agents learned about the person | `auto` |
+| `rules` | the person's instructions and rules | `ask` |
+| `skills` | skills that the person or an agent made | `ask` |
+| `added_skills` | skills from the person's account at the maker of an agent, and from plugins | `ask` |
+| `commands` | ready-made commands, as skills for the other agents | `ask` |
+| `tools` | connections to tools | `ask` |
+| `extras` | things that only one agent understands, for the same agent on the person's other computers | `ask` |
+| `projects` | rules, skills and commands in the folders of the areas, only for work in that area | `ask` |
 
 ## What only the desktop app can do
 

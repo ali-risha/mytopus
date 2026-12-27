@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mytopus_agents::connectors::apply;
 use mytopus_agents::connectors::secrets::{self, Ready};
-use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Tool, Transport, Wanted};
+use mytopus_agents::connectors::{apply, custom, needs_its_plugin};
+use mytopus_agents::{Connector, Found, FoundItem, Plan, Record, Source, Tool, Transport, Wanted};
+use mytopus_core::body::Body;
 use mytopus_core::chats::Chats;
 use mytopus_core::files;
 use mytopus_core::folder;
@@ -20,19 +21,22 @@ use mytopus_core::keychain::{self, Keychain};
 use mytopus_core::names::slug;
 use mytopus_core::op::Kind;
 use mytopus_core::screen::redact;
-use mytopus_core::store::{Lock, lock, now_ms};
+use mytopus_core::store::{Lock, Store, lock, now_ms};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::areas::keeps_chats;
-use crate::brief::{Brief, FACTS_HEADING, SKILL_FILE, brief, extra_data, tools_for};
-use crate::config::{Config, Options, Status};
+use crate::brief::{
+    Brief, FACTS_HEADING, SKILL_FILE, SOURCE, SOURCE_AGENT, SOURCE_NAME, brief, settled, tools_for,
+};
+use crate::config::{Config, Custom, Options, Status, real_path};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{StillSeen, plain_words};
 use crate::program;
-use crate::show::{FileDiff, data_lines, kind_name, preview};
+use crate::show::{FileDiff, ShownSource, data_lines, kind_name, preview};
+use crate::sync::{Decided, Taken, area_of_memory};
 use crate::{Brain, Inner};
 
 /// Settings files of agents can be large, because some agents also keep their history in them.
@@ -54,6 +58,10 @@ struct Agent {
     connected: bool,
     options: Option<Options>,
     last_used: Option<i64>,
+    /// The person has decided about what it already knows. Only then new things come in from it.
+    reviewed: bool,
+    /// The folder of an agent that the person described.
+    folder: Option<String>,
     outdated: bool,
     notes: Vec<String>,
     problem: Option<ApiError>,
@@ -128,6 +136,11 @@ struct ShownThing {
     title: String,
     preview: String,
     path: String,
+    source: Option<ShownSource>,
+    /// It can only go to this area.
+    area: Option<String>,
+    /// The person did not want it, or they deleted what became of it.
+    left: bool,
     known: bool,
     /// What looks odd in it. It waits for the person's OK then, also after it was brought in.
     reasons: Vec<String>,
@@ -142,6 +155,9 @@ pub(crate) struct BringInRequest {
     id: String,
     area: String,
     keys: BTreeSet<String>,
+    /// What the person has seen and did not want. It never comes in by itself.
+    #[serde(default)]
+    left: BTreeSet<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -162,6 +178,8 @@ struct Skipped {
 #[serde(deny_unknown_fields)]
 pub(crate) struct OtherRequest {
     name: String,
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -198,8 +216,8 @@ pub(crate) struct NamedSecret {
 /// What Mytopus wrote for one agent on this computer: `connections/<agent>.json`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Connection {
-    record: Record,
+pub(crate) struct Connection {
+    pub record: Record,
     /// Stands for what the agent should have had when its files were last written.
     wanted: String,
     /// Only there while files are being written. If it is still there later, the computer went
@@ -254,6 +272,23 @@ impl Connection {
         self.wanted.clear();
         self
     }
+}
+
+/// What the person copies into the settings of an agent that Mytopus does not know.
+fn text_for(program: &Path, id: &str) -> String {
+    let entry = serde_json::json!({
+        "mcpServers": {
+            "mytopus": {
+                "command": program.display().to_string(),
+                "args": ["mcp", "--agent", id],
+            }
+        }
+    });
+    serde_json::to_string_pretty(&entry).expect("this is valid JSON")
+}
+
+fn hash(data: &[u8]) -> String {
+    hex(&Sha256::digest(data))
 }
 
 /// A short text that stands for some contents. It changes when any of them does.
@@ -320,12 +355,41 @@ impl Mark {
 }
 
 /// Something that an agent already knows, in the form that the brain keeps.
-struct Thing {
-    kind: Kind,
-    title: String,
-    text: String,
-    files: BTreeMap<String, Vec<u8>>,
-    path: PathBuf,
+#[derive(Clone)]
+pub(crate) struct Thing {
+    pub kind: Kind,
+    pub title: String,
+    pub text: String,
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub path: PathBuf,
+    pub from: Source,
+    /// The only area that it can go to.
+    pub area: Option<String>,
+    /// It is the only thing of its kind in its file.
+    pub is_alone: bool,
+    /// Something else in the same file has the same title.
+    pub is_double: bool,
+    /// SHA-256 of its main file as it is on the disk, if it belongs to the person.
+    main: Option<String>,
+    /// Why it can't be used anywhere else.
+    pub problem: Option<&'static str>,
+}
+
+/// An agent that Mytopus knows, or one that the person described.
+pub(crate) enum AnyAgent<'a> {
+    Known(&'a dyn Connector),
+    Custom(Box<dyn Connector>),
+}
+
+impl<'a> std::ops::Deref for AnyAgent<'a> {
+    type Target = dyn Connector + 'a;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Known(agent) => *agent,
+            Self::Custom(agent) => &**agent,
+        }
+    }
 }
 
 /// What an agent knows without asking, as plain words.
@@ -341,14 +405,40 @@ pub(crate) struct AlreadyReads {
 impl Thing {
     fn new(found: Found, agent_name: &str) -> Self {
         let mut files = BTreeMap::new();
+        let mut problem = None;
+        let mut main = None;
+        let is_own = found.from == Source::Own;
         let (kind, title, text) = match found.what {
             FoundItem::Fact { title, text } => (Kind::Fact, title, text),
             FoundItem::Instructions { text } => {
-                let title = format!("Instructions from {agent_name}");
+                let title = match &found.from {
+                    Source::Project(folder) => {
+                        let name = |path: &Path| {
+                            path.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned()
+                        };
+                        format!("{} of {}", name(&found.origin), name(folder))
+                    }
+                    _ => format!("Instructions from {agent_name}"),
+                };
                 (Kind::Instruction, title, text)
             }
             FoundItem::Skill(mut skill) => {
+                if matches!(found.from, Source::Plugin(_) | Source::Account)
+                    && needs_its_plugin(&skill)
+                {
+                    problem = Some("It needs other files of its plugin, so it only works there.");
+                }
                 let text = skill.files.remove(SKILL_FILE).unwrap_or_default();
+                if std::str::from_utf8(&text).is_err() {
+                    // Nobody could write it again as it was.
+                    problem = Some(
+                        "Its SKILL.md is not saved as UTF-8, so Mytopus can't read all letters.",
+                    );
+                }
+                main = is_own.then(|| hash(&text));
                 files = skill.files;
                 let text = String::from_utf8_lossy(&text).into_owned();
                 (Kind::Skill, skill.name, text)
@@ -358,6 +448,7 @@ impl Thing {
                 (Kind::Tool, tool.name, text)
             }
             FoundItem::File { name, data } => {
+                main = is_own.then(|| hash(&data));
                 let text = String::from_utf8(data).unwrap_or_else(|e| {
                     files.insert("content".into(), e.into_bytes());
                     String::new()
@@ -373,11 +464,37 @@ impl Thing {
             text: clean(&text),
             files,
             path: found.origin,
+            from: found.from,
+            area: None,
+            is_alone: true,
+            is_double: false,
+            main,
+            problem,
         }
     }
 
+    /// The files that it consists of, with their SHA-256, if it belongs to the person.
+    pub fn on_disk(&self) -> BTreeMap<PathBuf, String> {
+        let mut files = BTreeMap::new();
+        let Some(main) = &self.main else {
+            return files;
+        };
+        if self.kind == Kind::Skill {
+            files.insert(self.path.join(SKILL_FILE), main.clone());
+            for (name, data) in &self.files {
+                let path = name
+                    .split('/')
+                    .fold(self.path.clone(), |path, part| path.join(part));
+                files.insert(path, hash(data));
+            }
+        } else {
+            files.insert(self.path.clone(), main.clone());
+        }
+        files
+    }
+
     /// Two things with the same sense say the same.
-    fn sense(
+    pub fn sense(
         kind: Kind,
         agent: &str,
         title: &str,
@@ -407,7 +524,7 @@ impl Thing {
         mark.finish()
     }
 
-    fn own_sense(&self, agent: &str) -> String {
+    pub fn own_sense(&self, agent: &str) -> String {
         Self::sense(self.kind, agent, &self.title, &self.text, &self.files)
     }
 
@@ -422,8 +539,21 @@ impl Thing {
         mark.finish()
     }
 
-    fn draft(self, agent: &str, area: &str) -> Draft {
+    pub fn draft(self, agent: &str, area: &str) -> Draft {
+        let area = self.area.as_deref().unwrap_or(area);
         let mut draft = Draft::new(self.kind, area, &self.title, &self.text);
+        draft.all_files = true;
+        if let Some(source) = ShownSource::of(&self.from) {
+            let fields = [
+                (SOURCE, Some(source.kind.to_owned())),
+                (SOURCE_NAME, source.name),
+                (SOURCE_AGENT, Some(agent.to_owned())),
+            ];
+            let fields = fields.into_iter().filter(|(_, value)| value.is_some());
+            draft
+                .fields
+                .extend(fields.map(|(name, value)| (name.into(), value)));
+        }
         draft.files = self
             .files
             .into_iter()
@@ -436,26 +566,23 @@ impl Thing {
     }
 }
 
+/// The sense of one version of something in the brain.
+pub(crate) fn sense_of(store: &Store, kind: Kind, body: &Body) -> String {
+    let mut files = BTreeMap::new();
+    if matches!(kind, Kind::Skill | Kind::AgentFile) {
+        for (path, file) in &body.files {
+            files.insert(path.clone(), store.file(file).unwrap_or_default());
+        }
+    }
+    let agent = body.field("agent").unwrap_or_default();
+    Thing::sense(kind, agent, &body.name, &body.text, &files)
+}
+
 /// Senses of everything of the kinds that agents can bring in.
 fn known_senses(brain: &Brain) -> BTreeSet<String> {
     let views = brain.store.views(&Who::Person).into_iter();
     views
-        .map(|view| {
-            let body = &view.body;
-            let mut files = BTreeMap::new();
-            if view.kind == Kind::Skill {
-                for (path, file) in &body.files {
-                    let data = brain.store.file(file).unwrap_or_default();
-                    files.insert(path.clone(), data);
-                }
-            }
-            if view.kind == Kind::AgentFile && body.files.contains_key("content") {
-                let data = extra_data(brain.store, &view).unwrap_or_default();
-                files.insert("content".into(), data);
-            }
-            let agent = body.field("agent").unwrap_or_default();
-            Thing::sense(view.kind, agent, &body.name, &body.text, &files)
-        })
+        .map(|view| sense_of(brain.store, view.kind, &view.body))
         .collect()
 }
 
@@ -520,12 +647,23 @@ fn saved_login(
 }
 
 impl Inner {
+    /// All agents that Mytopus can read: those that it knows, and those with a folder that the
+    /// person chose.
+    pub(crate) fn agents_in(&self, config: &Config) -> Vec<AnyAgent<'_>> {
+        let known = self.known.connectors.iter().map(|c| AnyAgent::Known(&**c));
+        let customs = config
+            .custom_agents
+            .iter()
+            .map(|(id, own)| AnyAgent::Custom(custom(id, &own.name, own.folder.clone())));
+        known.chain(customs).collect()
+    }
+
     fn connection_file(&self, agent: &str) -> PathBuf {
         let folder = self.places.home.join("connections");
         folder.join(format!("{agent}.json"))
     }
 
-    fn connection(&self, agent: &str) -> Answer<Connection> {
+    pub(crate) fn connection(&self, agent: &str) -> Answer<Connection> {
         let path = self.connection_file(agent);
         let data = files::read(&path, 64 << 20).map_err(|e| ApiError::file(&path, &e))?;
         // Without a record, everything counts as the person's own, so nothing gets lost.
@@ -565,7 +703,7 @@ impl Inner {
             FoundItem::Instructions { text } => Some(text),
             _ => None,
         });
-        brief(
+        let mut brief = brief(
             brain.store,
             connector.id(),
             options,
@@ -573,21 +711,38 @@ impl Inner {
             &own_rules.collect::<Vec<_>>(),
             &|id| self.known.name(&brain.config, id),
             program::target(&self.places.home),
-        )
+        );
+        // Without the notes, originals stay as they are.
+        let taken = Taken::load(&self.places.home, brain.store).unwrap_or_default();
+        brief.wanted.settled = settled(brain.store, &taken, connector.id(), options);
+        brief
     }
 
     /// What an agent reads at the start of each chat anyway, from its own instruction files.
     /// Agents that Mytopus does not know read nothing by themselves.
-    pub(crate) fn already_reads(&self, brain: &Brain, agent: &str) -> AlreadyReads {
+    pub(crate) fn already_reads(
+        &self,
+        brain: &Brain,
+        agent: &str,
+        folder: Option<&Path>,
+    ) -> AlreadyReads {
         let options = brain.config.agents.get(agent).copied();
-        let (Some(options), Ok(connector)) = (options, self.known.connector(agent)) else {
+        let all = self.agents_in(&brain.config);
+        let connector = all.iter().find(|connector| connector.id() == agent);
+        let (Some(options), Some(connector)) = (options, connector) else {
             return AlreadyReads::default();
         };
+        let connector = &**connector;
         let last = self.connection(agent).unwrap_or_default();
         let text = self.brief(brain, connector, options, &last).wanted.text;
         let (rules, facts) = text.split_at(text.rfind(FACTS_HEADING).unwrap_or(text.len()));
         let mut rules = rules.to_owned();
-        for found in self.found(connector, &last).unwrap_or_default() {
+        let projects = brain.config.folders.keys();
+        let project = projects.filter(|project| folder.is_some_and(|f| f.starts_with(project)));
+        let in_project =
+            project.flat_map(|project| connector.find_in_project(&self.places.machine, project));
+        let own = self.found(connector, &last).unwrap_or_default().into_iter();
+        for found in own.chain(in_project) {
             if let FoundItem::Instructions { text: own } = found.what {
                 rules.push('\n');
                 rules.push_str(&own);
@@ -626,7 +781,7 @@ impl Inner {
     /// Some agents also read the skills of others, and get only what they don't find there. So
     /// what they need can be different after another agent was connected or disconnected.
     fn look_at_others_again(&self, agent: &str) -> Answer<()> {
-        for connector in &self.known.connectors {
+        for connector in self.agents_in(&Config::load(&self.places.home)?) {
             let id = connector.id();
             if id == agent || !self.connection_file(id).is_file() {
                 continue;
@@ -668,8 +823,9 @@ impl Inner {
         self.brain(|brain| {
             let config = brain.config.clone();
             let status = Status::load(&self.places.home)?;
+            let taken = Taken::load(&self.places.home, brain.store)?;
             let mut agents = Vec::new();
-            for connector in &self.known.connectors {
+            for connector in self.agents_in(&config) {
                 let id = connector.id();
                 let detected = connector.detect(&self.places.machine);
                 let options = config.agents.get(id).copied();
@@ -680,14 +836,19 @@ impl Inner {
                     connected: options.is_some(),
                     options,
                     last_used: self.last_used(id),
+                    reviewed: taken.is_reviewed(id),
+                    folder: config
+                        .custom_agents
+                        .get(id)
+                        .map(|own| own.folder.display().to_string()),
                     outdated: false,
                     notes: detected.notes,
                     problem: status.agents.get(id).cloned(),
                 };
                 if let Some(options) = options.filter(|_| detected.installed) {
                     let last = self.connection(id)?;
-                    let Brief { wanted, notes } = self.brief(brain, &**connector, options, &last);
-                    match self.plan(&**connector, &wanted, &last, notes) {
+                    let Brief { wanted, notes } = self.brief(brain, &*connector, options, &last);
+                    match self.plan(&*connector, &wanted, &last, notes) {
                         Ok(plan) => {
                             agent.outdated = !plan.changes.is_empty();
                             agent.notes.extend(plan.notes);
@@ -704,6 +865,9 @@ impl Inner {
                 connected: true,
                 options: None,
                 last_used: self.last_used(id),
+                // There is nothing to look at.
+                reviewed: true,
+                folder: None,
                 outdated: false,
                 notes: Vec::new(),
                 problem: None,
@@ -712,21 +876,36 @@ impl Inner {
         })
     }
 
-    /// A connector for the screens. Agents that the person added by hand have none.
-    fn known_agent(&self, id: &str) -> Answer<&dyn Connector> {
-        let found = self.known.connector(id);
-        if found.is_err()
-            && Config::load(&self.places.home)?
-                .other_agents
-                .contains_key(id)
-        {
+    /// A connector for the screens. Agents that the person added without a folder have none.
+    fn known_agent(&self, id: &str) -> Answer<AnyAgent<'_>> {
+        let config = Config::load(&self.places.home)?;
+        if config.other_agents.contains_key(id) {
             return Err(ApiError::new(
                 Code::NotAllowed,
                 "Mytopus does not change the files of this agent.",
             )
             .hint("Its settings are in your hands, because Mytopus does not know this agent."));
         }
-        found
+        let all = self.agents_in(&config).into_iter();
+        let mut fitting = all.filter(|connector| connector.id() == id);
+        fitting
+            .next()
+            .ok_or_else(|| ApiError::new(Code::NotFound, "Mytopus does not know this agent."))
+    }
+
+    /// What an agent gets if the person has not chosen yet. Nobody knows whether one that the
+    /// person described reads what Mytopus writes.
+    fn first_options(&self, config: &Config, id: &str) -> Options {
+        if config.custom_agents.contains_key(id) {
+            return Options {
+                text: false,
+                skills: false,
+                tools: false,
+                extras: false,
+                start_note: false,
+            };
+        }
+        Options::default()
     }
 
     fn plan_removal(&self, connector: &dyn Connector) -> Answer<Plan> {
@@ -736,6 +915,7 @@ impl Inner {
 
     pub(crate) fn agents_preview(&self, request: PreviewRequest) -> Answer<Preview> {
         let connector = self.known_agent(&request.id)?;
+        let connector = &*connector;
         let plan = if request.remove {
             // This works without the brain, because a computer that was removed from it should
             // be able to clean up.
@@ -743,7 +923,8 @@ impl Inner {
         } else {
             self.brain(|brain| {
                 let saved = brain.config.agents.get(&request.id).copied();
-                let options = request.options.or(saved).unwrap_or_default();
+                let first = self.first_options(&brain.config, &request.id);
+                let options = request.options.or(saved).unwrap_or(first);
                 let last = self.connection(&request.id)?;
                 let Brief { wanted, notes } = self.brief(brain, connector, options, &last);
                 self.plan(connector, &wanted, &last, notes)
@@ -776,6 +957,7 @@ impl Inner {
 
     pub(crate) fn agents_connect(&self, request: ConnectRequest) -> Answer<Notes> {
         let connector = self.known_agent(&request.id)?;
+        let connector = &*connector;
         let (id, home) = (request.id.as_str(), &self.places.home);
         self.check_ready()?;
         program::settle(home, &self.places.program)?;
@@ -805,6 +987,7 @@ impl Inner {
 
     pub(crate) fn agents_disconnect(&self, request: DisconnectRequest) -> Answer<Notes> {
         let connector = self.known_agent(&request.id)?;
+        let connector = &*connector;
         let _lock = self.hold_connections()?;
         let plan = self.plan_removal(connector)?;
         if Mark::of_plan(&plan) != request.stamp {
@@ -817,6 +1000,9 @@ impl Inner {
 
     fn disconnect(&self, connector: &dyn Connector, plan: &Plan) -> Answer<()> {
         let (id, home) = (connector.id(), &self.places.home);
+        // This comes first. Whatever happens then, nothing comes in unseen after the next time that
+        // the agent is connected.
+        Taken::forget_agent(home, id)?;
         self.apply(id, plan)?;
         Config::change(home, |config| config.agents.remove(id))?;
         Status::change(home, |status| {
@@ -867,23 +1053,23 @@ impl Inner {
     fn disconnect_those(
         &self,
         which: impl Fn(bool) -> bool,
-    ) -> Answer<Vec<(&dyn Connector, ApiError)>> {
+    ) -> Answer<Vec<(AnyAgent<'_>, ApiError)>> {
         if !self.places.home.is_dir() {
             return Ok(Vec::new());
         }
         let _lock = self.hold_connections()?;
         let config = Config::load(&self.places.home)?;
         let mut problems = Vec::new();
-        for connector in &self.known.connectors {
+        for connector in self.agents_in(&config) {
             let has_record = self.connection_file(connector.id()).is_file();
             let is_connected = config.agents.contains_key(connector.id());
             if !(has_record || is_connected) || !which(is_connected) {
                 continue;
             }
-            let plan = self.plan_removal(&**connector);
-            let result = plan.and_then(|plan| self.disconnect(&**connector, &plan));
+            let plan = self.plan_removal(&*connector);
+            let result = plan.and_then(|plan| self.disconnect(&*connector, &plan));
             if let Err(problem) = result {
-                problems.push((&**connector, problem));
+                problems.push((connector, problem));
             }
         }
         Ok(problems)
@@ -901,9 +1087,10 @@ impl Inner {
         let _lock = self.hold_connections()?;
         // Maybe another brain has moved in while this one waited, or an agent was disconnected.
         brain.store.check_place()?;
-        let agents = Config::load(&self.places.home)?.agents;
+        let config = Config::load(&self.places.home)?;
+        let agents = &config.agents;
         let problems = Status::load(&self.places.home)?.agents;
-        for connector in &self.known.connectors {
+        for connector in self.agents_in(&config) {
             let id = connector.id();
             let Some(options) = agents.get(id).copied() else {
                 continue;
@@ -911,7 +1098,7 @@ impl Inner {
             if !connector.detect(&self.places.machine).installed {
                 continue;
             }
-            let result = self.refresh_agent(brain, &**connector, options);
+            let result = self.refresh_agent(brain, &*connector, options);
             if problems.get(id) != result.as_ref().err() {
                 Status::change(&self.places.home, |status| match result {
                     Ok(()) => status.agents.remove(id),
@@ -938,8 +1125,9 @@ impl Inner {
         self.write_plan(connector.id(), &plan, mark)
     }
 
-    /// What an agent already has, as the brain would keep it.
-    fn things(&self, connector: &dyn Connector) -> Answer<Vec<Thing>> {
+    /// What an agent already has, as the brain would keep it, and what lies for it in the folders
+    /// of areas.
+    pub(crate) fn things(&self, config: &Config, connector: &dyn Connector) -> Answer<Vec<Thing>> {
         let last = self.connection(connector.id())?;
         let found = self.found(connector, &last)?.into_iter();
         let mut things: Vec<Thing> = found.map(|f| Thing::new(f, connector.name())).collect();
@@ -950,13 +1138,37 @@ impl Inner {
                 thing.title = format!("{} ({file})", thing.title);
             }
         }
+        for (folder, area) in &config.folders {
+            for found in connector.find_in_project(&self.places.machine, folder) {
+                let mut thing = Thing::new(found, connector.name());
+                thing.area = Some(area.clone());
+                things.push(thing);
+            }
+        }
+        let mut in_file: BTreeMap<PathBuf, BTreeMap<String, usize>> = BTreeMap::new();
+        for thing in things.iter_mut().filter(|thing| thing.kind == Kind::Fact) {
+            thing.area = area_of_memory(config, &thing.path).map(str::to_owned);
+            let titles = in_file.entry(thing.path.clone()).or_default();
+            *titles.entry(thing.title.clone()).or_default() += 1;
+        }
+        for thing in things.iter_mut().filter(|thing| thing.kind == Kind::Fact) {
+            if let Some(titles) = in_file.get(&thing.path) {
+                thing.is_alone = titles.values().sum::<usize>() == 1;
+                thing.is_double = titles.get(&thing.title).is_some_and(|count| *count > 1);
+            }
+        }
         Ok(things)
     }
 
     pub(crate) fn agents_look(&self, id: &str) -> Answer<Knows> {
         let connector = self.known_agent(id)?;
-        let things = self.things(connector)?;
-        let known = self.brain(|brain| Ok(known_senses(brain)))?;
+        let connector = &*connector;
+        let config = Config::load(&self.places.home)?;
+        let things = self.things(&config, connector)?;
+        let (known, taken) = self.brain(|brain| {
+            let taken = Taken::load(&self.places.home, brain.store)?;
+            Ok((known_senses(brain), taken))
+        })?;
         let who = Who::Import { agent: id.into() };
         let found = things.into_iter().map(|thing| {
             let mut shown = ShownThing {
@@ -965,18 +1177,21 @@ impl Inner {
                 title: thing.title.clone(),
                 preview: redact(&preview(thing.kind, &thing.text)),
                 path: thing.path.display().to_string(),
+                source: ShownSource::of(&thing.from),
+                area: thing.area.clone(),
+                left: taken.is_left(&thing.place()),
                 known: known.contains(&thing.own_sense(id)),
                 reasons: Vec::new(),
                 files: match thing.kind {
                     Kind::Skill => thing.files.keys().cloned().collect(),
                     _ => Vec::new(),
                 },
-                problem: None,
+                problem: thing.problem.map(Into::into),
             };
             let draft = thing.draft(id, mytopus_core::spaces::PERSONAL);
             match draft.dry_run(&who) {
                 Ok(reasons) => shown.reasons = reasons,
-                Err(e) => shown.problem = Some(e.to_string()),
+                Err(e) => shown.problem = shown.problem.or_else(|| Some(e.to_string())),
             }
             shown
         });
@@ -987,8 +1202,23 @@ impl Inner {
 
     pub(crate) fn agents_bring_in(&self, request: BringInRequest) -> Answer<BroughtIn> {
         let connector = self.known_agent(&request.id)?;
-        let mut things = self.things(connector)?;
-        things.retain(|thing| request.keys.contains(&thing.key()));
+        let connector = &*connector;
+        let config = Config::load(&self.places.home)?;
+        let mut things = self.things(&config, connector)?;
+        let mut taken = Vec::new();
+        things.retain(|thing| {
+            let key = thing.key();
+            if request.left.contains(&key) {
+                taken.push(Decided {
+                    place: thing.place(),
+                    area: thing.area.clone(),
+                    sense: thing.own_sense(&request.id),
+                    files: BTreeMap::new(),
+                    item: None,
+                });
+            }
+            request.keys.contains(&key) && thing.problem.is_none()
+        });
         let who = Who::Import {
             agent: request.id.clone(),
         };
@@ -1003,14 +1233,20 @@ impl Inner {
             let me = members.get(brain.store.me());
             let computer = me.map_or_else(String::new, |m| m.name.clone());
             for mut thing in things {
+                let area = thing.area.clone().unwrap_or_else(|| request.area.clone());
+                let mut decided = Decided {
+                    place: thing.place(),
+                    area: thing.area.clone(),
+                    sense: thing.own_sense(&request.id),
+                    files: thing.on_disk(),
+                    item: None,
+                };
                 let is_new = known.insert(thing.own_sense(&request.id));
                 let is_taken = |title: &str| {
                     let store = &brain.store;
                     let agent = Some(request.id.as_str());
                     thing.kind != Kind::Fact
-                        && store
-                            .find_named(thing.kind, &request.area, title, agent)
-                            .is_some()
+                        && store.find_named(thing.kind, &area, title, agent).is_some()
                 };
                 if is_new && thing.kind == Kind::Instruction && is_taken(&thing.title) {
                     // The same agent on another computer has instructions of its own.
@@ -1022,12 +1258,22 @@ impl Inner {
                 } else if is_taken(&title) {
                     Some("There is already something else with this name.".to_owned())
                 } else {
+                    let has_own_area = thing.area.is_some();
                     let mut draft = thing.draft(&request.id, &request.area);
                     draft.ask = draft.dry_run(&who).is_ok_and(|reasons| !reasons.is_empty());
                     match brain.store.save(&who, draft) {
                         Ok(saved) => {
                             result.waiting += usize::from(saved.waiting);
+                            // Nothing new was saved if it was there already.
+                            let view = brain.store.view(&Who::Person, &saved.id);
+                            let last = || view.and_then(|view| view.heads.last().cloned());
+                            let version = saved.version.or_else(last);
+                            decided.item = Some((saved.id, version));
+                            taken.push(decided);
                             None
+                        }
+                        Err(BrainError::NoArea) if has_own_area => {
+                            Some("The area of its folder is not there any more.".to_owned())
                         }
                         Err(e @ (BrainError::Store(_) | BrainError::NoArea)) => {
                             return Err(e.into());
@@ -1040,10 +1286,63 @@ impl Inner {
                     Some(why) => result.skipped.push(Skipped { title, why }),
                 }
             }
-            Ok(())
+            Taken::review(
+                &self.places.home,
+                brain.store,
+                &request.id,
+                &request.area,
+                taken,
+            )
         })?;
         self.signal.changed();
         Ok(result)
+    }
+
+    /// The folder that the person chose for an agent, if Mytopus may look through it.
+    fn read_folder(&self, config: &Config, text: &str) -> Answer<PathBuf> {
+        let text = text.trim();
+        let path = PathBuf::from(text);
+        if !path.is_absolute() {
+            return Err(
+                ApiError::invalid(format!("“{text}” is not the full path of a folder."))
+                    .hint("Choose the folder on the screen, or copy its full path."),
+            );
+        }
+        let Some(real) = real_path(&path).filter(|real| real.is_dir()) else {
+            return Err(ApiError::invalid(format!("There is no folder “{text}”."))
+                .hint("Look whether the name is right."));
+        };
+        let true_place = |path: &Path| real_path(path).unwrap_or_else(|| path.to_owned());
+        let (home, own) = (&self.places.machine.home, &self.places);
+        if true_place(home).starts_with(&real) || real.parent().is_none() {
+            return Err(ApiError::invalid(
+                "This folder is too large. It holds much more than an agent.",
+            )
+            .hint("Choose the folder in which only this agent keeps its things."));
+        }
+        let is_own = [&own.home, &own.brain].into_iter().any(|own| {
+            let own = true_place(own);
+            real.starts_with(&own) || own.starts_with(&real)
+        });
+        if is_own {
+            return Err(
+                ApiError::invalid("Mytopus keeps its own things in this folder.")
+                    .hint("Choose the folder of the agent."),
+            );
+        }
+        for agent in self.agents_in(config) {
+            let folder = agent.detect(&own.machine).folder;
+            let folder = folder.map(|folder| true_place(&folder));
+            // Some agents have no folder of their own.
+            let folder = folder.filter(|folder| !true_place(home).starts_with(folder));
+            if folder.is_some_and(|f| real.starts_with(&f) || f.starts_with(&real)) {
+                return Err(
+                    ApiError::invalid(format!("This folder belongs to {}.", agent.name()))
+                        .hint("Look for it in the list of agents."),
+                );
+            }
+        }
+        Ok(real)
     }
 
     pub(crate) fn agents_other(&self, request: OtherRequest) -> Answer<Other> {
@@ -1060,30 +1359,54 @@ impl Inner {
         let id = format!("other-{}", slug(&name));
         let is_same = |known: &str| known.to_lowercase() == name.to_lowercase();
         let is_known = self.known.connectors.iter().any(|c| is_same(c.name()));
-        let is_new = Config::change(&self.places.home, |config| {
-            let others = &mut config.other_agents;
-            let is_new = !is_known && !others.contains_key(&id);
-            if is_new {
-                others.insert(id.clone(), name.clone());
+        let is_new = |config: &Config| {
+            !is_known
+                && !config.other_agents.contains_key(&id)
+                && !config.custom_agents.contains_key(&id)
+        };
+        let config = Config::load(&self.places.home)?;
+        let folder = request.folder.as_deref().filter(|f| !f.trim().is_empty());
+        let folder = folder.filter(|_| is_new(&config));
+        let folder = folder.map(|f| self.read_folder(&config, f)).transpose()?;
+        // There may have been another one with this name, in another folder.
+        if is_new(&config) {
+            Taken::forget_agent(&self.places.home, &id)?;
+        }
+        let is_added = Config::change(&self.places.home, |config| {
+            if !is_new(config) {
+                return false;
             }
-            is_new
+            let name = name.clone();
+            match folder {
+                Some(folder) => {
+                    let own = Custom { name, folder };
+                    drop(config.custom_agents.insert(id.clone(), own));
+                }
+                None => drop(config.other_agents.insert(id.clone(), name)),
+            }
+            true
         })?;
-        if !is_new {
+        if !is_added {
             return Err(
                 ApiError::new(Code::Exists, "There is already an agent with this name.")
                     .hint("Look for it in the list of agents."),
             );
         }
-        let entry = serde_json::json!({
-            "mcpServers": {
-                "mytopus": {
-                    "command": program.display().to_string(),
-                    "args": ["mcp", "--agent", id],
-                }
-            }
-        });
-        let text = serde_json::to_string_pretty(&entry).expect("this is valid JSON");
+        let text = text_for(&program, &id);
         Ok(Other { id, text })
+    }
+
+    /// The text for the settings of an agent that the person added, once more.
+    pub(crate) fn agents_text(&self, id: &str) -> Answer<Other> {
+        let config = Config::load(&self.places.home)?;
+        if !config.other_agents.contains_key(id) && !config.custom_agents.contains_key(id) {
+            return Err(ApiError::not_found());
+        }
+        let program = program::settle(&self.places.home, &self.places.program)?;
+        Ok(Other {
+            id: id.into(),
+            text: text_for(&program, id),
+        })
     }
 
     pub(crate) fn agents_forget(&self, id: &str) -> Answer<()> {
@@ -1094,9 +1417,24 @@ impl Inner {
             )
             .hint("You can disconnect it instead."));
         }
-        let change = |config: &mut Config| config.other_agents.remove(id);
-        let removed = Config::change(&self.places.home, change)?;
-        removed.map(|_| ()).ok_or_else(ApiError::not_found)
+        let removed = Config::change(&self.places.home, |config| {
+            if config.agents.contains_key(id) {
+                return Err(
+                    ApiError::new(Code::NotAllowed, "This agent is still connected.").hint(
+                        "Disconnect it first. Then Mytopus takes its own things out of the folder.",
+                    ),
+                );
+            }
+            let is_other = config.other_agents.remove(id).is_some();
+            let is_custom = config.custom_agents.remove(id).is_some();
+            Ok(is_other || is_custom)
+        })??;
+        Taken::forget_agent(&self.places.home, id)?;
+        if removed {
+            Ok(())
+        } else {
+            Err(ApiError::not_found())
+        }
     }
 
     fn use_file(&self, agent: &str) -> PathBuf {
@@ -1239,7 +1577,11 @@ impl Inner {
     pub(crate) fn clean_after_erasing(&self) {
         // If something fails here, the work in the background tries again and reports it.
         let _ = self.own_brain(|brain| {
-            let _ = folder::sync(brain.store, &self.places.brain);
+            let _ = folder::sync_with(
+                brain.store,
+                &self.places.brain,
+                brain.config.asks_about_facts(),
+            );
             let _ = self.record_history(brain);
             self.refresh_agents(brain)
         });
@@ -1258,8 +1600,9 @@ impl Inner {
         if texts.is_empty() {
             return seen;
         }
-        for connector in &self.known.connectors {
-            for thing in self.things(&**connector).unwrap_or_default() {
+        let config = Config::load(&self.places.home).unwrap_or_default();
+        for connector in self.agents_in(&config) {
+            for thing in self.things(&config, &*connector).unwrap_or_default() {
                 let mut files = thing.files.values();
                 let is_in_file = files.any(|data| std::str::from_utf8(data).is_ok_and(has));
                 let place = StillSeen {

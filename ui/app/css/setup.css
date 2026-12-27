@@ -187,6 +187,7 @@
 
 .known,
 .odd,
+.added,
 .few {
   display: grid;
   gap: var(--s3);
@@ -194,6 +195,10 @@
 
 .odd {
   margin-block-end: var(--s3);
+}
+
+.added {
+  margin-block-start: var(--s3);
 }
 
 /* Why it looks odd is more important than the rest. */

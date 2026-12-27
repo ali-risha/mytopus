@@ -625,6 +625,47 @@
   font-size: var(--title);
 }
 
+/* One kind of thing in each row, with its choices beside it if there is room. */
+.incoming {
+  border-block-start: 1px solid var(--line);
+}
+
+.incoming > div {
+  padding-block: var(--s3);
+  border-block-end: 1px solid var(--line);
+}
+
+.incoming-row {
+  display: grid;
+  gap: var(--s2) var(--s5);
+  margin-block-start: var(--s1);
+}
+
+.incoming-row > div:first-child,
+.incoming-notes {
+  display: grid;
+  align-content: start;
+  gap: var(--s1);
+}
+
+.incoming-row > .in-row {
+  gap: var(--s2) var(--s4);
+}
+
+.incoming-row .tick {
+  gap: var(--s2);
+}
+
+.incoming-row .tick-text > label {
+  font-weight: 400;
+}
+
+@container main (min-width: 44rem) {
+  .incoming-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
 .folder {
   display: flex;
   flex-wrap: wrap;

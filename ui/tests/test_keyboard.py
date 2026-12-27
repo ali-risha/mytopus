@@ -196,6 +196,50 @@ def test_choose_the_look(app):
     assert app.asked("settings.set", times=2) == {"theme": "dark"}
 
 
+def test_choose_what_comes_in(app):
+    """Tab goes from one kind to the next, the arrow keys to the choices of one kind."""
+    app.go("#/settings")
+    app.title("Settings")
+    tab_to(app, "Back to the usual choice")
+    app.press("Tab")
+    app.has_focus("By itself")  # what they learned
+    app.press("Tab")
+    app.has_focus("After my OK")  # rules
+    app.press("ArrowDown")
+    app.has_focus("Leave it alone")
+    assert app.asked("settings.set") == {"sync": {"rules": "off"}}
+    app.press("Tab")
+    app.has_focus("After my OK")  # skills
+    app.press("ArrowUp")
+    app.has_focus("By itself")
+    assert app.asked("settings.set", times=2) == {"sync": {"skills": "auto"}}
+    app.settle()
+    app.has_focus("By itself")
+
+
+def test_add_an_agent_with_its_folder(app):
+    app.go("#/agents")
+    app.title("Agents")
+    tab_to(app, "Name of the agent")
+    app.page.keyboard.type("Garden helper")
+    app.press("Tab")
+    app.has_focus("Its folder (can stay empty)")
+    app.page.keyboard.type("D:\\Garden")
+    app.press("Enter")
+    app.title("Garden helper")
+    app.has_focus("Garden helper")
+    tab_to(app, "Your skills")
+    app.press("Space")
+    expect(app.button("Connect")).to_be_enabled()
+    use(app, "Connect")
+    app.news("Connected: Garden helper")
+    app.has_focus("Garden helper")
+    use(app, "Look at it")
+    app.has_focus("What it already knows")
+    use(app, "OK, keep looking from now on")
+    app.sees("From now on, Mytopus keeps looking for what is new.")
+
+
 def test_new_task(app):
     app.go("#/tasks")
     use(app, "New task")

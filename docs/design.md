@@ -88,7 +88,24 @@ writes. Agents start `mytopus mcp` themselves.
 
 **The work in the background** is done by one process at a time: the app, or a program that an agent has started. It
 looks at the brain folder every 10 seconds, at the storage every minute and at the chats of the agents every two
-minutes, writes the git history and brings the files of the agents up to date. When it ends, another one goes on.
+minutes, looks every minute for what is new in the files of the agents, writes the git history and brings these files up
+to date. When it ends, another one goes on.
+
+**What is new at the agents** (`sync.rs`) comes in through the same way as what the person brings in by hand. The file
+`taken.json` says for each place in the files of an agent what was there, what became of it in the brain, and which
+version says the same. So a change becomes a new version of the same item, based on the one that the agent had, and is
+merged with what others changed since then. Something counts as new only if two looks a few seconds apart find the same,
+because the agent may still be writing. What was once in the brain, also if it was deleted or refused, is not new. The
+file belongs to one brain on one computer. Without it, the person has to look at each agent once more.
+
+A thing is only tied to an item in the same area and from the same source (the person or the agent, the account, one
+certain plugin, a ready-made command, a project). If the item has moved, or this agent may not see it, a change waits
+for the person. Two computers can bring in the same before they hear of each other. Then it is there twice, and the
+person deletes one. Mytopus never deletes anything by itself, because the two can have changed since then.
+
+The files of an agent are only brought up to date where the brain has exactly their content in a version that was used,
+or that the person said yes to with other words. If another proposal has taken the place of such a content, nobody has
+seen it, and the file stays as it is.
 
 ## Files on the computer
 
@@ -199,6 +216,11 @@ For each item, versions form a graph through their parents. The versions without
 | fact, task, handoff note | active at once, with undo |
 | instruction, skill, tool connection, agent file | waits until the person approves a shown difference |
 | space (who may read what) | only the person can change it |
+
+This is how it is at first. For facts, instructions, skills, tool connections and agent files, the person can choose per
+computer that they count at once, wait, or are refused (`sync` in `config.json`). What looks odd, and what builds on
+something that waits, always waits. Unless facts count at once, changes of facts in the brain folder wait too, because
+agents can write there as well. Then an agent can't delete facts either.
 
 What the person saves in the app, and what they bring in from an agent, counts as approved.
 

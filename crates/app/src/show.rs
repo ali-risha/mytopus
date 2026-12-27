@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use mytopus_agents::{Tool, Transport};
+use mytopus_agents::{Source, Tool, Transport};
 use mytopus_core::body::{Author, Body, How};
 use mytopus_core::ids::DeviceId;
 use mytopus_core::items::{View, What};
@@ -14,6 +14,7 @@ use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 
 use crate::Known;
+use crate::brief::{SOURCE, SOURCE_NAME};
 use crate::config::Config;
 
 /// Letters of a preview.
@@ -33,6 +34,40 @@ pub(crate) struct By {
     pub agent_name: Option<String>,
     pub session: Option<String>,
     pub computer: String,
+}
+
+/// Whose something is that came from an agent, if it is not simply the person's own.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ShownSource {
+    pub kind: &'static str,
+    /// The plugin, or the folder of the project.
+    pub name: Option<String>,
+}
+
+impl ShownSource {
+    pub fn of(source: &Source) -> Option<Self> {
+        let (kind, name) = match source {
+            Source::Own => return None,
+            Source::Account => ("account", None),
+            Source::Plugin(name) => ("plugin", Some(name.clone())),
+            Source::Command => ("command", None),
+            Source::Project(folder) => {
+                let name = folder.file_name().unwrap_or(folder.as_os_str());
+                ("project", Some(name.to_string_lossy().into_owned()))
+            }
+        };
+        Some(Self { kind, name })
+    }
+
+    /// The same for something in the brain.
+    pub fn of_body(body: &Body) -> Option<Self> {
+        let kinds = ["account", "plugin", "command", "project"];
+        let kind = body.field(SOURCE)?;
+        Some(Self {
+            kind: kinds.into_iter().find(|known| *known == kind)?,
+            name: body.field(SOURCE_NAME).map(str::to_owned),
+        })
+    }
 }
 
 /// Something in the brain as a list shows it.

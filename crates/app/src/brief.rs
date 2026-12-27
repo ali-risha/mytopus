@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use mytopus_agents::{Limits, Skill, Tool, Wanted};
-use mytopus_core::body::How;
+use mytopus_core::body::{Body, How};
 use mytopus_core::items::{View, Who};
 use mytopus_core::names::same_file_name;
 use mytopus_core::op::Kind;
@@ -14,9 +14,17 @@ use mytopus_core::store::Store;
 
 use crate::config::Options;
 use crate::items::plain_words;
+use crate::sync::Taken;
 
 /// The name of the file that every skill has.
 pub(crate) const SKILL_FILE: &str = "SKILL.md";
+/// Fields of something that an agent had: whose it is (see [`Source`]), the name of the plugin or
+/// of the project, and the agent.
+///
+/// [`Source`]: mytopus_agents::Source
+pub(crate) const SOURCE: &str = "source";
+pub(crate) const SOURCE_NAME: &str = "source_name";
+pub(crate) const SOURCE_AGENT: &str = "source_agent";
 /// Agents read this text in every chat, so it must not grow without end.
 const MAX_BYTES: usize = 24_000;
 /// Facts are short here. An agent can ask for the whole text.
@@ -44,7 +52,7 @@ pub(crate) struct Brief {
 }
 
 /// What this agent may see, the personal things first.
-fn visible(store: &Store, agent: &str) -> Vec<View> {
+pub(crate) fn visible(store: &Store, agent: &str) -> Vec<View> {
     let who = Who::Agent {
         id: agent.into(),
         session: String::new(),
@@ -76,7 +84,7 @@ pub(crate) fn brief(
         String::new()
     };
     let skills = if options.skills {
-        skills(store, &views, &mut notes)
+        skills(store, agent, &views, &mut notes)
     } else {
         Vec::new()
     };
@@ -98,9 +106,27 @@ pub(crate) fn brief(
             tools,
             hooks: options.start_note,
             files,
+            settled: BTreeMap::new(),
         },
         notes,
     }
+}
+
+/// Files of the person that may be brought up to date, see [`Wanted::settled`].
+pub(crate) fn settled(
+    store: &Store,
+    taken: &Taken,
+    agent: &str,
+    options: Options,
+) -> BTreeMap<PathBuf, String> {
+    let views = visible(store, agent);
+    let is_wanted = |view: &&View| match view.kind {
+        Kind::Skill => options.skills,
+        Kind::AgentFile => options.extras,
+        _ => false,
+    };
+    let views = views.iter().filter(is_wanted);
+    views.flat_map(|view| taken.settled(store, view)).collect()
 }
 
 /// A text that stops growing when it reaches the limits of the agent.
@@ -236,10 +262,17 @@ pub(crate) fn fact_line(fact: &View) -> String {
 }
 
 /// Skills by name. If two areas have one with the same name, the first one counts.
-fn skills(store: &Store, views: &[View], notes: &mut Vec<String>) -> Vec<Skill> {
+fn skills(store: &Store, agent: &str, views: &[View], notes: &mut Vec<String>) -> Vec<Skill> {
     let mut list: Vec<Skill> = Vec::new();
     for view in views.iter().filter(|v| v.kind == Kind::Skill) {
         let body = &view.body;
+        // The skills of a project only count there, and `start` names them. The agent that a
+        // command was made for has it already.
+        let is_own_command = body.field(SOURCE) == Some("command")
+            && body.field(SOURCE_AGENT).is_some_and(|own| own == agent);
+        if body.field(SOURCE) == Some("project") || is_own_command {
+            continue;
+        }
         if list.iter().any(|s| same_file_name(&s.name, &body.name)) {
             notes.push(format!(
                 "There are two skills called “{}”. The one from “{}” was left out.",
@@ -312,7 +345,7 @@ fn extras(store: &Store, views: &[View], notes: &mut Vec<String>) -> BTreeMap<St
             ));
             continue;
         }
-        if let Some(data) = extra_data(store, view) {
+        if let Some(data) = extra_data(store, body) {
             files.insert(body.name.clone(), data);
         }
     }
@@ -320,9 +353,9 @@ fn extras(store: &Store, views: &[View], notes: &mut Vec<String>) -> BTreeMap<St
 }
 
 /// The content of such a file. It is only in `files` if it is not a text.
-pub(crate) fn extra_data(store: &Store, view: &View) -> Option<Vec<u8>> {
-    match view.body.files.get("content") {
+pub(crate) fn extra_data(store: &Store, body: &Body) -> Option<Vec<u8>> {
+    match body.files.get("content") {
         Some(file) => store.file(file),
-        None => Some(view.body.text.clone().into_bytes()),
+        None => Some(body.text.clone().into_bytes()),
     }
 }

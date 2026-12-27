@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::Inner;
 use crate::error::{Answer, ApiError};
 use crate::items::{VersionRequest, item_id, tool_text, version_id};
-use crate::show::{By, FileDiff, MAX_LINES, kind_name, shown_text, where_to};
+use crate::show::{By, FileDiff, MAX_LINES, ShownSource, kind_name, shown_text, where_to};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct WaitingList {
@@ -27,6 +27,7 @@ struct ShownWaiting {
     area: String,
     title: String,
     by: By,
+    source: Option<ShownSource>,
     at: i64,
     is_new: bool,
     reasons: Vec<String>,
@@ -178,6 +179,7 @@ impl Inner {
                     area: w.body.space.clone(),
                     title: w.body.name.clone(),
                     by: show.by(&w.body.by, &w.dev),
+                    source: ShownSource::of_body(&w.body),
                     at: w.at,
                     is_new: w.now.is_none(),
                     reasons,

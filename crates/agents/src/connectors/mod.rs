@@ -1,11 +1,14 @@
 //! Connecting agents. Each agent is a table in `agents/`, and the other modules work from these
 //! tables: `text`, `tools`, `hooks` and `copies` compare what is there with what should be there,
-//! `find` looks for what the agent already knows, and `apply` writes the result.
+//! `find` looks for what the agent already knows, `project` does the same in the folder of a project,
+//! and `apply` writes the result. `custom` is for agents without a table.
 
 mod agent;
 mod agents;
 mod apply;
+mod commands;
 mod copies;
+mod custom;
 mod draft;
 mod edit;
 mod files;
@@ -13,12 +16,16 @@ mod find;
 mod folders;
 mod hooks;
 mod logins;
+mod project;
 pub mod secrets;
 mod shared;
+mod skills;
 mod text;
 mod tools;
 
 pub use apply::{apply, backup_file};
+pub use custom::custom;
+pub use skills::needs_its_plugin;
 
 use crate::Connector;
 

@@ -23,13 +23,13 @@ tempfile.workspace = true
 thiserror.workspace = true
 time.workspace = true
 toml_edit.workspace = true
-walkdir.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winsafe.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+walkdir.workspace = true
 
 # A program of its own, because it stands in for Mytopus when an agent starts it.
 [[test]]

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::brain::{Closed, shut_out};
 use crate::computers::Doer;
-use crate::config::{Alarm, Config, KnownKeys, Status, Theme};
+use crate::config::{Alarm, Config, KnownKeys, Mode, Status, Sync, Theme};
 use crate::error::{Answer, ApiError, FULL};
 use crate::kit::day;
 use crate::place::label;
@@ -93,6 +93,7 @@ pub(crate) struct Settings {
     theme: Theme,
     language: String,
     approve_on_each_computer: bool,
+    sync: Sync,
     brain_folder: String,
     data_folder: String,
 }
@@ -103,6 +104,21 @@ pub(crate) struct SettingsRequest {
     theme: Option<Theme>,
     language: Option<String>,
     approve_on_each_computer: Option<bool>,
+    sync: SyncRequest,
+}
+
+/// Kinds that are not named stay as they are.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct SyncRequest {
+    facts: Option<Mode>,
+    rules: Option<Mode>,
+    skills: Option<Mode>,
+    added_skills: Option<Mode>,
+    commands: Option<Mode>,
+    tools: Option<Mode>,
+    extras: Option<Mode>,
+    projects: Option<Mode>,
 }
 
 fn notice(id: &str, level: &'static str, message: String, hint: Option<&str>) -> Notice {
@@ -638,6 +654,7 @@ impl Inner {
             theme: config.theme,
             language: config.language,
             approve_on_each_computer: config.approve_on_each_computer,
+            sync: config.sync,
             brain_folder: self.places.brain.display().to_string(),
             data_folder: self.places.home.display().to_string(),
         })
@@ -659,6 +676,19 @@ impl Inner {
             }
             if let Some(strict) = request.approve_on_each_computer {
                 config.approve_on_each_computer = strict;
+            }
+            let (now, new) = (&mut config.sync, request.sync);
+            for (now, new) in [
+                (&mut now.facts, new.facts),
+                (&mut now.rules, new.rules),
+                (&mut now.skills, new.skills),
+                (&mut now.added_skills, new.added_skills),
+                (&mut now.commands, new.commands),
+                (&mut now.tools, new.tools),
+                (&mut now.extras, new.extras),
+                (&mut now.projects, new.projects),
+            ] {
+                *now = new.unwrap_or(*now);
             }
         })?;
         self.signal.changed();

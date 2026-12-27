@@ -95,6 +95,11 @@ CHAT = {
 }
 CHATS_KEPT = OneOf("nothing", "summaries", "full")
 THEME = OneOf("system", "light", "dark")
+# What comes in from the agents: by itself, after an OK, or not at all.
+WAY = OneOf("auto", "ask", "off")
+INCOMING_KINDS = ("facts", "rules", "skills", "added_skills", "commands", "tools", "extras", "projects")
+# Where an agent has something from, if it is not just the person's or the agent's own. `name` is the plugin or the folder.
+SOURCE = Maybe({"kind": OneOf("account", "plugin", "command", "project"), "name": Maybe(TEXT)})
 
 ADDING = {
     "state": OneOf("waiting", "asking", "done", "refused", "withdrawn", "expired"),
@@ -152,6 +157,7 @@ WAITING = {
     "at": NUMBER,
     "is_new": YES_NO,
     "reasons": [TEXT],
+    "source": SOURCE,
     "text": TEXT,
     "diff": DIFF,
 }
@@ -195,6 +201,8 @@ AGENT = {
     "name": TEXT,
     "installed": YES_NO,
     "connected": YES_NO,
+    "reviewed": YES_NO,
+    "folder": Maybe(TEXT),
     "options": Maybe(OPTIONS),
     "last_used": Maybe(NUMBER),
     "outdated": YES_NO,
@@ -348,15 +356,19 @@ METHODS = {
                     "problem": Maybe(TEXT),
                     "reasons": [TEXT],
                     "files": [TEXT],
+                    "source": SOURCE,
+                    "area": Maybe(TEXT),
+                    "left": YES_NO,
                 }
             ]
         },
     ),
     "agents.bring_in": (
-        {"id": TEXT, "area": TEXT, "keys": [TEXT]},
+        {"id": TEXT, "area": TEXT, "keys": [TEXT], "left": [TEXT]},
         {"saved": NUMBER, "waiting": NUMBER, "skipped": [{"title": TEXT, "why": TEXT}]},
     ),
-    "agents.other": ({"name": TEXT}, {"id": TEXT, "text": TEXT}),
+    "agents.other": ({"name": TEXT, "folder": Maybe(TEXT)}, {"id": TEXT, "text": TEXT}),
+    "agents.text": ({"id": TEXT}, {"id": TEXT, "text": TEXT}),
     "agents.forget": ({"id": TEXT}, {}),
     "secrets.list": ({}, {"secrets": [{"name": TEXT, "tools": [TEXT], "saved": YES_NO}]}),
     "secrets.set": ({"name": TEXT, "value": TEXT}, {}),
@@ -430,6 +442,7 @@ METHODS = {
             "theme": THEME,
             "language": TEXT,
             "approve_on_each_computer": YES_NO,
+            "sync": {kind: WAY for kind in INCOMING_KINDS},
             "brain_folder": TEXT,
             "data_folder": TEXT,
         },
@@ -439,6 +452,7 @@ METHODS = {
             "theme": Optional(THEME),
             "language": Optional(TEXT),
             "approve_on_each_computer": Optional(YES_NO),
+            "sync": Optional({kind: Optional(WAY) for kind in INCOMING_KINDS}),
         },
         {},
     ),

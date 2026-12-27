@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
-from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT, quarrel
+from mock.data import FOREIGN_CHANGES, NEW_COMPUTER, NEW_KIT, from_everywhere, quarrel, source
 from mock.program import KEY_START, TOO_LATE, agent, pretend_server_key
 from window import App
 
@@ -113,6 +113,20 @@ def something_deleted(app):
 
 def codex_knows_more(app):
     app.program.known["codex"] = app.program.known["antigravity"]
+
+
+def folder_is_gone(app):
+    app.expects("agents.other")
+
+
+def codex_is_new(app):
+    codex = next(one for one in app.program.agents if one["id"] == "codex")
+    codex["reviewed"] = False
+    app.program.known["codex"] = from_everywhere("C:\\Users\\sam\\.codex")
+
+
+def propose_from_a_plugin(app):
+    app.program.add("skill", "work", "Draw a chart", "Makes a picture from a table.", agent("codex", "Codex", who="import"), waiting=True, reasons=["You want to see new skills first."], source=source("plugin", "Charts"))
 
 
 def propose_again(app):
@@ -251,6 +265,8 @@ LOST, NOBODY_KNOWS = "It was lost or stolen", "I don’t know, or nobody could h
 PASSWORD, CHANGED = "First change the password of your storage", "That is done, go on"
 IS_LOST = (tick(LOST), click("Next"), click(CHANGED))
 NEW_BRAIN = (fold("Somebody else had a computer and my recovery kit"), click("Start a new brain with everything in it"), title("Start a new brain with everything in it"))
+ITS_FOLDER = "Its folder (can stay empty)"
+ADD_WITH_FOLDER = (fill("Name of the agent", "Garden helper"), fill(ITS_FOLDER, "D:\\Garden"), click("Add this agent"), title("Garden helper"), sees("Nothing changes in its files."))
 
 TOUR = [
     Stop("home"),
@@ -271,9 +287,10 @@ TOUR = [
     Stop("memory, edit", "#/memory", (link("Write release notes"), click("Edit"), fold("scripts/collect.py"))),
     Stop("memory, move", "#/memory", (link("Short answers"), fold("More"), click("Move to another area"), sees("The area decides which agents can see it."))),
     Stop("memory, erase", "#/memory", (link("Short answers"), fold("More"), click("Erase for good"), sees("Erase this for good?"))),
-    Stop("waiting", "#/waiting", (sees("Nothing new is used before you say OK."),)),
+    Stop("waiting", "#/waiting", (sees("Nothing in this list is used before you say OK."),)),
     Stop("waiting, empty", "#/waiting", (sees("Nothing waits for your OK"),), scene="empty"),
     Stop("waiting, a change", "#/waiting", (link("Check a page"), sees("OK, use it"))),
+    Stop("waiting, from a plugin", "#/waiting", (link("Draw a chart"), sees("From the plugin Charts")), prepare=propose_from_a_plugin),
     Stop("waiting, edit first", "#/waiting", (link("How to update the website"), click("Edit first"), sees("Use my wording"))),
     Stop("waiting, a newer version", "#/waiting", (link("Say what you tested"), sees("OK, use it"), propose_again, sees("There is a newer version of this."))),
     Stop(
@@ -297,7 +314,12 @@ TOUR = [
     Stop("agents, connect", "#/agents/antigravity", (fold("settings.json"), sees('"theme": "dark"'))),
     Stop("agents, a connected one", "#/agents/codex", (tick("Your skills"), fold("Disconnect this agent"), sees("Everything that Mytopus added to its files is taken away again."))),
     Stop("agents, what it knows", "#/agents/codex", (click("Look for it"), sees("Holidays in August")), prepare=codex_knows_more),
-    Stop("agents, another one", "#/agents", (fill("Name of the agent", "Garden helper"), click("Get the text"), sees("Connect Garden helper"))),
+    Stop("agents, another one", "#/agents", (fill("Name of the agent", "Garden helper"), click("Add this agent"), sees("Connect Garden helper"))),
+    Stop("agents, a wrong folder", "#/agents", (fill("Name of the agent", "Garden helper"), fill(ITS_FOLDER, "D:\\missing"), click("Add this agent"), sees("This folder does not exist.")), prepare=folder_is_gone),
+    Stop("agents, one with a folder", "#/agents", ADD_WITH_FOLDER),
+    Stop("agents, one with a folder is connected", "#/agents", (*ADD_WITH_FOLDER, click("Connect"), click("Look at it"), sees("There is nothing new here."))),
+    Stop("agents, not looked at yet", "#/agents/codex", (sees("Look once at what it already knows"),), prepare=codex_is_new),
+    Stop("agents, from everywhere", "#/agents/codex", (click("Look at it"), sees("From the plugin Charts"), click("Bring in 3 entries"), sees("3 entries were brought in.")), prepare=codex_is_new),
     Stop("areas", "#/areas", (sees("Bakery website"),)),
     Stop("areas, one", "#/areas/projects%2Fbakery", (fold("Delete this area"), sees("Delete the area"))),
     Stop("areas, new", "#/areas/~new", (click("Save"), sees("This is still empty."))),
@@ -331,6 +353,7 @@ TOUR = [
     Stop("computers, a kit without a copy", "#/computers/test", (type_the_key, click("Test it"), sees("but there is no copy yet")), prepare=only_here),
     Stop("computers, a kit that is too new", "#/computers/test", (type_the_key, click("Test it"), sees("The encrypted copy does not know this recovery kit yet.")), prepare=too_new),
     Stop("settings", "#/settings", (fold("For experts"), fold("Stop keeping a copy"))),
+    Stop("settings, everything by itself", "#/settings", (click("Everything by itself"), sees("Skills can run programs on this computer."))),
     Stop("settings, a web folder", "#/settings", (*OTHER_PLACE, tick("Nextcloud or another web folder"), fill("Address", "http://cloud.example"), click("Use this place"), sees("Tick this box, or use an address that starts with https://."))),
     Stop("settings, storage", "#/settings", (*OTHER_PLACE, tick("Online storage with access keys"), sees("Name of the bucket"))),
     Stop("settings, a server", "#/settings", (*SSH, click("Use this place"), sees("Is this your server?"), fold("I set up the server myself"))),

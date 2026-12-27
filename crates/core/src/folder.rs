@@ -461,6 +461,12 @@ fn set_next(home: &Path, next: Option<&VaultId>, wait: Duration) -> Result<Lock,
 
 /// Bring the folder and the brain to the same state.
 pub fn sync(store: &mut Store, dir: &Path) -> Result<Report, FolderError> {
+    sync_with(store, dir, false)
+}
+
+/// Like [`sync`]. With `ask`, facts wait for the person like everything else that counts everywhere,
+/// and they can't be deleted there.
+pub fn sync_with(store: &mut Store, dir: &Path, ask: bool) -> Result<Report, FolderError> {
     let _lock = match lock(&store.dir().join("folder.lock"), Duration::ZERO) {
         Ok(lock) => lock,
         Err(StoreError::Busy) => {
@@ -472,7 +478,7 @@ pub fn sync(store: &mut Store, dir: &Path) -> Result<Report, FolderError> {
         Err(e) => return Err(e.into()),
     };
     store.refresh()?;
-    let mut run = Run::start(store, dir)?;
+    let mut run = Run::start(store, dir, ask)?;
     let result = run.take_in().and_then(|()| run.write_out());
     // Without the notes, everything that was done now would look new the next time.
     let report = run.finish()?;
@@ -482,6 +488,8 @@ pub fn sync(store: &mut Store, dir: &Path) -> Result<Report, FolderError> {
 struct Run<'a> {
     store: &'a mut Store,
     dir: &'a Path,
+    /// Facts wait for the person as well.
+    ask: bool,
     checkout: Checkout,
     disk: BTreeMap<String, Stat>,
     /// Links are never followed, neither for reading nor for writing. In the form of [`file_key`].
@@ -501,7 +509,7 @@ struct Edit {
 }
 
 impl<'a> Run<'a> {
-    fn start(store: &'a mut Store, dir: &'a Path) -> Result<Self, FolderError> {
+    fn start(store: &'a mut Store, dir: &'a Path, ask: bool) -> Result<Self, FolderError> {
         let data = files::read(&checkout_file(store), 1 << 30).map_err(at(store.dir()))?;
         let mut checkout: Checkout = data
             .and_then(|data| serde_json::from_slice(&data).ok())
@@ -538,6 +546,7 @@ impl<'a> Run<'a> {
         let mut run = Self {
             store,
             dir,
+            ask,
             checkout,
             disk: BTreeMap::new(),
             links: BTreeSet::new(),
@@ -938,7 +947,7 @@ impl<'a> Run<'a> {
             }
             // Deleted before, for example by an editor that deletes a file and writes it again,
             // or by the person, who took it out of the recycle bin.
-            if !may_vanish(kind) {
+            if !self.may_vanish(kind) {
                 return Ok(Origin::New);
             }
             return match self.store.restore(&Who::Folder, std::slice::from_ref(id)) {
@@ -1068,6 +1077,11 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    /// Whether deleting its file deletes a thing, and writing it again brings it back.
+    fn may_vanish(&self, kind: Kind) -> bool {
+        may_vanish(kind) && !(self.ask && kind == Kind::Fact)
+    }
+
     /// The main file of an item was deleted.
     fn take_deletion(
         &mut self,
@@ -1080,11 +1094,10 @@ impl<'a> Run<'a> {
             self.checkout.files.remove(path);
         }
         let is_proposal = self.store.view(&Who::Folder, id).is_none();
-        if !is_proposal && !may_vanish(kind) {
+        if !is_proposal && !self.may_vanish(kind) {
             self.problem(
                 main,
-                "This file was put back. To delete a rule, a skill or a connection, please use \
-                 the app.",
+                "This file was put back. Please use the app to delete this entry.",
             );
             return Ok(());
         }
@@ -1107,7 +1120,8 @@ impl<'a> Run<'a> {
         is_valid.then_some(text)
     }
 
-    fn save(&mut self, draft: Draft, paths: &[String]) -> Result<(), FolderError> {
+    fn save(&mut self, mut draft: Draft, paths: &[String]) -> Result<(), FolderError> {
+        draft.ask |= self.ask && draft.kind == Kind::Fact;
         let saved = match self.store.save(&Who::Folder, draft) {
             Ok(saved) => saved,
             Err(BrainError::Store(e)) => return Err(e.into()),

@@ -24,6 +24,7 @@ mod session;
 mod setup;
 mod show;
 mod state;
+mod sync;
 mod tasks;
 mod waiting;
 mod worker;
@@ -42,7 +43,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use config::{Config, KnownKeys, Options, Status, Theme};
+pub use config::{Config, Custom, KnownKeys, Mode, Options, Status, Sync, Theme};
 pub use error::{Answer, ApiError, Code};
 pub use session::{Session, ToolInfo};
 
@@ -105,11 +106,11 @@ impl Known {
     fn name(&self, config: &Config, id: &str) -> String {
         match self.connectors.iter().find(|c| c.id() == id) {
             Some(connector) => connector.name().into(),
-            None => config
-                .other_agents
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| id.into()),
+            None => {
+                let custom = config.custom_agents.get(id).map(|custom| &custom.name);
+                let name = custom.or_else(|| config.other_agents.get(id));
+                name.cloned().unwrap_or_else(|| id.into())
+            }
         }
     }
 }
@@ -342,6 +343,7 @@ impl Inner {
             "agents.bring_in" => ask(params, |p| self.agents_bring_in(p)),
             "agents.other" => ask(params, |p| self.agents_other(p)),
             "agents.forget" => done(params, |p: OneId| self.agents_forget(&p.id)),
+            "agents.text" => ask(params, |p: OneId| self.agents_text(&p.id)),
             "secrets.list" => ask(params, |Empty {}| self.secrets_list()),
             "secrets.set" => done(params, |p| self.secrets_set(p)),
             "secrets.delete" => done(params, |p| self.secrets_delete(p)),

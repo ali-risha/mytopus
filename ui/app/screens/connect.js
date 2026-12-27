@@ -5,14 +5,15 @@ import { call } from '../bridge.js';
 import { h, Part } from '../lib/dom.js';
 import { Changes } from '../lib/lines.js';
 import { act } from '../lib/live.js';
-import { t } from '../lib/text.js';
+import { t, visible } from '../lib/text.js';
 import { theirs } from '../lib/theirs.js';
-import { Answer, button, Fold, note, Tick } from '../lib/ui.js';
-import { kindTag } from '../lib/words.js';
+import { Answer, button, Field, Fold, note, Tick } from '../lib/ui.js';
+import { fromWhere, kindTag } from '../lib/words.js';
 
 const FIRST = 30;
 
 export const EVERYTHING = Object.freeze({ text: true, skills: true, tools: true, extras: true, start_note: true });
+export const NOTHING = Object.freeze({ text: false, skills: false, tools: false, extras: false, start_note: false });
 
 /**
  * This one is not a program but a folder that many agents read. It can be connected before the folder is there, and only
@@ -28,13 +29,13 @@ const PARTS = [
   ['start_note', 'gets.start_note', 'gets.start_note.hint'],
 ];
 
-/** Ticks for what an agent gets. `choose` is called with the new options. */
-export const optionTicks = (options, choose) =>
+/** Ticks for what an agent gets, or only for the `some` that count for it. `choose` is called with the new options. */
+export const optionTicks = (options, choose, some = Object.keys(EVERYTHING)) =>
   h(
     'fieldset',
     { class: 'choices' },
     h('legend', null, t('gets')),
-    PARTS.map(([name, label, hint]) =>
+    PARTS.filter(([name]) => some.includes(name)).map(([name, label, hint]) =>
       h(Tick, {
         key: name,
         label: t(label),
@@ -161,12 +162,16 @@ function moreFiles(files) {
 }
 
 const isOdd = (one) => one.reasons.length > 0;
+/** Somebody else made it, so it may be nothing for all agents. */
+const isAdded = ({ source }) => source?.kind === 'account' || source?.kind === 'plugin';
 
 /** What an agent already knows, with ticks for what to bring in. `changed()` is called when `keys` may be different. */
 export class Known extends Part {
   answer = new Answer(this, () => call('agents.look', { id: this.props.id }));
-  /** Where the person wants something else than what was ticked at first. */
-  turned = new Set();
+  /** What the person said themselves, by the key: whether it has a tick. */
+  chosen = new Map();
+  /** Whether the program knows what the person wants with everything that has a tick or none. */
+  hasDecided = false;
 
   opened() {
     this.load();
@@ -181,22 +186,42 @@ export class Known extends Part {
     return this.answer.data !== undefined || this.answer.error !== null;
   }
 
+  /** Whether the person could see what there is. */
+  get isShown() {
+    return this.answer.data !== undefined;
+  }
+
   get fresh() {
     return (this.answer.data?.found ?? []).filter((one) => !one.known && one.problem === null);
   }
 
-  /** What looks odd has no tick at first, because the person should look at it before. */
+  /**
+   * What looks odd or is from somebody else has no tick at first, because the person should look at it before. What they
+   * did not want has none either.
+   */
   isTicked(one) {
-    return isOdd(one) === this.turned.has(one.key);
+    return this.chosen.get(one.key) ?? !(isOdd(one) || isAdded(one) || one.left);
+  }
+
+  get ticked() {
+    return this.fresh.filter((one) => this.isTicked(one));
   }
 
   /** What would be brought in. */
   get keys() {
-    return this.fresh.filter((one) => this.isTicked(one)).map((one) => one.key);
+    return this.ticked.map((one) => one.key);
   }
 
+  /** What the person does not want. It never comes in by itself later. */
+  get left() {
+    return this.fresh.filter((one) => !this.isTicked(one)).map((one) => one.key);
+  }
+
+  /** Also without any tick. From then on, Mytopus keeps looking for what is new. */
   async bringIn(area) {
-    const result = await act('agents.bring_in', { id: this.props.id, area, keys: this.keys });
+    const { keys, left } = this;
+    const result = await act('agents.bring_in', { id: this.props.id, area, keys, left });
+    this.hasDecided = true;
     await this.load();
     return result;
   }
@@ -211,20 +236,29 @@ export class Known extends Part {
   }
 
   list(found) {
-    const { fresh } = this;
+    // What the person left out before comes last in its group.
+    const fresh = this.fresh.sort((a, b) => a.left - b.left);
     const odd = fresh.filter(isOdd);
-    const usual = fresh.filter((one) => !isOdd(one));
-    const isAnyTicked = usual.some((one) => this.isTicked(one));
+    const usual = fresh.filter((one) => !isOdd(one) && !isAdded(one));
+    const added = fresh.filter((one) => !isOdd(one) && isAdded(one));
     const stay = found.filter((one) => one.problem !== null);
     const known = found.length - fresh.length - stay.length;
     const show = (one) => this.tick(one);
     return [
-      fresh.length === 0 && h('p', { class: 'quiet' }, t('known.none')),
+      fresh.every((one) => one.left) && h('p', { class: 'quiet' }, t('known.none')),
       odd.length > 0 &&
         h('div', { class: 'odd' }, note('warn', t('known.odd', { n: odd.length }), t('known.odd.text', { n: odd.length })), h(Few, { all: odd, show })),
-      usual.length > 1 &&
-        h('p', null, button(isAnyTicked ? t('known.untick') : t('known.tick'), () => this.tickAll(usual, !isAnyTicked), { kind: 'quiet' })),
+      usual.length > 1 && this.tickButton(usual),
       usual.length > 0 && h(Few, { all: usual, show }),
+      added.length > 0 &&
+        h(
+          'div',
+          { class: 'added' },
+          h('h3', null, t('known.added')),
+          h('p', null, t('known.added.text')),
+          added.length > 1 && this.tickButton(added, t('known.added')),
+          h(Few, { all: added, show }),
+        ),
       stay.length > 0 &&
         h(Fold, {
           label: t('known.stay', { n: stay.length }),
@@ -234,12 +268,20 @@ export class Known extends Part {
     ];
   }
 
+  /** `title` says for which group it is, if there is more than one. */
+  tickButton(some, title = null) {
+    const isAnyTicked = some.some((one) => this.isTicked(one));
+    const action = t(isAnyTicked ? 'known.untick' : 'known.tick');
+    return h('p', null, button(action, () => this.choose(some, !isAnyTicked), { kind: 'quiet', 'aria-label': title && t('for_one', { action, title }) }));
+  }
+
   tick(one) {
-    const { key, kind, title, preview, path, files, reasons } = one;
+    const { key, kind, title, preview, path, files, reasons, source, left } = one;
+    const about = [fromWhere(source), left && t('known.left_before'), ...reasons.map((reason) => theirs(reason))].filter(Boolean);
     return h(Tick, {
       key,
       label: theirs(title || fileName(path)),
-      hint: isOdd(one) ? reasons.map((reason, index) => [index > 0 && h('br'), theirs(reason)]) : null,
+      hint: about.length > 0 && about.map((line, index) => [index > 0 && h('br'), line]),
       checked: this.isTicked(one),
       more: h(
         'div',
@@ -248,33 +290,58 @@ export class Known extends Part {
         h('p', { class: 'meta' }, kindTag(kind), theirs(path, 'span', { class: 'path' })),
         files.length > 0 && moreFiles(files),
       ),
-      onchange: () => this.turn([one]),
+      onchange: () => this.choose([one], !this.isTicked(one)),
     });
   }
 
-  turn(some) {
-    for (const { key } of some) {
-      if (!this.turned.delete(key)) this.turned.add(key);
-    }
+  choose(some, isTicked) {
+    for (const { key } of some) this.chosen.set(key, isTicked);
+    this.hasDecided = false;
     this.update();
     this.props.changed();
   }
-
-  tickAll(some, on) {
-    this.turn(some.filter((one) => this.isTicked(one) !== on));
-  }
 }
 
-/** What was brought in, what was left out and why, and what waits for an OK. `look` leads to that. */
+const isAnyFresh = (lists) => lists.some((list) => list.fresh.length > 0);
+
+/** The words for the button that brings in what has a tick in these lists. */
+export function bringInWords(lists) {
+  const count = lists.reduce((sum, list) => sum + list.keys.length, 0);
+  if (count > 0) return t('known.bring_in', { n: count });
+  return t(isAnyFresh(lists) ? 'known.bring_in.nothing' : 'known.go_on');
+}
+
+/** Where everything goes that has a tick. What belongs to a project already has its area. */
+export function whichArea({ lists, areas, area, choose }) {
+  const ticked = lists.flatMap((list) => list.ticked);
+  return (
+    areas.length > 1 &&
+    ticked.some((one) => one.area === null) &&
+    h(Field, {
+      label: t('known.area'),
+      hint: ticked.some((one) => one.area !== null) && t('known.area.projects'),
+      tag: 'select',
+      value: area,
+      options: areas.map(({ id, title }) => ({ value: id, label: visible(title) })),
+      onchange: (event) => choose(event.target.value),
+    })
+  );
+}
+
+/**
+ * What was brought in, what was left out and why, what waits for an OK, and how it goes on. `look(words, screen)` makes
+ * the way to another screen.
+ */
 export const broughtIn = ({ saved, waiting, skipped }, look) => [
   note(
     'ok',
-    t('known.done', { n: saved }),
+    saved === 0 ? t('known.done.nothing') : t('known.done', { n: saved }),
     skipped.length > 0 &&
       h(Fold, {
         label: t('known.left', { n: skipped.length }),
         inside: () => h('ul', { class: 'reasons' }, skipped.map(({ title, why }, index) => h('li', { key: index }, h('strong', null, theirs(title)), ' ', theirs(why)))),
       }),
   ),
-  waiting > 0 && note('warn', t('known.waits', { n: waiting }), t('known.waits.text', { n: waiting }), look(t('known.waits.look', { n: waiting }))),
+  waiting > 0 && note('warn', t('known.waits', { n: waiting }), t('known.waits.text', { n: waiting }), look(t('known.waits.look', { n: waiting }), 'waiting')),
+  note('info', t('known.from_now'), t('known.from_now.text'), look(t('known.from_now.open'), 'settings')),
 ];

@@ -341,7 +341,7 @@ mod tests {
                     r"'/My Apps/it'\''s/mytopus'",
                 ),
                 (false, "/a$(x)`y`\\/mytopus", r"'/a$(x)`y`\/mytopus'"),
-                (true, r"C:\Users\ali~1\m.exe", r"C:\Users\ali~1\m.exe"),
+                (true, r"C:\Users\zoe~1\m.exe", r"C:\Users\zoe~1\m.exe"),
             ] {
                 assert_eq!(
                     line(runner, windows, program).unwrap(),

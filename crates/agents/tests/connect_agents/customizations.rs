@@ -9,6 +9,11 @@ use crate::computer::*;
 
 const ID: &str = "claude-code";
 const FILE: &str = ".claude/commands/team/deploy.md";
+/// A command is there twice: as it is, and as a skill for other agents.
+const FOUND: [&str; 2] = [
+    "file commands/team/deploy.md",
+    "skill team-deploy: SKILL.md",
+];
 
 fn with_files(files: &[(&str, &str)]) -> Wanted {
     let files = files.iter();
@@ -57,7 +62,7 @@ fn a_file_of_the_person_stays_as_it_is() {
         ]
     );
     assert!(computer.record(ID).files.is_empty());
-    assert_eq!(computer.found(ID), ["file commands/team/deploy.md"]);
+    assert_eq!(computer.found(ID), FOUND);
     computer.disconnect(ID);
     check_same(&computer.tree(), &before);
 }
@@ -68,7 +73,7 @@ fn an_identical_file_is_not_claimed() {
     let before = computer.tree();
     assert_eq!(computer.connect(ID, &deploy("Deploy it.")), [""; 0]);
     assert!(computer.record(ID).files.is_empty());
-    assert_eq!(computer.found(ID), ["file commands/team/deploy.md"]);
+    assert_eq!(computer.found(ID), FOUND);
     computer.connect(ID, &nothing());
     computer.disconnect(ID);
     check_same(&computer.tree(), &before);
@@ -79,7 +84,7 @@ fn a_file_that_the_person_changed_afterwards_is_theirs() {
     let mut computer = Computer::new();
     computer.connect(ID, &deploy("Deploy it."));
     computer.write(FILE, "My own way.");
-    assert_eq!(computer.found(ID), ["file commands/team/deploy.md"]);
+    assert_eq!(computer.found(ID), FOUND);
     let title = "the file \"commands/team/deploy.md\"";
     for wanted in [deploy("Deploy it."), deploy("Deploy it twice.")] {
         let note = format!("You changed {title} in Claude Code, so Mytopus leaves it as it is.");
@@ -217,6 +222,7 @@ fn customizations_move_to_a_new_computer() {
         ),
         ("codex", ".codex", &["agents/tester.toml", "prompts/x.md"]),
         ("cursor", ".cursor", &["agents/tester.md"]),
+        ("grok", ".grok", &["agents/tester.md", "commands/x.md"]),
         ("copilot", ".copilot", &["agents/tester.agent.md"]),
         (
             "antigravity",

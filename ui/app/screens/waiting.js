@@ -13,7 +13,7 @@ import { t } from '../lib/text.js';
 import { askToLeave, keepSafe, TextBox } from '../lib/textbox.js';
 import { say, theirs } from '../lib/theirs.js';
 import { button, decide, Fold, icon, linkButton, newId, note, nothing, since, trouble } from '../lib/ui.js';
-import { areaName, isArea, isCode, kindTag, whoSaved } from '../lib/words.js';
+import { areaName, fromWhere, isArea, isCode, kindTag, whoSaved } from '../lib/words.js';
 
 export class Waiting extends Screen {
   list = this.ask(() => call('waiting.list'));
@@ -211,12 +211,14 @@ class Proposal extends Decision {
 
   view({ one, areas }) {
     const isEditing = this.text !== null;
+    const from = fromWhere(one.source);
     return h(
       'section',
       { class: 'detail' },
       kindLine(one, areas),
       this.title(one),
       h('p', { class: 'meta' }, h('span', null, say('waiting.by', { who: h('span', null, whoSaved(one.by)) })), since(one.at)),
+      from && h('p', { class: 'meta' }, h('span', null, from)),
       one.reasons.length > 0 && h('div', { class: 'why' }, h('h3', null, t('waiting.why')), h('ul', { class: 'reasons' }, one.reasons.map((reason, index) => h('li', { key: index }, theirs(reason))))),
       (this.isUnread || !isEditing) && this.read(one),
       isEditing && this.edit(one),

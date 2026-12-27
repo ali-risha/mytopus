@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mytopus_agents::Source;
 use mytopus_core::files;
 use mytopus_core::ids::DeviceId;
 use mytopus_core::membership::Membership;
+use mytopus_core::op::Kind;
 use mytopus_core::store::lock;
 use mytopus_storage::Place;
 use serde::de::DeserializeOwned;
@@ -59,6 +61,82 @@ impl Default for Options {
     }
 }
 
+/// What Mytopus does with something new that it finds in the files of an agent, or that an agent
+/// wants to save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    /// It counts at once. The person can undo it.
+    Auto,
+    /// It waits for the person.
+    Ask,
+    /// Mytopus leaves it alone.
+    Off,
+}
+
+/// The person's choice for each kind of thing that agents have. Only the screens can change it,
+/// never an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sync {
+    pub facts: Mode,
+    pub rules: Mode,
+    pub skills: Mode,
+    /// From the account at the maker of an agent, and from plugins.
+    pub added_skills: Mode,
+    /// Ready-made commands, as skills for the other agents.
+    pub commands: Mode,
+    pub tools: Mode,
+    /// What only one agent understands.
+    pub extras: Mode,
+    /// Everything in the folders of areas.
+    pub projects: Mode,
+}
+
+impl Default for Sync {
+    fn default() -> Self {
+        Self {
+            facts: Mode::Auto,
+            rules: Mode::Ask,
+            skills: Mode::Ask,
+            added_skills: Mode::Ask,
+            commands: Mode::Ask,
+            tools: Mode::Ask,
+            extras: Mode::Ask,
+            projects: Mode::Ask,
+        }
+    }
+}
+
+impl Sync {
+    /// For something that belongs to the person or to the agent itself.
+    pub fn of_kind(&self, kind: Kind) -> Mode {
+        match kind {
+            Kind::Fact => self.facts,
+            Kind::Instruction => self.rules,
+            Kind::Skill => self.skills,
+            Kind::Tool => self.tools,
+            _ => self.extras,
+        }
+    }
+
+    pub(crate) fn of(&self, kind: Kind, from: &Source) -> Mode {
+        match from {
+            Source::Own => self.of_kind(kind),
+            Source::Account | Source::Plugin(_) => self.added_skills,
+            Source::Command => self.commands,
+            Source::Project(_) => self.projects,
+        }
+    }
+}
+
+/// An agent that Mytopus does not know, with the folder that the person chose for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Custom {
+    pub name: String,
+    pub folder: PathBuf,
+}
+
 /// Who can open the brain, as far as the person knows. Every difference gives a notice, because it
 /// could come from somebody who has stolen a computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +183,10 @@ pub struct Config {
     pub agents: BTreeMap<String, Options>,
     /// Agents that Mytopus has no connector for, with the names the person gave them.
     pub other_agents: BTreeMap<String, String>,
+    /// The same, but with a folder that Mytopus may read.
+    pub custom_agents: BTreeMap<String, Custom>,
+    /// What comes in from the agents by itself.
+    pub sync: Sync,
     pub theme: Theme,
     pub language: String,
     pub approve_on_each_computer: bool,
@@ -125,6 +207,8 @@ impl Default for Config {
             real_folders: BTreeMap::new(),
             agents: BTreeMap::new(),
             other_agents: BTreeMap::new(),
+            custom_agents: BTreeMap::new(),
+            sync: Sync::default(),
             theme: Theme::System,
             language: "en".into(),
             approve_on_each_computer: false,
@@ -323,6 +407,12 @@ fn change<T: Kept, R>(home: &Path, work: impl FnOnce(&mut T) -> R) -> Answer<R> 
 }
 
 impl Config {
+    /// Facts from agents wait for the person, or are not wanted. Mytopus can't know who has changed
+    /// a file in the brain folder, so this counts there as well.
+    pub fn asks_about_facts(&self) -> bool {
+        self.sync.facts != Mode::Auto
+    }
+
     pub fn load(home: &Path) -> Answer<Self> {
         load(home)
     }

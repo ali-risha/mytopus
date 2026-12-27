@@ -92,6 +92,17 @@ def test_every_agent(hostile):
     hostile.click("Look for it")
     hostile.sees("entries stay where they are")
     hostile.is_tidy()
+    # The names of plugins and folders of projects are not ours either.
+    hostile.go("#/agents/agent-2")
+    hostile.click("Look for it")
+    hostile.sees("From the plugin", "Only for work in the folder")
+    look_closely(hostile, "#/agents/agent-2")
+
+
+def test_agents_with_a_hostile_folder(hostile):
+    for n in range(len(TITLES)):
+        look_closely(hostile, f"#/agents/custom-{n}")
+        expect(hostile.page.locator("h1").filter(visible=True).first).to_be_visible()
 
 
 def test_dialogs(hostile):

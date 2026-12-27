@@ -4,9 +4,10 @@
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
 use super::super::hooks::{Hook, Runner};
+use super::super::project::Project;
+use super::super::skills::{Skills, Whose};
 use super::super::text::Text;
 use super::super::tools::{Listing, OWN, Tools, Which};
 use crate::Limits;
@@ -28,7 +29,7 @@ pub(super) static AGENT: Agent = Agent {
     text: Some(Text {
         files: &["AGENTS.md"],
         largest: 24_000,
-        others: |machine| {
+        others: |machine, _| {
             let folder = machine.home.join(".gemini");
             ["GEMINI.md", "AGENTS.md", "config/GEMINI.md"]
                 .map(|name| folder.join(name))
@@ -57,12 +58,22 @@ pub(super) static AGENT: Agent = Agent {
         output: |text| json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}),
     }),
     skills: Some(Skills {
-        folder: Folder::Own("skills"),
-        also: &[],
-        deep: false,
-        built_in: None,
+        // The programs of the family have folders of their own. Next to the first one is `builtin`
+        // with the skills that came with it.
+        added: &[
+            ("~/.gemini/antigravity-cli/skills", Whose::Person),
+            ("~/.gemini/skills", Whose::Person),
+            ("plugins/*", Whose::Plugin),
+        ],
+        ..Skills::SIMPLE
     }),
     rules: &["rules/*.md"],
     extras: &["agents/*.md", "agents/*/agent.md"],
+    project: Project {
+        instructions: &["AGENTS.md", "GEMINI.md"],
+        rules: &[".agents/rules/*.md"],
+        skills: &[".agents/skills"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };

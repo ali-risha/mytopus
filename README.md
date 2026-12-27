@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/pictures/banner.png" width="860" alt="Mytopus: one memory for all your AI agents. A friendly octopus waves, and around it are the names of agents such as Claude Code, Codex, Cursor and Hermes. Below: On your computer. Encrypted copies. You decide.">
+  <img src="docs/pictures/banner.png" width="860" alt="Mytopus: one memory for all your AI agents. A friendly octopus waves, and around it are the names of agents such as Claude Code, Codex, Grok Build and Hermes. Below: On your computer. Encrypted copies. You decide.">
 </p>
 
 <p align="center">
@@ -39,9 +39,11 @@ You don't need to know programming. It's a normal app with buttons, and a very h
   all the agents that you connect.
 - 🔄 **Switch whenever you like.** Start in Claude Code, go on in Antigravity, come back three days later. An agent can
   leave a note for the next one: the goal, what is done, and what comes next.
+- 🧲 **Always up to date.** When one agent learns something or gets a new skill, your others can have it, too. For each
+  kind of thing, you choose whether it comes in by itself, waits for your OK, or is left alone.
 - 🤝 **Let them work side by side.** Your agents share one list of tasks and see who is working on what.
 - ✅ **You have the last word.** When an agent wants to add a rule, a skill or a connection to a tool, it waits for your
-  OK. The facts that your agents saved are on the first page, next to a button that says **Undo**.
+  OK, unless you want it otherwise. The facts that your agents saved are on the first page, next to a button that says **Undo**.
 - 🗂️ **Keep things apart.** Make an area for work and one for private things, and choose what each agent gets from
   Mytopus. That keeps things tidy, but [it is not a lock](docs/guide.md#keep-things-apart-with-areas).
 - 💻 **Take it with you.** Mytopus can keep an encrypted copy in your cloud drive or on your own server. It brings your
@@ -53,8 +55,8 @@ You don't need to know programming. It's a normal app with buttons, and a very h
 
 ## Which agents is it made for?
 
-**Claude Code · Codex · Cursor · GitHub Copilot in the terminal · Antigravity · OpenCode · Hermes · DeepSeek Harness ·
-the Claude app for the desktop**
+**Claude Code · Codex · Grok Build (its app was called Cursor until November 2026) · GitHub Copilot in the terminal ·
+Antigravity · OpenCode · Hermes · DeepSeek Harness · the Claude app for the desktop**
 
 We built this from the documentation of each agent and have not tried it with the real ones yet. Not every agent can use
 everything, so here is [what each one can do](docs/which-agents.md).

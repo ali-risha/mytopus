@@ -295,6 +295,118 @@ fn agents_that_mytopus_does_not_know() {
 }
 
 #[test]
+fn an_agent_with_a_folder_that_the_person_chose() {
+    let pc = Computer::ready("Desk");
+    let folder = pc.dir.path().join("user/helper");
+    let write = |path: &str, text: &str| {
+        let path = folder.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("AGENTS.md", "Answer briefly.\n");
+    write(
+        "deep/down/skills/bake/SKILL.md",
+        "---\nname: bake\ndescription: Bakes\n---\nBake.\n",
+    );
+    write("memory/cat.md", "The cat is called Mia.\n");
+    let other = |name: &str, folder: &std::path::Path| json!({"name": name, "folder": folder.display().to_string()});
+
+    // Too much, not there, or somebody else's.
+    let user = pc.dir.path().join("user");
+    let root = user.ancestors().last().unwrap().to_owned();
+    for wrong in [
+        user.clone(),
+        root,
+        user.join("nothing"),
+        user.join(".testy"),
+        user.join(".testy/skills"),
+        user.join("Mytopus"),
+        pc.dir.path().join("home"),
+        std::path::PathBuf::from("helper"),
+    ] {
+        fs::create_dir_all(user.join(".testy/skills")).unwrap();
+        let error = pc.fail("agents.other", other("Helper", &wrong));
+        assert_eq!(error.code, Code::Invalid, "{}", wrong.display());
+    }
+
+    let id = pc.ask("agents.other", other("Helper", &folder))["id"].clone();
+    assert_eq!(
+        pc.fail("agents.other", other("helper", &folder)).code,
+        Code::Exists
+    );
+    let shown = || {
+        let list = pc.ask("agents.list", json!({}))["agents"].clone();
+        let list = list.as_array().unwrap().clone().into_iter();
+        list.last().unwrap()
+    };
+    let again = pc.ask("agents.text", json!({"id": id}));
+    assert!(
+        again["text"]
+            .as_str()
+            .unwrap()
+            .contains(id.as_str().unwrap())
+    );
+    assert_eq!(
+        pc.fail("agents.text", json!({"id": AGENT})).code,
+        Code::NotFound
+    );
+    let agent = shown();
+    assert_eq!(agent["name"], "Helper");
+    assert_eq!(
+        (&agent["connected"], &agent["installed"], &agent["reviewed"]),
+        (&json!(false), &json!(true), &json!(false))
+    );
+    assert!(agent["folder"].as_str().unwrap().contains("helper"));
+
+    // Nothing is written there unless the person ticks it.
+    pc.save("fact", "Tea", "Milk first.");
+    let preview = pc.ask("agents.preview", json!({"id": id}));
+    assert_eq!(preview["changes"], json!([]));
+    let nothing = json!({"text": false, "skills": false, "tools": false, "extras": false, "start_note": false});
+    pc.ask(
+        "agents.connect",
+        json!({"id": id, "options": nothing, "stamp": preview["stamp"]}),
+    );
+    let found = pc.ask("agents.look", json!({"id": id}))["found"].clone();
+    let found = found.as_array().unwrap();
+    let keys: Vec<&Value> = found.iter().map(|f| &f["key"]).collect();
+    assert_eq!(keys.len(), 3, "{found:?}");
+    let answer = pc.ask(
+        "agents.bring_in",
+        json!({"id": id, "area": "personal", "keys": keys}),
+    );
+    assert_eq!(answer["saved"], 3, "{answer}");
+    write("memory/dog.md", "The dog is called Rex.\n");
+    let before = pc.titles().len();
+    pc.app.work_once();
+    assert_eq!(pc.titles().len(), before + 1);
+    assert_eq!(
+        fs::read_to_string(folder.join("AGENTS.md")).unwrap(),
+        "Answer briefly.\n"
+    );
+
+    // Now it may be written to.
+    let id = id.as_str().unwrap();
+    pc.connect_agent(id, &json!({"text": true, "skills": true, "tools": false, "extras": false, "start_note": false}));
+    let rules = fs::read_to_string(folder.join("AGENTS.md")).unwrap();
+    assert!(
+        rules.contains("Answer briefly.") && rules.contains("Milk first."),
+        "{rules}"
+    );
+    assert_eq!(
+        pc.fail("agents.forget", json!({"id": id})).code,
+        Code::NotAllowed
+    );
+    pc.disconnect_agent(id);
+    assert_eq!(
+        fs::read_to_string(folder.join("AGENTS.md")).unwrap(),
+        "Answer briefly.\n"
+    );
+    pc.ask("agents.forget", json!({"id": id}));
+    assert_eq!(shown()["name"], "Testy");
+}
+
+#[test]
 fn logins_of_tools_stay_on_the_computer() {
     let pc = Computer::ready("Desk");
     let tool = r#"{"type": "stdio", "command": "npx", "args": ["x"], "env": {"X_TOKEN": {"secret": "files/X_TOKEN"}}}"#;

@@ -9,11 +9,14 @@ The newest version is at the top. Mytopus uses [semantic versioning](https://sem
 agents and reading their files was only tested with made-up samples.
 
 - **One memory for all agents:** facts, rules, skills, connections to tools, tasks, handoff notes and chats.
-- **Your agents, together.** It connects Claude Code, the Claude app for the desktop, Codex, Cursor, GitHub Copilot in
-  the terminal, Antigravity, OpenCode, Hermes and DeepSeek Harness, and other agents by hand. You see every change in
-  their files before you connect them.
-- **You decide.** Rules, skills and connections that an agent proposes wait for your OK. What your agents save can be
-  undone, until you erase it for good.
+- **Your agents, together.** It connects Claude Code, the Claude app for the desktop, Codex, Grok Build (the former
+  Cursor), GitHub Copilot in the terminal, Antigravity, OpenCode, Hermes and DeepSeek Harness, and other agents by hand,
+  also with a folder of their own. You see every change in their files before you connect them.
+- **Everything stays up to date.** Mytopus keeps looking for what is new in your agents: what they learned, rules,
+  skills, ready-made commands, connections, and files in the folders of your projects. For each kind, you choose whether
+  it comes in by itself, waits for your OK, or is left alone.
+- **You decide.** Rules, skills and connections that an agent proposes wait for your OK, unless you want it otherwise.
+  What your agents save can be undone, until you erase it for good.
 - **Areas,** to choose which agent can see what.
 - **An encrypted copy** in a cloud drive, any other folder, a web folder (WebDAV), S3 or a server with SSH. It keeps
   several computers up to date.

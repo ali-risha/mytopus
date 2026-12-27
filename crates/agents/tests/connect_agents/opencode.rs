@@ -171,6 +171,7 @@ fn finds_what_the_agent_knows() {
         "file agents/team/tester.md",
         "file commands/deploy.md",
         "file themes/night.json",
+        "skill deploy: SKILL.md",
     ];
     check_found(computer, ID, &found);
 }

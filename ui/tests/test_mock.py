@@ -8,7 +8,7 @@ import pytest
 
 from mock.contract import ERROR_CODES, METHODS, check_answer, check_request, differences
 from mock.data import GOOGLE_DRIVE, SCENES, friendly, new, quarrel
-from mock.program import EVERYTHING, Problem
+from mock.program import EVERYTHING, NOTHING, USUAL_WAYS, Problem
 from mock.proof import digest, prove
 from mock.server import Server
 
@@ -67,6 +67,41 @@ def test_all_answers_fit_the_contract(scene):
     assert program.complaints == []
 
 
+def a_custom_agent(program):
+    """Add an agent with its folder, connect it, look at it, and take it away again."""
+    one = program.call("agents.other", {"name": "Garden helper", "folder": "D:\\Garden"})["id"]
+    shown = next(a for a in program.call("agents.list", {})["agents"] if a["id"] == one)
+    assert (shown["connected"], shown["installed"], shown["folder"], shown["options"]) == (False, True, "D:\\Garden", NOTHING)
+    options = {**NOTHING, "text": True}
+    preview = program.call("agents.preview", {"id": one, "options": options})
+    assert [change["path"] for change in preview["changes"]] == ["D:\\Garden\\AGENTS.md"]
+    program.call("agents.connect", {"id": one, "options": options, "stamp": preview["stamp"]})
+    program.call("agents.bring_in", {"id": one, "area": "personal", "keys": [], "left": []})
+    assert next(a for a in program.call("agents.list", {})["agents"] if a["id"] == one)["reviewed"]
+    with pytest.raises(Problem) as problem:
+        program.call("agents.forget", {"id": one})
+    assert problem.value.body["code"] == "not_allowed"
+    program.call("agents.disconnect", {"id": one, "stamp": program.call("agents.preview", {"id": one, "remove": True})["stamp"]})
+    program.call("agents.forget", {"id": one})
+
+
+@pytest.mark.parametrize("folder", ["Garden", "D:\\", "C:\\Users\\sam", "C:\\Users\\sam\\.mytopus\\vault", "C:\\Users\\sam\\.codex\\skills", "D:\\missing"])
+def test_folders_that_are_not_for_one_agent(folder):
+    program = friendly()
+    with pytest.raises(Problem) as problem:
+        program.call("agents.other", {"name": "Garden helper", "folder": folder})
+    assert problem.value.body["code"] == "invalid"
+    assert len(program.agents) == len(friendly().agents)
+
+
+def test_a_choice_for_one_kind_leaves_the_others():
+    program = friendly()
+    before = program.call("settings.get", {})["sync"]
+    assert before == USUAL_WAYS
+    program.call("settings.set", {"sync": {"skills": "auto"}})
+    assert program.call("settings.get", {})["sync"] == {**before, "skills": "auto"}
+
+
 def test_a_whole_life():
     """One after the other: set up, connect, save, approve, move, undo, erase, and so on."""
     program = new()
@@ -78,9 +113,14 @@ def test_a_whole_life():
 
     stamp = program.call("agents.preview", {"id": "claude-code"})["stamp"]
     program.call("agents.connect", {"id": "claude-code", "options": EVERYTHING, "stamp": stamp})
-    program.call("agents.bring_in", {"id": "claude-code", "area": "personal", "keys": ["a", "d"]})
-    other = program.call("agents.other", {"name": "Kitchen helper"})
+    program.call("agents.bring_in", {"id": "claude-code", "area": "personal", "keys": ["a", "d"], "left": ["b"]})
+    other = program.call("agents.other", {"name": "Kitchen helper", "folder": None})
+    assert program.call("agents.text", {"id": other["id"]}) == other
     program.call("agents.forget", {"id": other["id"]})
+    a_custom_agent(program)
+    with pytest.raises(Problem) as problem:
+        program.call("agents.text", {"id": "codex"})
+    assert problem.value.body["code"] == "not_found"
 
     area = program.call("areas.save", {"title": "Garden", "project": True})["id"]
     one = program.call("items.save", {"kind": "fact", "area": area, "title": "Roses", "text": "Water them."})["id"]

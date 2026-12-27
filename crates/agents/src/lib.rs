@@ -6,7 +6,7 @@ pub mod connectors;
 pub mod machine;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mytopus_core::chat::Chat;
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,7 @@ pub struct Tool {
 }
 
 /// What an agent should have after connecting or refreshing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Wanted {
     /// Full path of the `mytopus` program, for the MCP server and the hooks.
     pub program: PathBuf,
@@ -120,6 +120,10 @@ pub struct Wanted {
     /// Customizations that only this agent understands, by path relative to its settings folder,
     /// as in [`FoundItem::File`].
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Files of the person whose content the brain has as an earlier version of the same skill or
+    /// customization: the full path, and the SHA-256 of that content as in [`Record::files`]. As
+    /// long as they say exactly that, they can be brought up to date without losing anything.
+    pub settled: BTreeMap<PathBuf, String>,
 }
 
 /// How much text an agent can take in its personal instruction file.
@@ -197,7 +201,24 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub origin: PathBuf,
+    pub from: Source,
     pub what: FoundItem,
+}
+
+/// Whose something is that an agent has. The person decides about each of them separately.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The person or the agent itself made it, for all work.
+    Own,
+    /// It came with the person's account at the maker of the agent, for example from their
+    /// company.
+    Account,
+    /// It belongs to a plugin with this name.
+    Plugin(String),
+    /// A ready-made command, written as a skill so that other agents understand it.
+    Command,
+    /// It lies in this folder of a project and only counts for work there.
+    Project(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +258,11 @@ pub trait Connector: Send + Sync {
     fn plan_removal(&self, machine: &Machine, last: &Record) -> Result<Plan, AgentError>;
     /// What the agent already has. Leaves out everything Mytopus wrote itself.
     fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError>;
+    /// What lies for this agent in the folder of a project: instructions, rules, skills and
+    /// commands. Everything in it comes from [`Source::Project`].
+    fn find_in_project(&self, _machine: &Machine, _project: &Path) -> Vec<Found> {
+        Vec::new()
+    }
 }
 
 /// Points to one chat without reading it.

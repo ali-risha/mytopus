@@ -1,11 +1,14 @@
 //! The Mytopus part in the file with the person's own instructions.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::draft::{Draft, Opened};
 use super::edit::{decode, encode, markdown, settings};
 use super::files::{self, unknown};
 use crate::{AgentError, Machine};
+
+/// What goes into the file, as part of a sentence.
+const WHAT: &str = "your instructions and facts";
 
 /// The file that an agent reads at the start of every chat.
 pub(crate) struct Text {
@@ -20,9 +23,12 @@ pub(crate) struct Text {
     /// Another agent's file that this agent reads only as long as its own file is missing. A new
     /// file would hide the instructions in there.
     pub instead: Option<fn(&Machine) -> PathBuf>,
+    /// Nobody knows which of the files the agent reads. Then it is the first one that is there, and
+    /// if all are missing, the first one is made.
+    pub first: bool,
     /// More files with the person's instructions that the agent reads as well. Mytopus only looks
-    /// at them.
-    pub others: fn(&Machine) -> Vec<PathBuf>,
+    /// at them. Gets the agent's folder.
+    pub others: fn(&Machine, &Path) -> Vec<PathBuf>,
 }
 
 impl Text {
@@ -32,7 +38,8 @@ impl Text {
         largest: super::edit::LARGEST_FILE,
         never_new: None,
         instead: None,
-        others: |_| Vec::new(),
+        first: false,
+        others: |_, _| Vec::new(),
     };
 }
 
@@ -58,17 +65,34 @@ pub(crate) fn plan(draft: &mut Draft, wanted: &str) -> Result<(), AgentError> {
         return Ok(());
     };
     let mut wanted = wanted.trim();
-    let mut pages = Vec::new();
+    let mut pages: Vec<Page> = Vec::new();
+    let mut links = Vec::new();
     for name in table.files {
         let path = draft.folder.join(name);
-        match draft.open(&path, "your instructions and facts", markdown::START)? {
+        if table.first && draft.leads_out(&path) {
+            // Often a link to another one of these files.
+            links.push(path);
+            continue;
+        }
+        match draft.open(&path, WHAT, markdown::START)? {
             Opened::File(data) => pages.push(open(path, data)?),
             // The agent may read just this one. Our part in another file would be of no use.
             Opened::Link => wanted = "",
         }
     }
-    let last = pages.len().saturating_sub(1);
-    let chosen = pages.iter().position(Page::is_used).unwrap_or(last);
+    if let Some(link) = links.first()
+        && pages.iter().all(|page| page.data.is_none())
+    {
+        draft.open(link, WHAT, markdown::START)?;
+        wanted = "";
+    }
+    let chosen = if table.first {
+        pages.iter().position(|page| page.data.is_some())
+    } else {
+        let last = pages.len().saturating_sub(1);
+        Some(pages.iter().position(Page::is_used).unwrap_or(last))
+    };
+    let chosen = chosen.unwrap_or(0);
     for (index, page) in pages.into_iter().enumerate() {
         let block = if index == chosen && !wanted.is_empty() {
             allowed(draft, table, &page, wanted)?
@@ -136,7 +160,7 @@ fn allowed<'a>(
 }
 
 /// Whether the file says anything. It is only looked at, so it may be behind a link.
-fn fs_has_text(path: &std::path::Path) -> bool {
+fn fs_has_text(path: &Path) -> bool {
     let Ok(real) = std::fs::canonicalize(path) else {
         return false;
     };

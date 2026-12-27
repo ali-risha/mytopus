@@ -24,12 +24,14 @@ use time::OffsetDateTime;
 
 use crate::agents::check_connected;
 use crate::areas::area_for;
-use crate::brief::{FACTS_HEADING, fact_line, source};
+use crate::brief::{FACTS_HEADING, SOURCE, fact_line, source};
+use crate::config::Mode;
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{plain_words, tool_text};
 use crate::show::{Show, short};
 use crate::{App, Brain, Inner, hold};
 
+const MAX_PROJECT_SKILLS: usize = 30;
 /// An agent that went astray must not flood the brain.
 const MAX_SAVES: usize = 120;
 /// Letters of an entry in a list of results.
@@ -711,7 +713,10 @@ impl Session {
 
     /// Rules, facts, tasks and the last handoff of an area and of the personal one.
     fn overview(&self, brain: &Brain, area: Option<&Space>, room: &Room) -> String {
-        let known = self.app.already_reads(brain, &self.agent);
+        let folder = hold(&self.now).folder.clone();
+        let known = self
+            .app
+            .already_reads(brain, &self.agent, folder.as_deref());
         let show = brain.show();
         let is_here =
             |v: &&View| v.body.space == PERSONAL || area.is_some_and(|a| a.id == v.body.space);
@@ -751,6 +756,21 @@ impl Session {
                 "\nMore rules, read them with `recall`: {}\n",
                 left_out.join(", ")
             );
+        }
+
+        // Those of a project are not in the agent's own folder, because they only count here.
+        let skills = of_kind(Kind::Skill).into_iter();
+        let skills = skills.filter(|s| s.body.field(SOURCE) == Some("project"));
+        let mut skills = skills.take(MAX_PROJECT_SKILLS).peekable();
+        if skills.peek().is_some() {
+            text.push_str(
+                "\n## Skills of this project\n\nWhen one of them fits your work, read it first with `recall` and its id.\n\n",
+            );
+            for skill in skills {
+                let (id, name) = (skill.id.short(), &skill.body.name);
+                let about = skill_about(&skill.body.text).unwrap_or_default();
+                let _ = writeln!(text, "- [{id}] {name}: {}", short(&about, 200));
+            }
         }
 
         let facts = of_kind(Kind::Fact).into_iter();
@@ -923,7 +943,22 @@ impl Session {
     }
 
     /// Save a draft. If there is an entry with this title already, the agent has to decide.
-    fn save(&self, brain: &mut Brain, draft: Draft) -> Answer<Saved> {
+    fn save(&self, brain: &mut Brain, mut draft: Draft) -> Answer<Saved> {
+        if matches!(
+            draft.kind,
+            Kind::Fact | Kind::Instruction | Kind::Skill | Kind::Tool
+        ) {
+            match brain.config.sync.of_kind(draft.kind) {
+                Mode::Auto => draft.no_need_to_ask = true,
+                Mode::Ask => draft.ask = true,
+                Mode::Off => {
+                    let message = "The person has switched off that agents save things of this kind. Nothing was saved.";
+                    return Err(ApiError::new(Code::NotAllowed, message).hint(
+                        "Go on without it. The person can change that in the settings of Mytopus.",
+                    ));
+                }
+            }
+        }
         match brain.store.save(&self.who, draft) {
             Ok(saved) => Ok(saved),
             Err(BrainError::Exists(Some(id))) => {
@@ -978,6 +1013,12 @@ impl Session {
             let mut views = Vec::new();
             for id in &params.ids {
                 views.push(self.entry(brain, id)?);
+            }
+            let is_fact = |view: &View| view.kind == Kind::Fact;
+            if brain.config.asks_about_facts() && views.iter().any(is_fact) {
+                let message = "The person decides about every change to what is known about them. Nothing was deleted.";
+                return Err(ApiError::new(Code::NotAllowed, message)
+                    .hint("Tell the person what is wrong. They can delete it in the Mytopus app."));
             }
             let ids: Vec<_> = views.iter().map(|v| v.id.clone()).collect();
             brain.store.delete(&self.who, &ids)?;
@@ -1260,6 +1301,25 @@ impl Session {
 }
 
 /// What became of something an agent wanted to save.
+/// What a skill says about itself: `description` at its beginning.
+fn skill_about(text: &str) -> Option<String> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    lines.next().filter(|first| first.trim_end() == "---")?;
+    let mut head = lines.take_while(|line| line.trim_end() != "---");
+    let first = head.find_map(|line| line.strip_prefix("description:"))?;
+    let first = first.trim();
+    // Longer ones go on in the next lines, which are indented.
+    let mut parts = Vec::new();
+    if !first.is_empty() && !first.starts_with(['>', '|']) {
+        parts.push(first);
+    }
+    let more = head.take_while(|line| line.starts_with([' ', '\t']) || line.trim().is_empty());
+    parts.extend(more.map(str::trim).filter(|line| !line.is_empty()));
+    let about = parts.join(" ");
+    let about = about.trim_matches(['"', '\'']);
+    (!about.is_empty()).then(|| about.to_owned())
+}
+
 fn outcome(saved: &Saved) -> String {
     let id = saved.id.short();
     if saved.waiting {

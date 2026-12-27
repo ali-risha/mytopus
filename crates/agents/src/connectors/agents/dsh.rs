@@ -4,8 +4,9 @@
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
 use crate::Limits;
@@ -46,11 +47,14 @@ pub(super) static AGENT: Agent = Agent {
     skills: Some(Skills {
         folder: Folder::Shared,
         also: &["skills"],
-        deep: false,
-        built_in: None,
+        ..Skills::SIMPLE
     }),
     notes: &[
         "DeepSeek Harness can't show your open tasks when a chat starts. You can ask it for them.",
     ],
+    project: Project {
+        instructions: &["AGENTS.md"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };

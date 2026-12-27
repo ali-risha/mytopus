@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use mytopus_agents::{
     AgentError, Change, ChatReader, ChatRef, Connector, Detected, Found, FoundItem, Limits,
-    Machine, Os, Plan, Record, Skill, Tool, Transport, Wanted,
+    Machine, Os, Plan, Record, Skill, Source, Tool, Transport, Wanted,
 };
 use mytopus_app::{ApiError, App, Known, Places};
 use mytopus_core::chat::{Chat, Message, Role};
@@ -303,6 +303,8 @@ impl Computer {
 
 /// A made-up agent that keeps everything in `.testy`:
 /// `RULES.md`, `skills/`, `tools.json`, `memory/`, `themes/` and `chats/`.
+/// Its account brings skills into `account/`, plugins have theirs in `plugins/<name>/`, and
+/// commands are in `commands/`. In a project it reads `TESTY.md` and `.testy/skills/`.
 pub struct Testy;
 
 const START: &str = "<!-- mytopus -->\n";
@@ -321,6 +323,28 @@ fn below(root: &Path) -> BTreeMap<String, PathBuf> {
             let name = f.path().strip_prefix(root).unwrap().to_str().unwrap();
             (name.replace('\\', "/"), f.path().to_owned())
         })
+        .collect()
+}
+
+fn hash(data: &[u8]) -> String {
+    let hash = sha2::Digest::finalize(sha2::Digest::chain_update(
+        <sha2::Sha256 as sha2::Digest>::new(),
+        data,
+    ));
+    mytopus_core::ids::hex(&hash)
+}
+
+/// All skills in a folder, with the folder of each.
+fn skills_in(folder: &Path) -> Vec<(PathBuf, Skill)> {
+    let mut skills: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
+    for (name, path) in below(folder) {
+        let (skill, file) = name.split_once('/').unwrap();
+        let files = skills.entry(skill.into()).or_default();
+        files.insert(file.into(), read(&path).unwrap());
+    }
+    let skills = skills.into_iter();
+    skills
+        .map(|(name, files)| (folder.join(&name), Skill { name, files }))
         .collect()
 }
 
@@ -427,10 +451,18 @@ impl Connector for Testy {
         });
         let extras = wanted.files.iter().map(|(p, d)| (root.join(p), d));
         for (path, data) in skills.chain(extras) {
-            if read(&path).is_some() && !last.files.contains_key(&path) {
-                continue; // It belongs to the person.
+            let there = read(&path).map(|there| hash(&there));
+            match (last.files.get(&path), there) {
+                (None, Some(_)) => continue, // It belongs to the person.
+                (Some(ours), Some(there)) if *ours != there && there != hash(data) => {
+                    // They have changed it.
+                    record.files.insert(path.clone(), ours.clone());
+                    files.remove(&path);
+                    continue;
+                }
+                _ => {}
             }
-            record.files.insert(path.clone(), String::new());
+            record.files.insert(path.clone(), hash(data));
             files.insert(path, Some(data.clone()));
         }
         Ok(plan(&root, files, last, record))
@@ -457,7 +489,35 @@ impl Connector for Testy {
     fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError> {
         let root = root(machine);
         let mut found = Vec::new();
-        let mut add = |origin: PathBuf, what| found.push(Found { origin, what });
+        let mut push = |origin: PathBuf, from, what| found.push(Found { origin, from, what });
+        for (folder, skill) in skills_in(&root.join("skills")) {
+            let is_ours = |(name, data): (&String, &Vec<u8>)| {
+                last.files.get(&folder.join(name)) == Some(&hash(data))
+            };
+            if !skill.files.iter().all(is_ours) {
+                push(folder, Source::Own, FoundItem::Skill(skill));
+            }
+        }
+        for (folder, skill) in skills_in(&root.join("account")) {
+            push(folder, Source::Account, FoundItem::Skill(skill));
+        }
+        let plugins = fs::read_dir(root.join("plugins")).into_iter().flatten();
+        for plugin in plugins.flatten() {
+            let from = Source::Plugin(plugin.file_name().into_string().unwrap());
+            for (folder, skill) in skills_in(&plugin.path()) {
+                push(folder, from.clone(), FoundItem::Skill(skill));
+            }
+        }
+        for (name, path) in below(&root.join("commands")) {
+            let files = BTreeMap::from([("SKILL.md".into(), read(&path).unwrap())]);
+            let name = name.trim_end_matches(".md").into();
+            push(
+                path,
+                Source::Command,
+                FoundItem::Skill(Skill { name, files }),
+            );
+        }
+        let mut add = |origin: PathBuf, what| push(origin, Source::Own, what);
         let rules = root.join("RULES.md");
         let own = own_rules(&String::from_utf8(read(&rules).unwrap_or_default()).unwrap());
         if !own.is_empty() {
@@ -467,18 +527,6 @@ impl Connector for Testy {
             let title = name.trim_end_matches(".md").to_owned();
             let text = fs::read_to_string(&path).unwrap();
             add(path, FoundItem::Fact { title, text });
-        }
-        let mut skills: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
-        for (name, path) in below(&root.join("skills")) {
-            if !last.files.contains_key(&path) {
-                let (skill, file) = name.split_once('/').unwrap();
-                let files = skills.entry(skill.into()).or_default();
-                files.insert(file.into(), read(&path).unwrap());
-            }
-        }
-        for (name, files) in skills {
-            let origin = root.join("skills").join(&name);
-            add(origin, FoundItem::Skill(Skill { name, files }));
         }
         for (name, path) in below(&root.join("themes")) {
             if !last.files.contains_key(&path) {
@@ -499,6 +547,23 @@ impl Connector for Testy {
             }
         }
         Ok(found)
+    }
+
+    fn find_in_project(&self, _: &Machine, project: &Path) -> Vec<Found> {
+        let from = Source::Project(project.into());
+        let rules = project.join("TESTY.md");
+        let rules = fs::read_to_string(&rules).map(|text| Found {
+            origin: rules,
+            from: from.clone(),
+            what: FoundItem::Instructions { text },
+        });
+        let skills = skills_in(&project.join(".testy/skills")).into_iter();
+        let skills = skills.map(|(origin, skill)| Found {
+            origin,
+            from: from.clone(),
+            what: FoundItem::Skill(skill),
+        });
+        rules.into_iter().chain(skills).collect()
     }
 }
 

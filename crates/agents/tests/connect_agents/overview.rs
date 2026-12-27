@@ -18,6 +18,7 @@ fn all_agents_are_known_by_their_id() {
             "claude-desktop",
             "codex",
             "cursor",
+            "grok",
             "copilot",
             "antigravity",
             "opencode",
@@ -62,6 +63,7 @@ fn installed_agents_are_seen() {
         ("claude-code", ".claude/history.jsonl"),
         ("codex", ".codex/config.toml"),
         ("cursor", ".cursor/x"),
+        ("grok", ".grok/x"),
         ("copilot", ".copilot/x"),
         ("antigravity", ".gemini/antigravity/x"),
         ("antigravity", ".gemini/config/x"),
@@ -79,6 +81,11 @@ fn installed_agents_are_seen() {
     // Another program of the same company.
     let computer = Computer::with(&[(".gemini/settings.json", "{}")]);
     assert!(!agent("antigravity").detect(&computer.machine).installed);
+    // The app Grok Build keeps its chats in the folder of the program for the terminal.
+    let computer = Computer::with(&[(".grok/agent-host-daemon/x/store.db", "")]);
+    assert!(!agent("grok").detect(&computer.machine).installed);
+    computer.write(".grok/config.toml", "");
+    assert!(agent("grok").detect(&computer.machine).installed);
 }
 
 #[test]
@@ -89,6 +96,7 @@ fn moved_folders_are_found() {
         ("copilot", "COPILOT_HOME", "copilot-instructions.md"),
         ("hermes", "HERMES_HOME", "config.yaml"),
         ("dsh", "DSH_HOME", "AGENTS.md"),
+        ("grok", "GROK_HOME", "rules/mytopus.md"),
         ("opencode", "XDG_CONFIG_HOME", "opencode/AGENTS.md"),
     ] {
         let mut computer = Computer::new();
@@ -204,6 +212,7 @@ fn the_start_note_has_the_form_that_each_agent_reads() {
         ("opencode", None),
         ("hermes", None),
         ("dsh", None),
+        ("grok", None),
         ("general", None),
         ("unknown", None),
     ] {
@@ -245,6 +254,46 @@ fn looking_through_a_large_computer_is_quick() {
     // The fastest one, because the computer may be busy with something else for a moment.
     let time = (0..3).map(look).min().unwrap();
     assert!(time < Duration::from_secs(10), "{time:?}");
+}
+
+/// Mytopus looks for something new every minute. People have thousands of old chats, and hundreds of
+/// skills in their plugins.
+#[test]
+fn looking_again_and_again_is_cheap() {
+    let computer = Computer::new();
+    for number in 0..200 {
+        let plugin = number / 10;
+        let skill = format!("plugins/cache/market/p{plugin}/1.0.0/skills/skill-{number}");
+        for folder in [".claude", "my otter"] {
+            let text = "Make tea.\n".repeat(400);
+            let text = format!("---\nname: skill-{number}\ndescription: x\n---\n{text}");
+            computer.write(&format!("{folder}/{skill}/SKILL.md"), text);
+            computer.write(&format!("{folder}/{skill}/scripts/run.py"), "print()");
+            computer.write(&format!("{folder}/{skill}/more/cups.md"), "Two.");
+        }
+    }
+    for number in 0..2_000 {
+        let project = number / 100;
+        let name = format!(".claude/projects/project-{project}/{number}.jsonl");
+        computer.write(&name, "{}");
+    }
+    let old = computer.path(".claude/projects");
+    // The custom agent keeps its plugins under another name, because a cache is never looked at.
+    let plugins = computer.path("my otter/plugins");
+    std::fs::rename(plugins.join("cache"), plugins.join("all")).unwrap();
+    for id in ["claude-code", CUSTOM] {
+        if id == CUSTOM {
+            std::fs::rename(&old, computer.path("my otter/everything")).unwrap();
+        }
+        assert_eq!(computer.find(id).len(), 200, "{id}");
+        let look = |_| {
+            let start = Instant::now();
+            computer.find(id);
+            start.elapsed()
+        };
+        let time = (0..3).map(look).min().unwrap();
+        assert!(time < Duration::from_secs(5), "{id}: {time:?}");
+    }
 }
 
 /// One bad file must not hide everything else.

@@ -1,12 +1,16 @@
 //! The table that describes an agent. Everything else in this folder works from these tables, so a
 //! new agent needs one more table and hardly any code. See `docs/add-an-agent.md`.
 
+use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::copies::{self, Skills};
+use super::copies;
 use super::draft::Draft;
 use super::find::{self, Note};
 use super::hooks::{self, Hook};
+use super::project::{self, Project};
+use super::skills::Skills;
 use super::text::{self, Text};
 use super::tools::{self, Tools};
 use crate::{AgentError, Connector, Detected, Found, Limits, Machine, Plan, Record, Wanted};
@@ -21,6 +25,9 @@ pub(crate) struct Agent {
     pub folder: fn(&Machine) -> PathBuf,
     /// Other files or folders that show that the agent is installed.
     pub signs: fn(&Machine) -> Vec<PathBuf>,
+    /// Names in the settings folder that belong to another program. If there is nothing else in it,
+    /// the agent is not installed.
+    pub of_others: &'static [&'static str],
     /// How much text of ours is good for this agent.
     pub limits: Limits,
     /// The file with the person's own instructions for all chats.
@@ -36,8 +43,14 @@ pub(crate) struct Agent {
     /// Files that only this agent understands and that can move to another computer, as patterns.
     /// Never a file that runs by itself, that holds logins, or that one of the layers above edits.
     pub extras: &'static [&'static str],
+    /// Those of the extras that are ready-made commands, also as patterns. Mytopus writes them as
+    /// skills for other agents. The part of the name behind the last fixed folder is the name of
+    /// the skill.
+    pub commands: &'static [&'static str],
     /// Reads what the agent has remembered on its own.
     pub memories: fn(&Path, &Machine) -> Vec<Note>,
+    /// What the agent reads in the folder of a project.
+    pub project: Project,
     /// Plain sentences for the person: what to do after connecting, and what this agent can't do.
     pub notes: &'static [&'static str],
 }
@@ -49,6 +62,7 @@ impl Agent {
         name: "",
         folder: |machine| machine.home.clone(),
         signs: |_| Vec::new(),
+        of_others: &[],
         limits: Limits { bytes: 0, lines: 0 },
         text: None,
         tools: None,
@@ -56,7 +70,9 @@ impl Agent {
         skills: None,
         rules: &[],
         extras: &[],
+        commands: &[],
         memories: |_, _| Vec::new(),
+        project: Project::NOTHING,
         notes: &[],
     };
 
@@ -66,15 +82,28 @@ impl Agent {
         self.rules.iter().chain(self.extras).copied()
     }
 
+    /// Whether only other programs use the settings folder.
+    fn is_of_others(&self, folder: &Path) -> bool {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return false;
+        };
+        let is_other = |name: &OsStr| self.of_others.iter().any(|other| name == *other);
+        // One more than the names says enough, however many files there are.
+        let entries = entries.flatten().take(self.of_others.len() + 1);
+        let entries: Vec<bool> = entries.map(|entry| is_other(&entry.file_name())).collect();
+        !entries.is_empty() && entries.into_iter().all(|is_other| is_other)
+    }
+
     /// Connecting, refreshing and removing are the same work: compare what is there with what
-    /// should be there. For a removal, that is nothing.
-    fn compare(
+    /// should be there. For a removal, that is nothing. `folder` is the agent's settings folder.
+    pub fn compare(
         &'static self,
         machine: &Machine,
+        folder: PathBuf,
         wanted: Option<&Wanted>,
         last: &Record,
     ) -> Result<Plan, AgentError> {
-        let mut draft = Draft::new(self, machine, last, wanted.is_none());
+        let mut draft = Draft::new(self, machine, folder, last, wanted.is_none());
         text::plan(&mut draft, wanted.map_or("", |wanted| &wanted.text))?;
         tools::plan(&mut draft, wanted)?;
         hooks::plan(&mut draft, wanted.filter(|wanted| wanted.hooks))?;
@@ -98,7 +127,8 @@ impl Connector for &'static Agent {
 
     fn detect(&self, machine: &Machine) -> Detected {
         let folder = (self.folder)(machine);
-        let installed = folder.exists() || (self.signs)(machine).iter().any(|sign| sign.exists());
+        let is_there = folder.exists() && !self.is_of_others(&folder);
+        let installed = is_there || (self.signs)(machine).iter().any(|sign| sign.exists());
         Detected {
             installed,
             folder: Some(folder),
@@ -107,15 +137,19 @@ impl Connector for &'static Agent {
     }
 
     fn plan(&self, machine: &Machine, wanted: &Wanted, last: &Record) -> Result<Plan, AgentError> {
-        self.compare(machine, Some(wanted), last)
+        self.compare(machine, (self.folder)(machine), Some(wanted), last)
     }
 
     fn plan_removal(&self, machine: &Machine, last: &Record) -> Result<Plan, AgentError> {
-        self.compare(machine, None, last)
+        self.compare(machine, (self.folder)(machine), None, last)
     }
 
     fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError> {
-        Ok(find::find(self, machine, last))
+        Ok(find::find(self, machine, &(self.folder)(machine), last))
+    }
+
+    fn find_in_project(&self, machine: &Machine, project: &Path) -> Vec<Found> {
+        project::find(self, machine, project)
     }
 }
 
@@ -129,7 +163,6 @@ mod tests {
     use crate::{Change, Os, Tool, Transport};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
-    use std::fs;
 
     /// An agent that keeps its tools and the start note in the same file.
     const fn in_one_file(format: Format) -> Agent {
@@ -236,7 +269,7 @@ mod tests {
                     skills: Vec::new(),
                     tools: Vec::new(),
                     hooks: true,
-                    files: BTreeMap::new(),
+                    ..Wanted::default()
                 };
 
                 let (changes, now) = step(&mut record, Some(&wanted));

@@ -50,6 +50,12 @@ pub enum BrainError {
     ChangedAgain,
     #[error("{0}")]
     Invalid(String),
+    /// Nobody can say yes to files that nobody can see here yet.
+    #[error(
+        "Some files of this have not arrived on this computer yet. Please try again in a few \
+         minutes."
+    )]
+    NotHereYet,
 }
 
 /// Who wants to do something.
@@ -143,6 +149,11 @@ pub struct Draft {
     pub even_if_secret: bool,
     /// Let it wait for the person in any case, because they have not seen all of it yet.
     pub ask: bool,
+    /// The person has chosen that this kind of thing from agents needs no OK. What looks odd
+    /// still waits, and so does what builds on something that nobody has said yes to.
+    pub no_need_to_ask: bool,
+    /// The files are all that there are, so any other goes away.
+    pub all_files: bool,
 }
 
 impl Draft {
@@ -160,6 +171,8 @@ impl Draft {
             beside: false,
             even_if_secret: false,
             ask: false,
+            no_need_to_ask: false,
+            all_files: false,
         }
     }
 
@@ -471,6 +484,20 @@ impl Store {
             ));
         }
         reasons
+    }
+
+    /// All versions that there ever were of things of these kinds, also those that were replaced,
+    /// refused or deleted. What was erased is not among them.
+    pub fn ever(&self, kinds: &[Kind]) -> Vec<(ItemId, OpId, Arc<Body>)> {
+        let items = self.state().items.values();
+        let items = items.filter(|item| kinds.contains(&item.kind) && !item.forgotten);
+        let versions = items.flat_map(|item| item.versions.iter().map(move |v| (item, v)));
+        versions
+            .filter_map(|(item, version)| {
+                let body = body_of(self, version.body.as_ref())?;
+                Some((item.id.clone(), version.op.clone(), body))
+            })
+            .collect()
     }
 
     /// Everything that waits for the person, oldest first.
@@ -986,16 +1013,11 @@ fn put(
     Ok(())
 }
 
-/// Nobody can say yes to files that nobody can see here yet.
 fn check_arrived(store: &Store, body: &Body) -> Result<(), BrainError> {
     if body.files.values().all(|f| store.blobs().has(&f.blob)) {
         return Ok(());
     }
-    Err(BrainError::Invalid(
-        "Some files of this have not arrived on this computer yet. Please try again in a few \
-         minutes."
-            .into(),
-    ))
+    Err(BrainError::NotHereYet)
 }
 
 /// Whether these files can be next to each other in one folder on every computer.
@@ -1059,9 +1081,17 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, mut odd: Odd) -> Result<
         let twin = store.find_named(draft.kind, &draft.space, &draft.name, agent.as_deref());
         match (&target, twin) {
             // For an agent, proposing the same skill again means a new version of it.
-            (None, Some(twin)) if !matches!(who, Who::Person) => target = Some(twin),
+            (None, Some(twin)) if is_agent || *who == Who::Folder => target = Some(twin),
             (None, Some(twin)) => return Err(BrainError::Exists(Some(twin))),
-            (Some(id), Some(twin)) if *id != twin => return Err(BrainError::Exists(Some(twin))),
+            (Some(id), Some(twin)) if *id != twin => {
+                // Two computers can have brought in the same at the same time. Both stay usable.
+                let had_it = store.view(who, id).is_some_and(|view| {
+                    view.body.space == draft.space && same_file_name(&view.body.name, &draft.name)
+                });
+                if !(had_it && matches!(who, Who::Import { .. })) {
+                    return Err(BrainError::Exists(Some(twin)));
+                }
+            }
             _ => {}
         }
     }
@@ -1134,7 +1164,7 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, mut odd: Odd) -> Result<
         if let Some(earlier) = earlier {
             parents = earlier.heads;
             base = Some(earlier.body);
-        } else if !who.approves() {
+        } else if !who.approves() || draft.ask {
             // A new proposal takes the place of an older one.
             parents.extend(waiting.iter().map(|v| v.op.clone()));
             is_base_used = proposed.is_none();
@@ -1155,6 +1185,9 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, mut odd: Odd) -> Result<
     for (name, value) in &draft.fields {
         body.set_field(name, value.as_deref());
     }
+    if draft.all_files {
+        body.files.retain(|path, _| draft.files.contains_key(path));
+    }
     let mut new_files = Vec::new();
     for (path, data) in draft.files {
         let Some(data) = data else {
@@ -1172,14 +1205,16 @@ fn write_draft(w: &mut Writer, who: &Who, draft: Draft, mut odd: Odd) -> Result<
     let mut paths: BTreeSet<&String> = body.files.keys().collect();
     paths.extend(new_files.iter().map(|(path, _)| path));
     check_names(draft.kind, paths.into_iter())?;
-    let is_approved = who.approves() && !draft.ask;
-    if who.approves() {
+    if who.approves() || draft.no_need_to_ask {
         check_arrived(store, &body)?;
-    } else if !is_base_used {
+    }
+    if !is_base_used {
         // Parts of what still waits come along. Nobody said yes to them yet.
         let known: BTreeSet<String> = odd.reasons.drain(..).collect();
         odd.reasons = known.union(&store.odd_in(&body)).cloned().collect();
     }
+    let is_wanted = draft.no_need_to_ask && is_base_used && odd.reasons.is_empty();
+    let is_approved = !draft.ask && (who.approves() || is_wanted);
     let unchanged = base.as_ref().is_some_and(|b| b.same_content(&body)) && new_files.is_empty();
     if let (true, Some(id)) = (unchanged, &target) {
         return Ok(Saved {

@@ -40,8 +40,8 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 | **Somebody with another account on your computer** | They can't read the files of Mytopus, unless they are an administrator. The page of `mytopus ui` opens only with a code that works once. | See that Mytopus runs. |
 | **Somebody in the same network**, for example in a café | The connection to the place of the copy is encrypted, and Mytopus opens no door into the network. | See which server you use. |
 | **A computer that you removed** | It gets no new keys, and nothing that it saves counts any more. | Keep what was on it before. As long as it gets into the place of your copy, [shut out your other computers](#if-computers-shut-out-each-other) until you decide. |
-| **A web page, an e-mail or a document** with a hidden order that one of your agents reads | Rules, skills and connections wait for your OK. Mytopus looks for typical orders in every text that an agent wants to save. | Get a false fact into your memory, or an order that Mytopus does not recognize. You see on the first page what was saved, and can undo it. |
-| **A skill or a tool that wants to do harm** | It waits for your OK, and Mytopus shows what it starts and where it connects to. | After your OK: everything that your agent can do. |
+| **A web page, an e-mail or a document** with a hidden order that one of your agents reads | Rules, skills and connections wait for your OK, unless you have changed that in the settings. Mytopus looks for typical orders in every text that an agent wants to save. | Get a false fact into your memory, or an order that Mytopus does not recognize. You see on the first page what was saved, and can undo it. |
+| **A skill or a tool that wants to do harm** | It waits for your OK, unless you have changed that in the settings, and Mytopus shows what it starts and where it connects to. | After your OK: everything that your agent can do. |
 | **A harmful program on your computer** | Nothing in Mytopus. | Everything that you can do yourself. |
 
 ## What you can do
@@ -52,7 +52,8 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
 3. **Protect the place of the copy.** Use a good password there, and confirm each login with your phone if the company
    offers that.
 4. **Read before you say OK**, most of all which program is started and which address a connection has. If you don't
-   understand something, say no. Do the same before you bring in what an agent already knows.
+   understand something, say no. Do the same before you bring in what an agent already knows, and think twice before
+   you let skills and connections come in by themselves.
 5. **Look at the first page now and then.** There you see what your agents saved.
 6. **Look at the page Computers now and then.** Remove every computer that you don't know or don't use any more. A lost
    one should go at once. If somebody else could have it, first change the password of the place where your copy is.
@@ -277,6 +278,22 @@ What the storage provider can do:
   dangerous command, sending data away, or asking for passwords. It knows such words in English and 18 other languages.
 - Texts with a password, a key, a token or the number of a payment card are refused. In saved chats, such parts are
   replaced. Only the person can insist on saving one.
+- The person chooses in the settings what happens with each kind of thing that agents save, and that Mytopus finds in
+  their files: it counts at once, waits, or is left alone. The above is how it is at first. If they let rules, skills and
+  connections count at once, an agent that was tricked can give all other agents an order or a program to start, if
+  Mytopus does not find anything odd in it. No tool of an agent can change this choice. But an agent that may start
+  programs or change any file on this computer could change the settings file, like any other program of the person.
+- Mytopus looks for new things in the files of an agent only after the person has looked at them once. Facts from there
+  count at once at first, like those that an agent saves with the tools. Whatever writes into the memory of one agent
+  therefore reaches the others.
+- A thing in the files of an agent only ever changes what has the same area and the same source in the memory, for
+  example the same plugin, and only if this agent may see it. A project can't change your own skill, even if it brings
+  one with the same name and the same words. In all other cases, a change waits for the person.
+- For an agent that Mytopus does not know, it looks through the folder that the person chose. It refuses whole drives,
+  leaves out folders and files whose names sound like logins, and takes neither instructions nor memories from a project
+  with a Git folder of its own in there. If a link takes the place of the folder later, Mytopus stops reading and writing.
+- In the folders of areas, Mytopus reads the files for agents, for example `CLAUDE.md`. In a project from somebody
+  else, somebody else wrote them. So they wait at first, and they only count in this area.
 - What the person brings in from an agent counts as approved at once, unless Mytopus finds something odd in it, as
   above. Then the list says what it is, there is no tick at first, and the entry waits for the OK after it came in. The
   list shows the beginning of each entry, where its file is, and the names of the other files of a skill, but not what

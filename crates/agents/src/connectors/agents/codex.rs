@@ -6,10 +6,11 @@ use std::path::Path;
 use serde_json::json;
 
 use super::super::agent::Agent;
-use super::super::copies::{Folder, Skills};
 use super::super::edit::Format;
 use super::super::find::{Note, sections, text};
 use super::super::hooks::{Hook, Runner};
+use super::super::project::Project;
+use super::super::skills::{Folder, Skills};
 use super::super::text::Text;
 use super::super::tools::{Listing, Tools, Which};
 use super::claude_code::start_note;
@@ -52,16 +53,21 @@ pub(super) static AGENT: Agent = Agent {
     skills: Some(Skills {
         folder: Folder::Shared,
         also: &["skills"],
-        deep: false,
-        built_in: None,
+        ..Skills::SIMPLE
     }),
     // Files in `rules` allow commands without asking, so they never move.
     extras: &["agents/*.toml", "prompts/*.md"],
+    commands: &["prompts/*.md"],
     memories,
     notes: &[
         "Codex asks once whether you trust the start note. Type /hooks in Codex and allow it. \
          Without that, Codex does not read it.",
     ],
+    project: Project {
+        instructions: &["AGENTS.md"],
+        skills: &[".agents/skills"],
+        ..Project::NOTHING
+    },
     ..Agent::EMPTY
 };
 

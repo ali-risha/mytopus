@@ -28,6 +28,7 @@ fn every_agent_gets_them_where_it_looks_for_them() {
         ("claude-code", ".claude/skills"),
         ("codex", ".agents/skills"),
         ("cursor", ".agents/skills"),
+        ("grok", ".agents/skills"),
         ("copilot", ".agents/skills"),
         ("antigravity", ".gemini/config/skills"),
         ("opencode", ".agents/skills"),

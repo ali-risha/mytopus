@@ -1,4 +1,4 @@
-// Settings: where the copy is kept, the look, the language, folders, saving everything as files, and about the app.
+// Settings: where the copy is kept, what comes in from the agents, the look, the language, folders, saving everything as files, and about the app.
 
 import { call, can, pickFolder, startWithComputer } from '../bridge.js';
 import { askFirst } from '../lib/dialog.js';
@@ -12,6 +12,7 @@ import { say, theirs } from '../lib/theirs.js';
 import { button, Field, Fold, newId, note, programNote, since, Tick, toFirstWrong, trouble } from '../lib/ui.js';
 import { placeText } from '../lib/words.js';
 import { LANGUAGES } from '../strings/languages.js';
+import { Incoming } from './incoming.js';
 import { asRequest, lookAt, otherBrain, PlacePicker } from './place.js';
 
 const LOOKS = [
@@ -20,11 +21,14 @@ const LOOKS = [
   ['dark', 'settings.look.dark'],
 ];
 
+/** Settings with some changes. What comes in from the agents has a choice for each kind, and only the named ones change. */
+const withChanges = (settings, { sync, ...others }) => ({ ...settings, ...others, ...(sync && { sync: { ...settings.sync, ...sync } }) });
+
 export class Settings extends Screen {
   look = newId();
   /** What the person has just chosen, as long as the program does not know it. An older answer must not hide it. */
   unsaved = {};
-  settings = this.ask(async () => ({ ...(await call('settings.get')), ...this.unsaved }));
+  settings = this.ask(async () => withChanges(await call('settings.get'), this.unsaved));
   copy = this.ask(() => call('copy.get'));
   starts = null;
   saved = Promise.resolve();
@@ -47,6 +51,7 @@ export class Settings extends Screen {
       head(t('settings.title')),
       this.copy.show((data) => h(Copy, { ...data, changed: () => this.copy.load() })),
       this.settings.show((settings) => [
+        h(Incoming, { choices: settings.sync, choose: (sync) => this.set({ sync }) }),
         h(
           'section',
           null,
@@ -121,8 +126,8 @@ export class Settings extends Screen {
 
   async set(changes) {
     // At once, so that the page does not wait for the program.
-    Object.assign(this.settings.data, changes);
-    Object.assign(this.unsaved, changes);
+    this.settings.data = withChanges(this.settings.data, changes);
+    this.unsaved = withChanges(this.unsaved, changes);
     // But the program gets one change after the other, so that the last choice is the one that stays.
     const saving = this.saved.then(() => call('settings.set', changes));
     const saved = saving.catch(() => {});

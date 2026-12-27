@@ -19,7 +19,7 @@ Your question is not here? Look into the [guide](guide.md), or [ask us](../../..
 ## What is an AI agent?
 
 A program that works for you with the help of an AI. It answers, and it can also change files and use other programs.
-Claude Code, Codex and Cursor are agents.
+Claude Code, Codex and Grok Build (the former Cursor) are agents.
 
 ## Do I need to know anything about programming?
 

@@ -40,10 +40,10 @@ impl<'a> Draft<'a> {
     pub fn new(
         agent: &'static Agent,
         machine: &'a Machine,
+        folder: PathBuf,
         last: &'a Record,
         removing: bool,
     ) -> Self {
-        let folder = (agent.folder)(machine);
         Self {
             agent,
             machine,

@@ -1,10 +1,13 @@
-"""Settings: where the copy is kept, the look, the language, folders, saving everything as files, and about the app."""
+"""Settings: where the copy is kept, what comes in from the agents, the look, the language, folders, saving everything as files, and about the app."""
+
+import re
 
 import pytest
 from playwright.sync_api import expect
 
+from mock.contract import INCOMING_KINDS
 from mock.data import GOOGLE_DRIVE
-from mock.program import Problem, pretend_server_key
+from mock.program import USUAL_WAYS, Problem, pretend_server_key
 
 
 @pytest.fixture
@@ -178,6 +181,135 @@ def test_a_problem_with_the_copy(open_app):
     app.sees("Sign in to OneDrive again.")
     app.click("Copy now")
     expect(app.page.locator("main .note.problem")).to_have_count(0)
+
+
+# ---- what comes in from the agents ----
+
+SKILLS = "Skills that you or an agent made"
+EVERYTHING = dict.fromkeys(INCOMING_KINDS, "auto")
+
+
+def way(app, kind, label):
+    """One of the three choices for one kind of thing."""
+    return app.page.get_by_role("group", name=kind, exact=True).get_by_role("radio", name=label, exact=True)
+
+
+def chosen(app):
+    """Which of the three is chosen, from the first kind to the last."""
+    return app.page.locator(".incoming [type=radio]").evaluate_all("all => all.map((one, index) => one.checked ? index % 3 : null).filter((one) => one !== null)")
+
+
+def test_what_comes_in(settings):
+    settings.page.get_by_role("heading", name="What comes in from your agents").wait_for()
+    groups = settings.page.locator(".incoming fieldset")
+    expect(groups).to_have_count(8)
+    for group in groups.all():
+        expect(group.get_by_role("radio")).to_have_count(3)
+        # Somebody who can't see the page hears what it is.
+        expect(group).to_have_accessible_description(re.compile(r"^\w.+\.$"))
+    assert chosen(settings) == [0, 1, 1, 1, 1, 1, 1, 1]
+    settings.sees("A project from somebody else can bring its own rules.", "Things that look odd always wait for your OK. Passwords are never kept.")
+
+    way(settings, SKILLS, "By itself").check()
+    assert settings.asked("settings.set") == {"sync": {"skills": "auto"}}
+    settings.settle()
+    assert settings.program.settings["sync"] == {**USUAL_WAYS, "skills": "auto"}
+    assert chosen(settings) == [0, 1, 0, 1, 1, 1, 1, 1]
+    way(settings, "What they learned about you", "Leave it alone").check()
+    assert settings.asked("settings.set", times=2) == {"sync": {"facts": "off"}}
+    settings.page.reload()
+    settings.title("Settings")
+    expect(way(settings, "What they learned about you", "Leave it alone")).to_be_checked()
+    expect(way(settings, SKILLS, "By itself")).to_be_checked()
+
+
+def test_a_hint_about_programs(settings):
+    """It is there as long as it is true, and nobody is asked anything."""
+    hint = "Skills can run programs on this computer."
+    settings.misses(hint)
+    way(settings, SKILLS, "By itself").check()
+    group = settings.page.get_by_role("group", name=SKILLS, exact=True)
+    expect(group.get_by_role("status")).to_have_text(hint)
+    expect(settings.dialog).to_have_count(0)
+    way(settings, SKILLS, "After my OK").check()
+    settings.misses(hint)
+    way(settings, "Connections to tools", "By itself").check()
+    settings.sees("Connections to tools can run programs on this computer.")
+
+
+def test_all_of_them_at_once(settings):
+    settings.click("Everything by itself")
+    settings.news("Now everything comes in by itself.")
+    assert settings.asked("settings.set") == {"sync": EVERYTHING}
+    assert chosen(settings) == [0] * 8
+    settings.has_focus("Everything by itself")
+    settings.click("Back to the usual choice")
+    settings.news("Now it is as at the start.")
+    assert settings.program.settings["sync"] == USUAL_WAYS
+    assert chosen(settings) == [0, 1, 1, 1, 1, 1, 1, 1]
+
+
+def test_quick_choices_for_several_kinds(settings):
+    """None of them takes away another one, on the page and in the program, also when the program is slow."""
+    settings.settle()
+    changes = settings.hold("settings.set")
+    way(settings, SKILLS, "By itself").check()
+    way(settings, "Your instructions", "Leave it alone").check()
+    settings.tick("Dark")
+    way(settings, SKILLS, "Leave it alone").check()
+    way(settings, "Connections to tools", "By itself").check()
+    wanted = [0, 2, 2, 1, 1, 0, 1, 1]
+    assert chosen(settings) == wanted
+    changes.wait_for(1)
+    changes.let_go()
+    settings.asked("settings.set", times=5)
+    settings.settle()
+    assert settings.program.called("settings.set") == [{"sync": {"skills": "auto"}}, {"sync": {"rules": "off"}}, {"theme": "dark"}, {"sync": {"skills": "off"}}, {"sync": {"tools": "auto"}}]
+    assert chosen(settings) == wanted
+    assert settings.program.settings["sync"] == {**USUAL_WAYS, "skills": "off", "rules": "off", "tools": "auto"}
+
+
+def test_a_late_answer_keeps_the_choices_for_other_kinds(settings):
+    """The program says how it was after the first one, when the person has already chosen for another kind."""
+    settings.settle()
+    answers = settings.hold("settings.get")
+    way(settings, SKILLS, "By itself").check()
+    answers.wait_for(1)
+    answers.arrive(0)
+    changes = settings.hold("settings.set")
+    way(settings, "Your instructions", "Leave it alone").check()
+    way(settings, SKILLS, "Leave it alone").check()
+    changes.wait_for(1)
+    answers.answer(0)
+    settings.page.wait_for_timeout(200)
+    assert chosen(settings) == [0, 2, 2, 1, 1, 1, 1, 1]
+    changes.let_go()
+    answers.let_go()
+    settings.settle()
+    assert chosen(settings) == [0, 2, 2, 1, 1, 1, 1, 1]
+    assert settings.program.settings["sync"] == {**USUAL_WAYS, "skills": "off", "rules": "off"}
+
+
+def test_a_choice_that_is_not_saved(settings):
+    settings.expects("settings.set")
+    settings.program.errors["settings.set"] = [Problem("full", "The disk is full.")]
+    way(settings, SKILLS, "By itself").click()
+    settings.news("The disk is full.")
+    expect(way(settings, SKILLS, "After my OK")).to_be_checked()  # as the program has it
+    settings.program.errors["settings.set"] = [Problem("full", "The disk is full.")]
+    settings.click("Everything by itself")
+    expect(settings.page.locator("#news li").filter(has_text="Now everything")).to_have_count(0)
+    settings.settle()
+    assert chosen(settings) == [0, 1, 1, 1, 1, 1, 1, 1]
+
+
+def test_where_to_undo_and_what_they_get(settings):
+    notes = settings.page.locator(".incoming-notes")
+    notes.get_by_role("link", name="Agents").click()
+    settings.title("Agents")
+    settings.go("#/settings")
+    notes.get_by_role("link", name="Home").click()
+    settings.sees("Saved lately")
 
 
 # ---- look and language ----
