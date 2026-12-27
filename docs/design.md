@@ -107,6 +107,11 @@ The files of an agent are only brought up to date where the brain has exactly th
 or that the person said yes to with other words. If another proposal has taken the place of such a content, nobody has
 seen it, and the file stays as it is.
 
+In a file with instructions, only the text of the person is replaced. The Mytopus part, settings at the top and the kind
+of line ends stay. The new text must not contain an import (`@file`) that the old one did not have, because the person
+said yes to a text and not to another file. If anything is unclear, the file stays, and the agent's page says so. The
+rule is then in the Mytopus part, so the agent has the new text in any case.
+
 ## Files on the computer
 
 `~/Mytopus` is the brain folder. It is readable without Mytopus: Markdown files, normal skill folders, JSON.
@@ -298,6 +303,11 @@ don't stay, nothing begins to count that did not count when the person looked. I
 devices that belonged and are not lost, those that the person has brought back, and the new one. If the answers don't
 allow that, for example because a device that stays has shut out one that has to come back, nothing is signed, and the
 person hears of it.
+
+While the person thinks, a device that is lost or out can still add another one or make a kit. With that, it can shut
+out somebody who stays, or somebody through whom they were brought in. The person has never seen the new one. So the new
+computer removes whoever has brought it in, and `last` has only what counted when the person looked. Then nothing is
+left on which the new one stands, however many there are, and the person does not have to look again because of it.
 
 ## Who belongs to the brain
 

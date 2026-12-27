@@ -9,11 +9,15 @@ use super::copies;
 use super::draft::Draft;
 use super::find::{self, Note};
 use super::hooks::{self, Hook};
+use super::instructions;
+use super::permission::{self, Permission};
 use super::project::{self, Project};
 use super::skills::Skills;
 use super::text::{self, Text};
 use super::tools::{self, Tools};
-use crate::{AgentError, Connector, Detected, Found, Limits, Machine, Plan, Record, Wanted};
+use crate::{
+    AgentError, Connector, Detected, Found, Limits, Machine, Plan, Record, Reworded, Wanted,
+};
 
 /// Everything Mytopus knows about one agent.
 pub(crate) struct Agent {
@@ -36,6 +40,8 @@ pub(crate) struct Agent {
     pub tools: Option<Tools>,
     /// The start note: what the agent runs when a chat starts.
     pub hook: Option<Hook>,
+    /// Where the agent keeps what it may use without asking, if it asks and Mytopus can add to it.
+    pub permission: Option<Permission>,
     /// Where skills are kept.
     pub skills: Option<Skills>,
     /// More files with instructions, as patterns such as `rules/**/*.md`.
@@ -67,6 +73,7 @@ impl Agent {
         text: None,
         tools: None,
         hook: None,
+        permission: None,
         skills: None,
         rules: &[],
         extras: &[],
@@ -104,9 +111,12 @@ impl Agent {
         last: &Record,
     ) -> Result<Plan, AgentError> {
         let mut draft = Draft::new(self, machine, folder, last, wanted.is_none());
+        // The Mytopus part can go into the same file, so this comes first.
+        instructions::plan(&mut draft, wanted)?;
         text::plan(&mut draft, wanted.map_or("", |wanted| &wanted.text))?;
         tools::plan(&mut draft, wanted)?;
         hooks::plan(&mut draft, wanted.filter(|wanted| wanted.hooks))?;
+        permission::plan(&mut draft, wanted)?;
         copies::plan(&mut draft, wanted)?;
         draft.finish()
     }
@@ -136,6 +146,11 @@ impl Connector for &'static Agent {
         }
     }
 
+    fn can_be_unasked(&self, machine: &Machine) -> bool {
+        let table = self.permission.as_ref();
+        table.is_some_and(|table| (table.file)(machine, &(self.folder)(machine)).is_some())
+    }
+
     fn plan(&self, machine: &Machine, wanted: &Wanted, last: &Record) -> Result<Plan, AgentError> {
         self.compare(machine, (self.folder)(machine), Some(wanted), last)
     }
@@ -146,6 +161,11 @@ impl Connector for &'static Agent {
 
     fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError> {
         Ok(find::find(self, machine, &(self.folder)(machine), last))
+    }
+
+    fn can_reword(&self, machine: &Machine, path: &Path, reworded: &Reworded) -> bool {
+        let folder = (self.folder)(machine);
+        instructions::new_content(self, machine, &folder, path, reworded).is_some()
     }
 
     fn find_in_project(&self, machine: &Machine, project: &Path) -> Vec<Found> {

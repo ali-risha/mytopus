@@ -45,7 +45,7 @@ CLOSED = {
 SHUT_OUT = ("removed", "contested")
 WHEN_SHUT_OUT = {"computers.list", "computers.look", "computers.remove", "copy.now"}
 
-EVERYTHING = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+EVERYTHING = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True, "unasked": True}
 NOTHING = dict.fromkeys(EVERYTHING, False)
 # What agents learned about the person comes in by itself, everything else waits for an OK.
 USUAL_WAYS = {**dict.fromkeys(INCOMING_KINDS, "ask"), "facts": "auto"}
@@ -249,6 +249,7 @@ class Program:
             "reviewed": False,
             "folder": None,
             "options": None,
+            "can_be_unasked": False,
             "last_used": last_used,
             "outdated": False,
             "notes": [],
@@ -439,7 +440,7 @@ class Program:
             "computer_name": "Sam's laptop",
             "brain_folder": self.brain_folder,
             "keychain": self.keychain,
-            "agents": [{"id": a["id"], "name": a["name"], "installed": a["installed"]} for a in known],
+            "agents": [{key: a[key] for key in ("id", "name", "installed", "can_be_unasked", "options")} for a in known],
             "places": self.suggestions,
         }
 
@@ -1015,7 +1016,7 @@ class Program:
 
     def do_agents_preview(self, id, options=None, remove=False):
         one = self.need_known(id)
-        options = options or EVERYTHING
+        options = {"unasked": False, **(options or EVERYTHING)}
         has = one["options"] if one["connected"] else NOTHING
         changes = []
         for change in one["changes"]:
@@ -1026,6 +1027,11 @@ class Program:
             elif options[part] and (not has[part] or one["outdated"]):
                 lines, what = change["lines"], change["what"]
             else:
+                continue
+            same = next((other for other in changes if other["path"] == change["path"]), None)
+            if same:  # two changes of one file are one change
+                same["why"] += f" {change['why']}"
+                same["diff"][0]["lines"] = same["diff"][0]["lines"] + lines
                 continue
             changes.append({"path": change["path"], "why": change["why"], "what": what, "diff": [{"file": None, "lines": lines}]})
         return {"changes": changes, "notes": one["left_out"] if not remove else [], "stamp": self.stamp_for(id, remove)}
@@ -1040,6 +1046,7 @@ class Program:
     def do_agents_connect(self, id, options, stamp):
         self.check_stamp(id, False, stamp)
         one = self.need_known(id)
+        options = {**options, "unasked": options.get("unasked", False) and one["can_be_unasked"]}
         one.update({"connected": True, "options": options, "outdated": False, "problem": None})
         self.revision += 1
         return {"notes": one["left_out"] + self.connect_notes}

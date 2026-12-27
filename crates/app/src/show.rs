@@ -371,9 +371,19 @@ pub(crate) fn lines(before: &str, after: &str) -> Vec<Line> {
     if before == after {
         return Vec::new();
     }
+    // A last line that only got a line end would look like two lines that are the same.
+    let ended = |text: &str| match text.is_empty() || text.ends_with('\n') {
+        true => text.to_owned(),
+        false => format!("{text}\n"),
+    };
+    let (old, new) = (ended(before), ended(after));
+    let (old, new) = match old == new {
+        true => (before, after),
+        false => (old.as_str(), new.as_str()),
+    };
     let diff = TextDiff::configure()
         .timeout(Duration::from_millis(400))
-        .diff_lines(before, after);
+        .diff_lines(old, new);
     let mut result = Vec::new();
     let mut shown_until = 0;
     for group in diff.grouped_ops(AROUND) {
@@ -453,6 +463,11 @@ mod tests {
             ]
         );
         assert!(lines("same", "same").is_empty());
+        for (old, new) in [("a\nb\n", "c\nb"), ("a\nb", "c\nb\n")] {
+            assert_eq!(flat(&lines(old, new)), ["-a", "+c", " b"]);
+        }
+        // If nothing else differs, that has to be seen.
+        assert_eq!(flat(&lines("a\n", "a")), ["-a", "+a"]);
         assert_eq!(flat(&lines("", "a\r\nb")), ["+a", "+b"]);
         assert_eq!(flat(&lines("a\n", "")), ["-a"]);
     }

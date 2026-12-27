@@ -90,7 +90,10 @@ fn an_agent_gets_what_the_brain_knows_and_gives_it_back() {
     let few = json!({"text": true, "skills": false, "tools": false, "extras": false, "start_note": false});
     pc.connect(&few);
     assert_eq!(pc.read_testy("skills/pdf/SKILL.md"), None);
-    assert_eq!(listed(&pc)["options"], few);
+    // Whoever says nothing about the permission does not give it.
+    let mut kept = few;
+    kept["unasked"] = json!(false);
+    assert_eq!(listed(&pc)["options"], kept);
 
     pc.disconnect_agent(AGENT);
     let mut expected = before;

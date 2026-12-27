@@ -257,10 +257,14 @@ fn check(before: &[Step], later: &[Step], gone: u8, back: u8) -> Result<bool, Te
     let plan = shown.plan(&store, &kit, &answers);
     let expected: BTreeSet<DeviceId> = plan.membership.active().map(|(id, _)| id.clone()).collect();
     if !plan.is_right || expected != wanted {
-        // Then the person has to look once more. A lost computer can't bring that about.
-        let kits: Vec<DeviceId> = world.kits.iter().map(|kit| kit.public().kit_id()).collect();
-        let mut news = world.all[count..].iter().map(|(_, entry)| &entry.op.dev);
-        let is_from_them = news.any(|by| wanted.contains(by) || kits.contains(by));
+        // Then the person has to look once more. A lost computer can't bring that about, and neither
+        // can somebody whom it has added, or a kit that it has made.
+        let kits = &shown.membership.kits;
+        let has_a_word =
+            |by: &DeviceId| wanted.contains(by) || kits.get(by).is_some_and(|kit| kit.made.counts);
+        let news = world.all[count..].iter().map(|(_, entry)| &entry.op);
+        let mut news = news.filter(|op| op.action.is_membership());
+        let is_from_them = news.any(|op| has_a_word(&op.dev));
         prop_assert!(is_from_them, "a lost computer has got in the way");
         return Ok(false);
     }
@@ -321,4 +325,24 @@ fn exactly_those_belong_whom_the_person_wants() {
 #[ignore = "takes minutes"]
 fn exactly_those_belong_whom_the_person_wants_in_many_more_cases() {
     check_many(5_000, 500);
+}
+
+/// A computer that is out adds another one while the person thinks. That one removes the first
+/// computer, and so everybody whom the first one had added.
+#[test]
+fn a_lost_computer_does_not_get_in_the_way() {
+    use Part::*;
+    use Step::*;
+    let before = [Remove(3, 2, All, false), Add(5), Remove(2, 1, Half, false)];
+    let later = [
+        Hear(3, 4),
+        Add(2),
+        Remove(5, 0, Nothing, false),
+        Hear(4, 5),
+        Hear(3, 2),
+    ];
+    // The keys are different every time, and so are the computers that the answers mean.
+    for _ in 0..10 {
+        check(&before, &later, 57, 13).unwrap();
+    }
 }

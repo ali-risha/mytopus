@@ -45,6 +45,9 @@ pub(super) static AGENT: Agent = Agent {
     notes: &[
         "Grok Build keeps your personal rules inside the app, so Mytopus can't add your \
          instructions there. It can look them up with the Mytopus tools.",
+        // The file for it, `permissions.json`, would replace the person's whole list in the app.
+        "Grok Build asks you before it uses Mytopus. If you don't want that, add mytopus:* to the \
+         list of allowed tools in the settings of the app.",
     ],
     project: Project {
         instructions: &["AGENTS.md"],

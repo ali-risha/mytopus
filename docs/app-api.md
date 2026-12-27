@@ -33,7 +33,7 @@ Place   {"type": "folder", "path"} |
         {"type": "sftp", "host", "port", "user", "path"}
 Kit     {"key": "AGE-SECRET-KEY-PQ-1...", "groups": ["AGE-SECRET-KEY-PQ-1", "ABCDEF", ...], "qr": "<svg ...>",
          "ask": "Type the last 6 letters", "file_name": "Mytopus recovery kit.txt", "file_text": "..."}
-Options {"text": bool, "skills": bool, "tools": bool, "extras": bool, "start_note": bool}
+Options {"text": bool, "skills": bool, "tools": bool, "extras": bool, "start_note": bool, "unasked"?: bool}
 Source  {"kind": "account" | "plugin" | "command" | "project", "name": "..." | null}
 Way     "auto" | "ask" | "off"
 Sync    {"facts": Way, "rules": Way, "skills": Way, "added_skills": Way, "commands": Way, "tools": Way, "extras": Way,
@@ -63,7 +63,7 @@ OK, `copy.check` and `copy.set` refuse the address.
 |---|---|---|
 | `state` | `{}` | see below |
 | `notices.close` | `{"id"}` | `{}`, the person has seen this notice |
-| `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
+| `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool, "can_be_unasked": bool, "options": Options or null}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
 | `setup.create` | `{"computer_name", "put_aside"?: bool, "take_over"?: bool, "without"?: {"id": time}}` | `{"kit": Kit}` |
 | `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "removed": [Computer], "missing": ["Laptop"], "incomplete": bool}` |
 | `setup.recover_look` | `{"remove": ["id"], "back"?: ["id"]}` | `{"changes": number or null}` |
@@ -228,7 +228,7 @@ Group   {"key", "by": By, "from", "to",
 
 | Method | Request | Answer |
 |---|---|---|
-| `agents.list` | `{}` | `{"agents": [{"id", "name", "installed": bool, "connected": bool, "reviewed": bool, "folder": "path" or null, "options": Options or null, "last_used": time or null, "outdated": bool, "notes": ["plain sentence"], "problem": {"code", "message", "hint"} or null}]}` |
+| `agents.list` | `{}` | `{"agents": [{"id", "name", "installed": bool, "connected": bool, "reviewed": bool, "folder": "path" or null, "options": Options or null, "can_be_unasked": bool, "last_used": time or null, "outdated": bool, "notes": ["plain sentence"], "problem": {"code", "message", "hint"} or null}]}` |
 | `agents.preview` | `{"id", "options"?: Options, "remove"?: bool}` | `{"changes": [{"path", "why", "what": "new" or "changed" or "removed", "diff": Diff}], "notes": [], "stamp"}` |
 | `agents.connect` | `{"id", "options": Options, "stamp"}` | `{"notes": []}` |
 | `agents.disconnect` | `{"id", "stamp"}` | `{"notes": []}` |
@@ -242,6 +242,9 @@ Group   {"key", "by": By, "from", "to",
 `text`: the person's rules and most useful facts in the agent's own instruction file. `skills`: copies of approved
 skills. `tools`: connections to tools. `extras`: things that only this agent understands, such as its commands and
 themes, for example on a new computer. `start_note`: open tasks and the last handoff at the start of each chat.
+`unasked`: the agent uses the tools of Mytopus itself without asking the person each time. It only has an effect if
+`can_be_unasked` is true, and only then the screen shows it. Otherwise it is saved as false. A request may leave it out,
+and that means false, like in settings from before this option existed. Answers always have it.
 
 **What an agent already knows.** `keys` are the things that the person wants to have in the memory, and `left` the ones
 that were shown to them without a tick. Those never come in by themselves later. `keys` may be empty. Every successful

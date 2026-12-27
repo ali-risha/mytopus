@@ -147,6 +147,46 @@ fn take_lines(text: &str, place: Range<usize>) -> Edit<String> {
     Ok([before, rest].concat())
 }
 
+/// Takes one entry out of a list or section in brackets, for TOML and YAML. Both begin a comment
+/// with `#`.
+fn cut_in_brackets(text: &str, container: &Node, index: usize) -> Edit<String> {
+    let parts = container.parts();
+    let entry = parts.get(index).ok_or("the entry is missing")?.clone();
+    let before = index.checked_sub(1).and_then(|i| parts.get(i));
+    let from = before.map_or(entry.start, |part| part.end);
+    // An item that was added behind another one goes together with the comma between them.
+    if matches!(container.what, What::List(_)) && text.get(from..entry.start) == Some(", ") {
+        return splice(text, from..entry.end, "");
+    }
+    let next = parts
+        .get(index + 1)
+        .map_or(container.at.end, |part| part.start);
+    if let Some(comma) = comma(text, entry.end..next) {
+        let rest = text.get(comma + 1..).unwrap_or_default();
+        let space = usize::from(rest.starts_with(' '));
+        return splice(text, entry.start..comma + 1 + space, "");
+    }
+    let text = splice(text, entry.clone(), "")?;
+    match comma(&text, from..entry.start) {
+        Some(comma) => splice(&text, comma..comma + 1, ""),
+        None => Ok(text),
+    }
+}
+
+/// The first comma in a gap between two entries, but not one in a comment.
+fn comma(text: &str, place: Range<usize>) -> Option<usize> {
+    let mut comment = false;
+    for (at, letter) in text.get(place.clone())?.char_indices() {
+        match letter {
+            '#' => comment = true,
+            '\n' => comment = false,
+            ',' if !comment => return Some(place.start + at),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Text in double quotes, for TOML and YAML. Both read the escapes of JSON, but they are strict
 /// about some invisible characters that JSON lets through.
 fn quote(text: &str) -> String {

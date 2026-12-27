@@ -365,7 +365,7 @@ def test_agents(start):
     assert all(f["known"] for f in desk.ask("agents.look", id="claude-code")["found"])
     assert desk.ask("secrets.list")["secrets"] == [{"name": "files/FILES_KEY", "tools": ["files"], "saved": False}]
 
-    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True, "unasked": True}
     preview = desk.ask("agents.preview", id="codex", options=everything)
     assert {c["what"] for c in preview["changes"]} == {"new", "changed"}
     assert desk.refused("agents.connect", id="codex", options=everything, stamp="old") == "changed"
@@ -376,6 +376,8 @@ def test_agents(start):
     assert (desk.folder / "user" / ".agents" / "skills" / "tidy" / "SKILL.md").is_file()
     codex = next(a for a in desk.ask("agents.list")["agents"] if a["id"] == "codex")
     assert (codex["connected"], codex["outdated"], codex["options"]) == (True, False, everything)
+    settings = desk.folder / "user" / ".codex" / "config.toml"
+    assert codex["can_be_unasked"] and 'default_tools_approval_mode = "approve"' in settings.read_text(encoding="utf-8")
 
     preview = desk.ask("agents.preview", id="codex", remove=True)
     desk.ask("agents.disconnect", id="codex", stamp=preview["stamp"])
@@ -404,7 +406,7 @@ def test_chats(start):
     text = "".join(json.dumps(line) + "\n" for line in lines)
     desk.write(f".claude/projects/bakery/{chat}.jsonl", text)
     desk.ask("setup.create", computer_name="Desk")
-    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+    everything = {"text": True, "skills": True, "tools": True, "extras": True, "start_note": True, "unasked": True}
     stamp = desk.ask("agents.preview", id="claude-code", options=everything)["stamp"]
     desk.ask("agents.connect", id="claude-code", options=everything, stamp=stamp)
     assert desk.refused("chats.bring_in") == "invalid"  # nothing is saved before the person has chosen it

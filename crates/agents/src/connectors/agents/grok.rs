@@ -10,6 +10,7 @@ use super::super::agent::Agent;
 use super::super::edit::Format;
 use super::super::find::{Note, remembered};
 use super::super::folders::matching;
+use super::super::permission::{Entry, Permission};
 use super::super::project::Project;
 use super::super::skills::{Folder, Skills, Whose};
 use super::super::text::Text;
@@ -43,6 +44,12 @@ pub(super) static AGENT: Agent = Agent {
         web: Some(|tool| json!({"url": tool.url, "headers": tool.headers})),
         reserved: &[],
         longest_name: 40,
+    }),
+    permission: Some(Permission {
+        file: |_, folder| Some(folder.join("config.toml")),
+        format: Format::Toml,
+        place: &["permission", "allow"],
+        entry: Entry::Item(|name| format!("MCPTool({name}__*)")),
     }),
     skills: Some(Skills {
         folder: Folder::Shared,

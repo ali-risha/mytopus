@@ -12,7 +12,7 @@ use crate::body::{Author, Body, FileRef, How, merge};
 use crate::ids::{DeviceId, Digest, ItemId, OpId};
 use crate::names::{check_rel_path, file_key, same_file_name, slug};
 use crate::op::{Action, Kind};
-use crate::screen::{Screened, reason, screen, was_hidden};
+use crate::screen::{Screened, reason, reason_in_file, screen, was_hidden};
 use crate::spaces::{Space, body_of};
 use crate::state::{Contents, Item};
 use crate::store::{Store, StoreError, Writer};
@@ -468,7 +468,9 @@ impl Store {
             } else {
                 missing.push(path.as_str());
             }
-            let odd = text.and_then(|text| reason(&text)).or_else(|| reason(path));
+            let odd = text
+                .and_then(|text| reason_in_file(path, &text))
+                .or_else(|| reason(path));
             reasons.extend(odd.map(|odd| format!("{path}: {odd}")));
         }
         if !missing.is_empty() {

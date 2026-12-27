@@ -32,6 +32,7 @@ feature is better than an entry that keeps the agent from starting.
 | Which file with the person's own instructions does it read in every chat, and how much of it? | `text`, `limits` |
 | Where are its tool connections (MCP servers), and what does an entry look like? | `tools` |
 | Can it run a program when a chat starts, and read what the program prints? | `hook` |
+| Does it ask before it uses a tool? In which file can the person allow all tools of one connection, and only those? | `permission` |
 | From which folders does it take skills (folders with a `SKILL.md`)? Where are those of plugins and of the account? | `skills` |
 | Which other files can the person write for it: rules, commands, helpers, colours? | `rules`, `extras` |
 | Which of these files are ready-made commands, so texts that the person starts by their name? | `commands` |
@@ -51,6 +52,7 @@ use serde_json::json;
 use super::super::agent::Agent;
 use super::super::edit::Format;
 use super::super::hooks::{Hook, Runner};
+use super::super::permission::{Entry, Permission};
 use super::super::project::Project;
 use super::super::skills::{Folder, Skills, Whose};
 use super::super::text::Text;
@@ -89,6 +91,12 @@ pub(super) static AGENT: Agent = Agent {
         runner: Runner::Program,
         entry: |start| json!({"command": start.program, "args": start.args}),
         output: |text| json!({"context": text}),
+    }),
+    permission: Some(Permission {
+        file: |_, folder| Some(folder.join("settings.json")),
+        format: Format::Json,
+        place: &["permissions", "allow"],
+        entry: Entry::Item(|name| format!("{name}/*")),
     }),
     skills: Some(Skills {
         folder: Folder::Shared,
@@ -139,7 +147,15 @@ the file. `runner` is what the agent starts programs with on Windows (on Mac and
 `Runner::Program` if the agent can do it without a shell, because then no space or sign in the name of a folder does any
 harm. `entry` can use `start.program` and `start.args`, or `start.line`, which is both in one line with the right quotes
 for the shell. `output` is what Mytopus has to print so that the agent reads the text. The file can be the same as the
-one for the tools. Only TOML does not work here yet, because Mytopus can't add to a list in such a file.
+one for the tools. Only TOML does not work here yet: in such a file, Mytopus can add to a list in brackets, but not to
+one of tables such as `[[hooks]]`.
+
+**`permission`** lets the agent use Mytopus without asking, if the person ticks that. `place` is the way to it in the
+file. `Entry::Item` is for a list of all that is allowed, and gets the name of our connection. `Entry::Value` is for a
+single value in the settings of our own connection, as in `codex.rs`. If only one of several programs reads the file,
+`file` is `None` as long as this program is not there, as in `antigravity.rs`. **The entry must not allow anything but
+the tools of Mytopus.** Leave this part out if the file would replace a list that the person has in the app, or if the
+agent does not ask anyway. If the person can allow it in the agent themselves, say how in `notes`.
 
 **`skills`**: take `Folder::Shared` if the agent reads `~/.agents/skills`, so that all agents use the same copy.
 Otherwise it is `Folder::Own` with a folder of the agent. `also` names every other folder that the agent reads, so that
@@ -215,6 +231,7 @@ Then add the agent to the lists that go through all agents:
 | File | List |
 |---|---|
 | `connect_agents/overview.rs` | `all_agents_are_known_by_their_id`, `installed_agents_are_seen`, `moved_folders_are_found` (if a variable can move the folder), `the_start_note_has_the_form_that_each_agent_reads` |
+| `connect_agents/unasked.rs` | `CASES` (if it has a `permission`) |
 | `connect_agents/skills.rs` | `every_agent_gets_them_where_it_looks_for_them` (if it has skills) |
 | `connect_agents/plugins.rs` | `other_agents_have_plugins_too` (if it has plugins) |
 | `connect_agents/commands.rs` | `every_agent_with_commands_offers_them` (if it has commands) |

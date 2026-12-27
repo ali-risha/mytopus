@@ -9,10 +9,11 @@ use std::sync::{Mutex, PoisonError};
 use super::agent::Agent;
 use super::find::{self, Note, remembered};
 use super::folders::{Entry, Walk, has_skill, is_storage, name_from};
+use super::instructions;
 use super::skills::{Place, Skills};
 use super::text::Text;
 use crate::{
-    AgentError, Connector, Detected, Found, Limits, Machine, Plan, Record, Source, Wanted,
+    AgentError, Connector, Detected, Found, Limits, Machine, Plan, Record, Reworded, Source, Wanted,
 };
 
 /// Files with instructions that Mytopus can add its part to.
@@ -131,6 +132,11 @@ impl Connector for Custom {
     fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError> {
         self.check()?;
         Ok(find::find(self.agent, machine, &self.folder, last))
+    }
+
+    fn can_reword(&self, machine: &Machine, path: &Path, reworded: &Reworded) -> bool {
+        let new = instructions::new_content(self.agent, machine, &self.folder, path, reworded);
+        self.check().is_ok() && new.is_some()
     }
 }
 

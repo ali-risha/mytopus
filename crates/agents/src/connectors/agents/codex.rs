@@ -9,10 +9,11 @@ use super::super::agent::Agent;
 use super::super::edit::Format;
 use super::super::find::{Note, sections, text};
 use super::super::hooks::{Hook, Runner};
+use super::super::permission::{Entry, Permission};
 use super::super::project::Project;
 use super::super::skills::{Folder, Skills};
 use super::super::text::Text;
-use super::super::tools::{Listing, Tools, Which};
+use super::super::tools::{Listing, OWN, Tools, Which};
 use super::claude_code::start_note;
 use crate::{Limits, Machine};
 
@@ -49,6 +50,13 @@ pub(super) static AGENT: Agent = Agent {
         runner: Runner::Cmd,
         entry: |start| json!({"type": "command", "command": start.line, "timeout": 30}),
         output: start_note,
+    }),
+    // Next to the program and its arguments, in the table of our connection.
+    permission: Some(Permission {
+        file: |_, folder| Some(folder.join("config.toml")),
+        format: Format::Toml,
+        place: &["mcp_servers", OWN, "default_tools_approval_mode"],
+        entry: Entry::Value("approve"),
     }),
     skills: Some(Skills {
         folder: Folder::Shared,

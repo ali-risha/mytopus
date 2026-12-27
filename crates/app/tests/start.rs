@@ -41,7 +41,9 @@ fn the_first_start() {
     let look = pc.ask("setup.look", json!({}));
     assert!(!look["computer_name"].as_str().unwrap().is_empty());
     assert_eq!(look["keychain"], "file");
-    let agents = json!([{"id": "testy", "name": "Testy", "installed": true}]);
+    let agents = json!([{
+        "id": "testy", "name": "Testy", "installed": true, "can_be_unasked": false, "options": null,
+    }]);
     assert_eq!(look["agents"], agents);
     let no_name = pc.fail("setup.create", json!({"computer_name": " "}));
     assert_eq!(no_name.code, Code::Invalid);

@@ -163,13 +163,20 @@ pub(crate) fn text(path: &Path) -> Option<String> {
 
 /// The person's own text in a file with instructions, without the Mytopus part.
 pub(crate) fn instructions(path: &Path) -> Option<String> {
-    filled(&markdown::without(&text(path)?).ok()?)
+    plain(&text(path)?)
+}
+
+pub(crate) fn plain(text: &str) -> Option<String> {
+    filled(&markdown::without(text).ok()?)
 }
 
 /// The same for a rule in a file of its own, if it always counts.
 pub(crate) fn rule(path: &Path) -> Option<String> {
-    let text = text(path)?;
-    let (settings, rest) = split(&text);
+    general(&text(path)?)
+}
+
+pub(crate) fn general(text: &str) -> Option<String> {
+    let (settings, rest) = split(text);
     if settings.is_some_and(|settings| !is_general(&settings)) {
         return None;
     }

@@ -54,6 +54,33 @@ fn an_agent_uses_every_tool() {
     assert_eq!(end.errors, "");
 }
 
+/// Agents ask the person less often about a tool that only reads. So that has to be true.
+#[test]
+fn tools_that_only_read_change_nothing() {
+    let pc = Computer::ready();
+    pc.save("instruction", "Language", "Answer in German.");
+    let mut server = pc.server(AGENT);
+    server.hello(json!({}));
+    server.done("task", json!({"title": "Water the plants"}));
+    let list = server.ask(&request(1, "tools/list", json!({})));
+    let tools = list["result"]["tools"].as_array().unwrap().iter();
+    let reading = tools.filter(|tool| tool["annotations"]["readOnlyHint"] == true);
+    let all = || ask(&pc.app(), "items.list", json!({"limit": 200}))["items"].clone();
+    let before = all();
+    assert_eq!(before.as_array().unwrap().len(), 2, "{before}");
+    let mut count = 0;
+    for tool in reading {
+        let arguments = match tool["name"].as_str().unwrap() {
+            "recall" => json!({"query": "German"}),
+            "chat" => json!({"id": "missing"}),
+            _ => json!({}),
+        };
+        server.call(tool["name"].as_str().unwrap(), arguments);
+        count += 1;
+    }
+    assert_eq!((count, all()), (5, before));
+}
+
 #[test]
 fn the_newest_version_needs_no_beginning() {
     let pc = Computer::ready();

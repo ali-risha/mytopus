@@ -205,7 +205,7 @@ fn update_original(draft: &mut Draft, original: &Original) -> Result<bool, Agent
 }
 
 /// Whether there is a link on the way to a file, wherever it leads. The file may be missing.
-fn has_link(path: &Path, place: &Path) -> bool {
+pub(crate) fn has_link(path: &Path, place: &Path) -> bool {
     let mut parts = path.ancestors().take_while(|part| *part != place);
     parts.any(|part| files::look(part).is_ok_and(|there| there.is_some_and(|it| it.is_symlink())))
 }

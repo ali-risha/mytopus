@@ -6,6 +6,7 @@ use serde_json::json;
 use super::super::agent::Agent;
 use super::super::edit::Format;
 use super::super::hooks::{Hook, Runner};
+use super::super::permission::{Entry, Permission};
 use super::super::project::Project;
 use super::super::skills::{Skills, Whose};
 use super::super::text::Text;
@@ -57,6 +58,16 @@ pub(super) static AGENT: Agent = Agent {
         entry: |start| json!({"type": "command", "command": start.line, "timeout": 30}),
         output: |text| json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}),
     }),
+    // Only the program for the terminal keeps this in a file.
+    permission: Some(Permission {
+        file: |machine, _| {
+            let folder = machine.home.join(".gemini").join("antigravity-cli");
+            folder.is_dir().then(|| folder.join("settings.json"))
+        },
+        format: Format::Jsonc,
+        place: &["permissions", "allow"],
+        entry: Entry::Item(|name| format!("mcp({name}/*)")),
+    }),
     skills: Some(Skills {
         // The programs of the family have folders of their own. Next to the first one is `builtin`
         // with the skills that came with it.
@@ -69,6 +80,11 @@ pub(super) static AGENT: Agent = Agent {
     }),
     rules: &["rules/*.md"],
     extras: &["agents/*.md", "agents/*/agent.md"],
+    notes: &[
+        "The Antigravity app asks you before it uses Mytopus. If you don't want that, open \
+         Settings > Permissions > Tool permissions > \"MCP tools\" > Allow in the app and add \
+         mytopus/* there.",
+    ],
     project: Project {
         instructions: &["AGENTS.md", "GEMINI.md"],
         rules: &[".agents/rules/*.md"],

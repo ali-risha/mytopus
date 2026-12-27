@@ -76,7 +76,9 @@ PLACE = Either(
     sftp={"type": TEXT, "host": TEXT, "port": NUMBER, "user": TEXT, "path": TEXT},
 )
 KIT = {"key": TEXT, "groups": [TEXT], "qr": TEXT, "ask": TEXT, "file_name": TEXT, "file_text": TEXT}
-OPTIONS = {"text": YES_NO, "skills": YES_NO, "tools": YES_NO, "extras": YES_NO, "start_note": YES_NO}
+OPTIONS = {"text": YES_NO, "skills": YES_NO, "tools": YES_NO, "extras": YES_NO, "start_note": YES_NO, "unasked": YES_NO}
+# Whoever says nothing about the permission does not give it.
+CHOICES = {**OPTIONS, "unasked": Optional(YES_NO)}
 PROBLEM = {"code": TEXT, "message": TEXT, "hint": Maybe(TEXT)}
 SUGGESTION = {"label": TEXT, "place": PLACE, "has_brain": YES_NO}
 CHAT = {
@@ -204,6 +206,7 @@ AGENT = {
     "reviewed": YES_NO,
     "folder": Maybe(TEXT),
     "options": Maybe(OPTIONS),
+    "can_be_unasked": YES_NO,
     "last_used": Maybe(NUMBER),
     "outdated": YES_NO,
     "notes": [TEXT],
@@ -245,7 +248,7 @@ METHODS = {
             "computer_name": TEXT,
             "brain_folder": TEXT,
             "keychain": OneOf("system", "file"),
-            "agents": [{"id": TEXT, "name": TEXT, "installed": YES_NO}],
+            "agents": [{"id": TEXT, "name": TEXT, "installed": YES_NO, "can_be_unasked": YES_NO, "options": Maybe(OPTIONS)}],
             "places": [SUGGESTION],
         },
     ),
@@ -332,14 +335,14 @@ METHODS = {
     "areas.delete": ({"id": TEXT, "move_to": Optional(TEXT)}, {}),
     "agents.list": ({}, {"agents": [AGENT]}),
     "agents.preview": (
-        {"id": TEXT, "options": Optional(OPTIONS), "remove": Optional(YES_NO)},
+        {"id": TEXT, "options": Optional(CHOICES), "remove": Optional(YES_NO)},
         {
             "changes": [{"path": TEXT, "why": TEXT, "what": OneOf("new", "changed", "removed"), "diff": DIFF}],
             "notes": [TEXT],
             "stamp": TEXT,
         },
     ),
-    "agents.connect": ({"id": TEXT, "options": OPTIONS, "stamp": TEXT}, {"notes": [TEXT]}),
+    "agents.connect": ({"id": TEXT, "options": CHOICES, "stamp": TEXT}, {"notes": [TEXT]}),
     "agents.disconnect": ({"id": TEXT, "stamp": TEXT}, {"notes": [TEXT]}),
     "agents.disconnect_all": ({}, {"problems": [{"agent": TEXT, "problem": PROBLEM}]}),
     "agents.look": (

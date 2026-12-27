@@ -1,9 +1,9 @@
-//! Skills and files that belong to the person, and that the brain has in a newer version. They are
-//! brought up to date where they are, but only if nothing can get lost.
+//! Skills, instructions and files that belong to the person, and that the brain has in a newer
+//! version. They are brought up to date where they are, but only if nothing can get lost.
 
 use std::fs;
 
-use mytopus_agents::{Skill, Wanted};
+use mytopus_agents::{AgentError, Reworded, Skill, Wanted};
 use sha2::{Digest, Sha256};
 
 use crate::computer::*;
@@ -282,4 +282,87 @@ fn a_file_for_one_agent_is_brought_up_to_date_too() {
     computer.write(COMMAND, "My own way.");
     assert_eq!(computer.connect("claude-code", &wanted).len(), 1);
     assert_eq!(computer.read(COMMAND), "My own way.");
+}
+
+fn reworded(before: &str, after: &str) -> Reworded {
+    let (before, after) = (before.to_owned(), after.to_owned());
+    Reworded { before, after }
+}
+
+#[test]
+fn instructions_get_the_newer_text_where_they_are() {
+    for (id, name) in [
+        ("claude-code", ".claude/CLAUDE.md"),
+        ("claude-code", ".claude/rules/bread.md"),
+        ("codex", ".codex/AGENTS.md"),
+        ("copilot", ".copilot/copilot-instructions.md"),
+        ("antigravity", ".gemini/GEMINI.md"),
+        ("antigravity", ".gemini/config/AGENTS.md"),
+        ("grok", ".grok/rules/bread.md"),
+        (CUSTOM, "my otter/AGENTS.md"),
+    ] {
+        let mut computer = Computer::with(&[(name, "Open at 8.\n- Be kind.\n")]);
+        let mut wanted = wanted();
+        computer.connect(id, &wanted);
+        let new = reworded("Open at 8.\n- Be kind.", "Open at 7.\n- Be kind.");
+        let path = computer.path(name);
+        assert!(
+            computer
+                .agent(id)
+                .can_reword(&computer.machine, &path, &new),
+            "{id}: {name}"
+        );
+        wanted.instructions.insert(path, new);
+
+        let plan = computer.plan(id, &wanted).unwrap();
+        let agent = computer.agent(id).name();
+        let why = format!("Updates your own instructions in {agent}");
+        assert_eq!(plan.changes.len(), 1, "{id}: {name}");
+        assert_eq!(plan.changes[0].why, why);
+        // The person wrote it, so it gets a backup.
+        assert!(plan.own.is_empty());
+        assert_eq!(computer.connect(id, &wanted), [""; 0], "{id}: {name}");
+        let found = "instructions Open at 7.\n- Be kind.".to_owned();
+        assert!(
+            computer.found(id).contains(&found),
+            "{id}: {:?}",
+            computer.found(id)
+        );
+
+        // It stays theirs.
+        computer.disconnect(id);
+        assert_eq!(computer.read(name), "Open at 7.\n- Be kind.\n", "{id}");
+    }
+}
+
+#[test]
+fn instructions_stay_if_somebody_changed_them_or_they_are_a_link() {
+    let name = ".gemini/GEMINI.md";
+    let new = reworded("Open at 8.", "Open at 7.");
+    let refuse = |computer: &Computer| {
+        let mut wanted = nothing();
+        let path = computer.path(name);
+        let agent = computer.agent("antigravity");
+        assert!(!agent.can_reword(&computer.machine, &path, &new));
+        wanted.instructions.insert(path.clone(), new.clone());
+        let plan = computer.plan("antigravity", &wanted);
+        assert!(matches!(plan, Err(AgentError::Changed(other)) if other == path));
+    };
+    refuse(&Computer::with(&[(name, "Open at 9.")]));
+    refuse(&Computer::new());
+
+    let computer = Computer::with(&[(".gemini/other.md", "Open at 8.")]);
+    if link_file(&computer.path(".gemini/other.md"), &computer.path(name)) {
+        refuse(&computer);
+    }
+    let computer = Computer::with(&[("elsewhere/GEMINI.md", "Open at 8.")]);
+    link_folder(&computer.path("elsewhere"), &computer.path(".gemini"));
+    refuse(&computer);
+
+    // Somewhere else on the computer
+    let computer = Computer::new();
+    let outside = computer.outside("GEMINI.md");
+    fs::write(&outside, "Open at 8.").unwrap();
+    let agent = computer.agent("antigravity");
+    assert!(!agent.can_reword(&computer.machine, &outside, &new));
 }

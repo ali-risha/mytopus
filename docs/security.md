@@ -241,7 +241,8 @@ What the storage provider can do:
   anything is decided.
 - **Slow your computers down, or stop the copy.** Whoever can write there can also leave thousands of useless files, or
   a file that says that the copy was made by a newer Mytopus. Then your computers ask for an update and send nothing
-  until this file is gone, and you can't remove a computer until then. Your memory on them is not affected.
+  until this file is gone, and you can't remove a computer until then. Your memory on them is not affected. With a new
+  file that can't be read, they can also stop a recovery, so that you have to look at your computers once more.
 - **Hold back files.** Mytopus notices this as soon as a later change arrives whose author had seen the missing one. It
   can't notice newest changes that nobody else has seen, and it does not check chats for this.
 - **Show an old state** to a computer that is restored with nothing but the recovery kit. This computer can't know that
@@ -272,6 +273,16 @@ What the storage provider can do:
 - Through these tools, an agent gets nothing before the person connects it, and then only the areas that are open to it.
   Copied skills are different, see [Known limits](#known-limits). New areas are closed to all agents. Which agent it is,
   the program knows only from the way it was started. A program on this computer could use the name of another one.
+- With **Use Mytopus without asking**, an agent uses these ten tools without a question to the person. That is ticked at
+  first for a new connection, and never added to an older one. It means that an agent that was tricked, for example by a
+  web page, can look through all areas that are open to it, save facts, tasks and handoff notes, and delete entries,
+  without anybody noticing at that moment. All of this can be undone, except that what the agent has read stays known to
+  it and to the company behind it. It still can't approve anything. But if the person lets rules, skills and connections
+  count at once (see below), then nobody is asked at all. Who wants to see each use takes the tick away.
+- This permission is one entry in the settings of the agent, and it only names the connection `mytopus`. Mytopus never
+  changes a rule of the person that forbids something or asks for a question. It does not add the entry again if the
+  person took it out, and it adds no connection of another tool whose name would fall under this entry, such as
+  `mytopus__x`.
 - Rules, skills and connections that an agent proposes wait for the person. So do changes of these files in the brain
   folder, because Mytopus can't know who made them. Facts, tasks and handoff notes count at once, but wait if Mytopus
   finds something odd in them: an order to an agent, hidden characters, letters that only look like normal ones, a

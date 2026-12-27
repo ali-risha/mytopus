@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 
 use crate::brain::{Closed, check_member};
 use crate::computers::{Compared, Computer, check_number, computers_of, pass_on};
-use crate::config::{Config, KnownKeys, Status};
+use crate::config::{Config, KnownKeys, Options, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{Kit, NewKit, NewKitAnswer, read_key};
 use crate::moving::{Move, hold_still};
@@ -50,6 +50,10 @@ struct ShownAgent {
     id: &'static str,
     name: &'static str,
     installed: bool,
+    /// Whether the option `unasked` has an effect.
+    can_be_unasked: bool,
+    /// What the person chose, if it is connected already.
+    options: Option<Options>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -317,10 +321,13 @@ impl Inner {
     pub(crate) fn setup_look(&self) -> Answer<Look> {
         let machine = &self.places.machine;
         let kind = keychain::open(&self.places.home)?.kind();
+        let config = Config::load(&self.places.home)?;
         let agents = self.known.connectors.iter().map(|c| ShownAgent {
             id: c.id(),
             name: c.name(),
             installed: c.detect(machine).installed,
+            can_be_unasked: c.can_be_unasked(machine),
+            options: config.agents.get(c.id()).copied(),
         });
         Ok(Look {
             computer_name: computer_name(machine.os),

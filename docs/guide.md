@@ -222,6 +222,7 @@ them.
 | **Connections to tools** | One of them is Mytopus itself: with it, the agent can look things up and save them. The others are your own tools. |
 | **Its own extras** | Things that only this agent understands, such as its commands and themes. They are most useful on a new computer. |
 | **A note at the start of each chat** | It says which tasks are open, and where the last chat stopped. |
+| **Use Mytopus without asking** | The agent does not ask you each time it looks something up in Mytopus or saves something there. You only see this for agents where it has an effect. |
 
 Not every agent can take all of this. Here is [what each one can do](which-agents.md).
 
@@ -234,6 +235,23 @@ Mytopus.
 If one of the files was changed in the meantime, Mytopus writes nothing and shows you the changes once more.
 
 You can come back at any time, change the ticks, and click **Make these changes**.
+
+### Use Mytopus without asking
+
+Many agents ask for your permission before they use a tool, and Mytopus is a tool for them. With the tick **Use Mytopus
+without asking**, they don't ask about Mytopus any more. For everything else, they ask you as before.
+
+- For a new connection, the tick is there at first. Take it away if you want to be asked. An agent that you connected
+  before this choice existed stays as it was until you tick it yourself.
+- The agent still can't say OK to its own proposals, erase something for good, open an area for itself, or read a
+  password. [Here is what it means for your security](security.md#agents).
+- If you have told your agent that it must never use Mytopus, or always has to ask, that stays as it is.
+- If you take the permission back in the agent itself, Mytopus does not add it again.
+- Grok Build in the terminal also follows the settings of Claude Code. If you tick it for Claude Code, it counts for
+  both.
+
+Some agents have no place where Mytopus could write this down, so you do it there yourself.
+[Here is how](which-agents.md#using-mytopus-without-asking).
 
 ### An agent that is not in the list
 
@@ -309,6 +327,9 @@ Good to know:
 
 - What you left out, refused or deleted does not come back by itself.
 - If you and an agent change the same thing, Mytopus puts both changes together. If that does not work, it asks you.
+- When a rule or a skill changes, the file that it first came from gets the new text, too. So an agent never reads the
+  old and the new one side by side. Mytopus only does that if the file still says exactly what it said before. If you
+  have changed something else in it, it stays as it is.
 - What an agent deletes in its own files stays in your memory.
 - If you delete the area in which an agent saves what it learns, nothing more comes in from it. Open its page and look at
   what it knows once more.
@@ -653,6 +674,7 @@ The first page says when something needs you, and what you can do. These are the
 | What you see | What helps |
 |---|---|
 | An agent does not know Mytopus. | Close it completely and open it again. On the page **Agents** you see if it is connected, and when it was last used. In Codex, type `/hooks` and allow the note from Mytopus. |
+| An agent asks each time before it uses Mytopus. | Click on the agent on the page **Agents**, tick **Use Mytopus without asking**, and click **Make these changes**. If you don't see this tick, [look here](which-agents.md#using-mytopus-without-asking). |
 | **Its files are not up to date** | Click on the agent, look at the changes, and click **Make these changes**. |
 | An agent says that it is not allowed to use an area. | Go to **Areas**, open the area, and tick the agent. |
 | **The copy needs you** | The first page says why. Often the place can't be reached for a while. Your memory on this computer is fine, and Mytopus tries again by itself. |

@@ -12,7 +12,8 @@ use serde_json::Value;
 use super::json::wrap;
 use super::tree::Pair;
 use super::{
-    Edit, Node, Step, What, indent_at, line_end, line_start, line_stop, quote, splice, take_lines,
+    Edit, Node, Step, What, cut_in_brackets, indent_at, line_end, line_start, line_stop, quote,
+    splice, take_lines,
 };
 
 /// Settings files are small. The parser needs a lot of memory for each character.
@@ -295,25 +296,7 @@ pub(crate) fn cut(text: &str, root: &Node, path: &[Step]) -> Edit<String> {
     let entry = parts.get(index).ok_or_else(missing)?.clone();
 
     if in_brackets(text, container) {
-        let before = index.checked_sub(1).and_then(|i| parts.get(i));
-        let from = before.map_or(entry.start, |part| part.end);
-        // An item that was added behind another one goes together with the comma between them.
-        if matches!(last, Step::Item(_)) && text.get(from..entry.start) == Some(", ") {
-            return splice(text, from..entry.end, "");
-        }
-        let next = parts
-            .get(index + 1)
-            .map_or(container.at.end, |part| part.start);
-        if let Some(comma) = comma(text, entry.end..next) {
-            let rest = text.get(comma + 1..).unwrap_or_default();
-            let space = usize::from(rest.starts_with(' '));
-            return splice(text, entry.start..comma + 1 + space, "");
-        }
-        let text = splice(text, entry.clone(), "")?;
-        return match comma(&text, from..entry.start) {
-            Some(comma) => splice(&text, comma..comma + 1, ""),
-            None => Ok(text),
-        };
+        return cut_in_brackets(text, container, index);
     }
 
     // Whole lines. In front of the entry there may only be spaces, and the dash of a list.
@@ -328,20 +311,6 @@ pub(crate) fn cut(text: &str, root: &Node, path: &[Step]) -> Edit<String> {
         return Err("the entry shares its line with something else".into());
     }
     take_lines(text, entry)
-}
-
-/// The first comma in a gap between two entries, but not one in a comment.
-fn comma(text: &str, place: Range<usize>) -> Option<usize> {
-    let mut comment = false;
-    for (at, letter) in text.get(place.clone())?.char_indices() {
-        match letter {
-            '#' => comment = true,
-            '\n' => comment = false,
-            ',' if !comment => return Some(place.start + at),
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Whether the last value is a text over several lines, which starts with `|` or `>`.

@@ -47,6 +47,17 @@ fn main() {
     }
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
+    // All programs are there before the first thread starts one. On Linux, nobody can start a file
+    // that is still open for writing, and a process that another thread is just starting has
+    // everything open for a moment that this one has. One copy is enough for all, where the system
+    // can give a file a second name. For the first one it can't if the folder is on another drive.
+    let first = program_in(root);
+    place(&std::env::current_exe().unwrap(), &first);
+    for name in NAMES {
+        let folder = root.join(name);
+        fs::create_dir(&folder).unwrap();
+        place(&first, &program_in(&folder));
+    }
     // A few at a time, because each of them starts several shells.
     for names in NAMES.chunks(5) {
         std::thread::scope(|scope| {
@@ -58,14 +69,18 @@ fn main() {
     println!("the start note works in {} folders", NAMES.len());
 }
 
-fn check(folder: &Path) {
-    fs::create_dir(folder).unwrap();
-    let program = folder.join(format!("mytopus{}", std::env::consts::EXE_SUFFIX));
-    let own = std::env::current_exe().unwrap();
-    // A second name for the same file is enough, where the system can do that.
-    fs::hard_link(&own, &program)
-        .or_else(|_| fs::copy(&own, &program).map(|_| ()))
+fn program_in(folder: &Path) -> PathBuf {
+    folder.join(format!("mytopus{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn place(program: &Path, new: &Path) {
+    fs::hard_link(program, new)
+        .or_else(|_| fs::copy(program, new).map(|_| ()))
         .unwrap();
+}
+
+fn check(folder: &Path) {
+    let program = program_in(folder);
     for connector in all() {
         let id = connector.id();
         if hook_output(id, "x").is_none() {

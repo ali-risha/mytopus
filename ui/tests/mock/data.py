@@ -7,6 +7,8 @@ CODEX = ("codex", "Codex")
 ANTIGRAVITY = ("antigravity", "Antigravity")
 HERMES = ("hermes", "Hermes")
 GENERAL = ("general", "Other agents")
+# They keep in a file what they may do without asking.
+CAN_BE_UNASKED = ("claude-code", "codex", "antigravity")
 CODEX_NOTES = ["Codex asks once whether you trust the start note. Type /hooks in Codex and allow it. Without that, Codex does not read it."]
 HERMES_NOTES = ["After connecting, close Hermes and start it again.", "Hermes can't show your open tasks when a chat starts. You can ask it for them."]
 
@@ -98,17 +100,30 @@ def drives():
     ]
 
 
-def options(text=True, skills=True, tools=True, extras=True, start_note=True):
-    return {"text": text, "skills": skills, "tools": tools, "extras": extras, "start_note": start_note}
+def options(text=True, skills=True, tools=True, extras=True, start_note=True, unasked=False):
+    """A connection from before somebody could allow an agent to use Mytopus without asking."""
+    return {"text": text, "skills": skills, "tools": tools, "extras": extras, "start_note": start_note, "unasked": unasked}
 
 
 def lines(new, same=()):
     return [{"t": " ", "s": s} for s in same] + [{"t": "+", "s": s} for s in new]
 
 
+def allowed(name, path):
+    """It is in the same file as the connection to Mytopus."""
+    return {
+        "part": "unasked",
+        "path": path,
+        "why": f"Lets {name} use Mytopus without asking",
+        "what": "changed",
+        "lines": lines(['  "allow": ["mcp__mytopus__*"]']),
+    }
+
+
 def an_agent(names, folder, connected=True, installed=True, last_used=None, notes=(), left_out=(), outdated=False, problem=None, reviewed=None):
     """`notes` are true for every person. `left_out` says what this person's memory has that the agent can't get."""
     agent_id, name = names
+    can_be_unasked = agent_id in CAN_BE_UNASKED
     home = f"C:\\Users\\sam\\{folder}"
     return {
         "id": agent_id,
@@ -118,6 +133,7 @@ def an_agent(names, folder, connected=True, installed=True, last_used=None, note
         "reviewed": connected if reviewed is None else reviewed,
         "folder": None,
         "options": options() if connected else None,
+        "can_be_unasked": can_be_unasked,
         "last_used": last_used,
         "outdated": outdated,
         "notes": list(notes),
@@ -147,6 +163,7 @@ def an_agent(names, folder, connected=True, installed=True, last_used=None, note
                     {"t": " ", "s": "}"},
                 ],
             },
+            *([allowed(name, f"{home}\\settings.json")] if can_be_unasked else []),
             {
                 "part": "skills",
                 "path": f"{home}\\skills\\check-a-page\\SKILL.md",

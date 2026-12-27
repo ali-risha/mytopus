@@ -34,6 +34,8 @@ pub(super) static AGENT: Agent = Agent {
         "After connecting, close the Claude app completely and open it again.",
         "The Claude app keeps your instructions and skills to itself, so Mytopus can't add yours \
          there. Claude can look them up with the Mytopus tools.",
+        "The Claude app asks you before it uses a Mytopus tool for the first time. Choose \"Always \
+         allow\" if you don't want to be asked about it again.",
     ],
     ..Agent::EMPTY
 };

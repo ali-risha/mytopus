@@ -42,6 +42,21 @@ its settings. If it also reads the folder `.agents` in your personal folder, it 
 too. If it has a folder of its own, Mytopus can [also bring in what is there](guide.md#an-agent-that-is-not-in-the-list).<br>
 ⁵ If you have switched on its memory.
 
+## Using Mytopus without asking
+
+Many agents ask you before they use a tool. For Mytopus, you can switch that off. It is only about Mytopus, and the
+[guide](guide.md#use-mytopus-without-asking) says what it means.
+
+| Agent | How it works |
+|---|---|
+| Claude Code, Codex, Grok Build in the terminal | Tick **Use Mytopus without asking** in Mytopus. What you tick for Claude Code also counts for Grok Build in the terminal. |
+| Antigravity | In the terminal: with the same tick. In the app: open Settings > Permissions > Tool permissions > MCP tools > Allow, and add `mytopus/*`. |
+| Grok Build, the app | Add `mytopus:*` to the list of allowed tools in the settings of the app. |
+| Claude app for the desktop | Choose **Always allow** when it asks for the first time. |
+| GitHub Copilot in the terminal | At the first question, allow it for the folder that you work in. |
+| OpenCode, Hermes, DeepSeek Harness | They don't ask, unless you have changed that. |
+| Other agents | Look into the settings of the agent. |
+
 ## Your agent is missing?
 
 - You can probably connect it today: [An agent that is not in the list](guide.md#an-agent-that-is-not-in-the-list).

@@ -43,6 +43,10 @@ pub struct Options {
     pub extras: bool,
     /// Open tasks and the last handoff at the start of each chat.
     pub start_note: bool,
+    /// The agent uses the tools of Mytopus itself without asking the person each time. Settings
+    /// from before this choice existed say nothing about it, and that means no.
+    #[serde(default)]
+    pub unasked: bool,
 }
 
 fn yes() -> bool {
@@ -57,6 +61,7 @@ impl Default for Options {
             tools: true,
             extras: true,
             start_note: true,
+            unasked: true,
         }
     }
 }
@@ -515,6 +520,21 @@ mod tests {
         let config = Config::load(&home).unwrap();
         assert_eq!(config.theme, Theme::Dark);
         assert!(config.agents["codex"].extras && !config.was_reset);
+    }
+
+    /// Nobody gets a permission by an update that they did not give.
+    #[test]
+    fn older_settings_do_not_allow_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = r#"{"agents": {"codex": {"text": true, "skills": true, "tools": true,
+            "extras": true, "start_note": true}}}"#;
+        std::fs::write(dir.path().join("config.json"), old).unwrap();
+        let config = Config::load(dir.path()).unwrap();
+        assert!(config.agents["codex"].start_note && !config.was_reset);
+        assert!(!config.agents["codex"].unasked);
+        Config::change(dir.path(), |c| c.theme = Theme::Dark).unwrap();
+        assert!(!Config::load(dir.path()).unwrap().agents["codex"].unasked);
+        assert!(Options::default().unasked, "a new connection has it ticked");
     }
 
     #[test]

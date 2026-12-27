@@ -12,7 +12,7 @@ import { backLink, gone, head, Screen } from '../lib/screen.js';
 import { t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
 import { asWrong, button, cardLink, Field, Fold, icon, linkButton, note, nothing, programNote, since, toFirstWrong, trouble } from '../lib/ui.js';
-import { bringInWords, broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, NOTHING, optionTicks, Plan, whichArea } from './connect.js';
+import { bringInWords, broughtIn, firstOptions, GENERAL, goodToKnow, Known, NOTHING, optionsFor, optionTicks, Plan, whichArea } from './connect.js';
 import { Secrets } from './secrets.js';
 
 /** Connected by hand. Mytopus does not know the files of such an agent, so there is nothing to choose and to preview. */
@@ -265,10 +265,10 @@ class AddOther extends Part {
   }
 }
 
-const isSame = (one, other) => Object.keys(EVERYTHING).every((name) => one[name] === other[name]);
+const isSame = (agent, options) => optionsFor(agent).every((name) => agent.options[name] === options[name]);
 
 class AgentPage extends Part {
-  options = this.props.agent.options ?? (isCustom(this.props.agent) ? NOTHING : EVERYTHING);
+  options = this.props.agent.options ?? (isCustom(this.props.agent) ? NOTHING : firstOptions(this.props.agent));
   plan = new Plan(this, this.props.agent.id, this.options);
   error = null;
   brought = null;
@@ -282,7 +282,7 @@ class AgentPage extends Part {
   /** Whether there is something to write into the files of the agent. */
   get isChanged() {
     const { agent } = this.props;
-    return !agent.connected || agent.outdated || agent.problem !== null || !isSame(this.options, agent.options);
+    return !agent.connected || agent.outdated || agent.problem !== null || !isSame(agent, this.options);
   }
 
   view({ agent, areas, said }) {
@@ -302,7 +302,7 @@ class AgentPage extends Part {
       problem && programNote('problem', problem),
       isUnseen(agent) && note('info', t('known.review'), t('known.review.text'), !this.isLooking && button(t('known.review.go'), () => this.look())),
       goodToKnow(t('agent.notes'), notes),
-      h('section', { class: 'card' }, custom && h('p', null, t('custom.text')), optionTicks(this.options, (options) => this.choose(options), custom ? FOR_CUSTOM : undefined)),
+      h('section', { class: 'card' }, custom && h('p', null, t('custom.text')), optionTicks(agent, this.options, (options) => this.choose(options), custom ? FOR_CUSTOM : undefined)),
       this.isChanged && this.change(connected, notes),
       connected && this.known(agent, areas),
       custom && this.tools(agent),

@@ -8,7 +8,9 @@ from playwright.sync_api import expect
 from mock.data import CLOSING, FLIPPED, LONG_WORD, PICTURE, SCRIPT, found, from_everywhere, odd_skill, source
 from mock.program import NOTHING, Problem
 
-ALL ={"text": True, "skills": True, "tools": True, "extras": True, "start_note": True}
+ALL ={"text": True, "skills": True, "tools": True, "extras": True, "start_note": True, "unasked": True}
+# A connection from before the person could allow this.
+OLDER = {**ALL, "unasked": False}
 
 
 @pytest.fixture
@@ -76,7 +78,7 @@ def test_connect(agents):
     # Every change can be read before anything is written.
     agents.fold("settings.json").click()
     expect(plan.nth(1).locator("li.gone .line")).to_have_text(['  "theme": "dark"'])
-    expect(plan.nth(1).locator("li.add .line")).to_have_text(['  "theme": "dark",', '  "memory": { "command": "mytopus" }'])
+    expect(plan.nth(1).locator("li.add .line")).to_have_text(['  "theme": "dark",', '  "memory": { "command": "mytopus" }', '  "allow": ["mcp__mytopus__*"]'])
     expect(plan.nth(1)).to_contain_text("C:\\Users\\sam\\.antigravity\\settings.json")
     assert agents.program.called("agents.connect") == []
 
@@ -128,7 +130,52 @@ def test_change_what_it_gets(agents):
     agents.field("Its own extras").uncheck()
     agents.click("Make these changes")
     agents.news("Saved: Codex")
-    assert agents.asked("agents.connect")["options"] == {**ALL, "extras": False}
+    assert agents.asked("agents.connect")["options"] == {**OLDER, "extras": False}
+
+
+ASKING = "Use Mytopus without asking"
+
+
+def test_use_mytopus_without_asking(agents):
+    """Ticked at first for a new connection, and never for one that is there already."""
+    open_agent(agents, "Codex")
+    expect(agents.field(ASKING)).not_to_be_checked()
+    expect(agents.button("Make these changes")).to_have_count(0)
+    agents.sees("This is only about Mytopus")
+    expect(agents.main).not_to_contain_text("Grok Build in the terminal follows it too.")
+    agents.tick(ASKING)
+    agents.sees("Lets Codex use Mytopus without asking")
+    agents.click("Make these changes")
+    agents.news("Saved: Codex")
+    assert agents.asked("agents.connect")["options"] == ALL
+    expect(agents.field(ASKING)).to_be_checked()
+    agents.field(ASKING).uncheck()
+    agents.click("Make these changes")
+    assert agents.asked("agents.connect", times=2)["options"] == OLDER
+    expect(agents.button("Make these changes")).to_have_count(0)
+
+    agents.go("#/agents")
+    open_agent(agents, "Claude Code")
+    expect(agents.field(ASKING)).not_to_be_checked()
+    agents.sees("Grok Build in the terminal follows it too.")
+    # Hermes does not ask, so there is nothing to choose.
+    agents.go("#/agents")
+    open_agent(agents, "Hermes")
+    expect(agents.field("Your skills")).to_be_visible()
+    expect(agents.field(ASKING)).to_have_count(0)
+    agents.go("#/agents")
+    agents.link("Connect: Antigravity").click()
+    expect(agents.field(ASKING)).to_be_checked()
+
+
+def test_a_permission_without_effect_is_not_sent(agents):
+    agents.link("Connect: Other agents").click()
+    agents.title("Other agents")
+    expect(agents.field(ASKING)).to_have_count(0)
+    agents.click("Connect")
+    agents.news("Connected: Other agents")
+    assert agents.asked("agents.connect")["options"] == OLDER
+    expect(agents.button("Make these changes")).to_have_count(0)
 
 
 def test_good_to_know(agents):

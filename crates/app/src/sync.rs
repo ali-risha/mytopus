@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mytopus_agents::{Record, Source};
+use mytopus_agents::{Record, Reworded, Source};
 use mytopus_core::body::{Body, How};
 use mytopus_core::files;
 use mytopus_core::ids::{ItemId, OpId, hex};
@@ -195,6 +195,27 @@ impl Taken {
         let places = self.places.values().filter(|_| view.conflict.is_empty());
         let files = places.filter(is_used).flat_map(|place| place.files.clone());
         files.collect()
+    }
+
+    /// If a file with instructions says what an earlier version of a rule says: the name of the
+    /// rule, and both texts.
+    pub fn newer(&self, store: &Store, agent: &str, thing: &Thing) -> Option<(String, Reworded)> {
+        let place = self.places.get(&thing.place())?;
+        if place.left || place.sense != thing.own_sense(agent) {
+            return None;
+        }
+        let (id, version) = (place.item.as_ref()?, place.version.as_ref()?);
+        let item = store.state().items.get(id)?;
+        let mut views = visible(store, agent).into_iter();
+        // As long as the person has to decide between two versions, neither goes anywhere.
+        let now = views.find(|view| view.id == *id && view.conflict.is_empty())?;
+        if !is_decided(store, item, version) {
+            return None;
+        }
+        let before = store.step(id, version)?.after?.text.clone();
+        let after = now.body.text.clone();
+        let name = now.body.name.clone();
+        (before.trim() != after.trim()).then_some((name, Reworded { before, after }))
     }
 
     /// `version` has to say the same as what is there now, because the files can be brought up to

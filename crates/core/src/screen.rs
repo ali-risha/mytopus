@@ -1,7 +1,7 @@
 //! One look at every text before it is saved: is there a password in it, is anything hidden in
 //! it, does it look like an order to an agent?
 
-use crate::guard::{HIDDEN, clean, suspicious};
+use crate::guard::{HIDDEN, clean, suspicious, suspicious_file};
 use crate::secrets;
 
 /// The result of [`screen`].
@@ -32,6 +32,11 @@ pub fn screen(text: &str) -> Screened {
 /// What looks odd in a text that is already saved.
 pub fn reason(text: &str) -> Option<String> {
     suspicious(text).map(sentence)
+}
+
+/// The same for a file that belongs to something, by its name and its text.
+pub fn reason_in_file(path: &str, text: &str) -> Option<String> {
+    suspicious_file(path, text).map(sentence)
 }
 
 /// The same about hidden characters that are not there any more.

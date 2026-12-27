@@ -295,6 +295,78 @@ fn every_agent_gets_the_brain_and_gives_it_back() {
     assert!(more.is_empty(), "left behind: {more:?}");
 }
 
+/// Somebody who connected an agent before this choice existed gets nothing new by an update. The
+/// permission comes when they tick the box, and goes when they untick it.
+#[test]
+fn mytopus_without_asking() {
+    let pc = computer();
+    let all = agents();
+    all.iter().for_each(|agent| agent.fill(&pc));
+    let own = "{\n  \"permissions\": {\n    \"deny\": [\"mcp__mytopus__forget\"]\n  }\n}\n";
+    let claude = &all[0];
+    claude.write(&pc, ".claude/settings.json", own);
+    let before = everything(&pc);
+    let agent = |id: &str| {
+        let list = pc.ask("agents.list", json!({}));
+        let mut agents = list["agents"].as_array().unwrap().iter();
+        agents.find(|agent| agent["id"] == id).unwrap().clone()
+    };
+    let can: Vec<String> = all.iter().map(|a| a.id.to_owned()).collect();
+    let can = can
+        .into_iter()
+        .filter(|id| agent(id)["can_be_unasked"] == true);
+    assert_eq!(can.collect::<Vec<_>>(), ["claude-code", "codex", "grok"]);
+    let look = pc.ask("setup.look", json!({}));
+    for shown in look["agents"].as_array().unwrap() {
+        let id = shown["id"].as_str().unwrap();
+        assert_eq!(shown["can_be_unasked"], agent(id)["can_be_unasked"], "{id}");
+    }
+
+    // As the settings of an older version say it: without a word about it.
+    let mut old = Computer::all_options();
+    old.as_object_mut().unwrap().remove("unasked");
+    let settings = || claude.read(&pc, ".claude/settings.json");
+    pc.connect_agent(claude.id, &old);
+    assert_eq!(agent(claude.id)["options"]["unasked"], false);
+    pc.app.work_once();
+    let without = settings();
+    assert!(!without.contains("mcp__mytopus__*"), "{without}");
+
+    let request = json!({"id": claude.id, "options": Computer::all_options()});
+    let preview = pc.ask("agents.preview", request);
+    let changes = preview["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{preview}");
+    assert_eq!(
+        changes[0]["why"],
+        "Lets Claude Code use Mytopus without asking"
+    );
+    pc.connect_agent(claude.id, &Computer::all_options());
+    assert_eq!(agent(claude.id)["options"]["unasked"], true);
+    let with = settings();
+    assert!(with.contains("\"allow\": [\"mcp__mytopus__*\"]"), "{with}");
+    assert!(with.contains("\"deny\": [\"mcp__mytopus__forget\"]"));
+
+    // Taken back by hand in the agent, it does not come back by itself.
+    claude.write(&pc, ".claude/settings.json", &without);
+    pc.save("fact", "Tea", "Milk goes in first.");
+    pc.app.work_once();
+    assert_eq!(settings(), without);
+    let notes = agent(claude.id)["notes"].to_string();
+    assert!(notes.contains("switch it on again"), "{notes}");
+    pc.connect_agent(claude.id, &old);
+    pc.connect_agent(claude.id, &Computer::all_options());
+    assert_eq!(settings(), with);
+    pc.connect_agent(claude.id, &old);
+    assert_eq!(settings(), without);
+
+    // Where it has no effect, it is not remembered for later.
+    pc.connect_agent("cursor", &Computer::all_options());
+    assert_eq!(agent("cursor")["options"]["unasked"], false);
+    pc.disconnect_agent("cursor");
+    pc.disconnect_agent(claude.id);
+    assert_eq!(everything(&pc), before);
+}
+
 /// What this is all for: the person worked with one agent, and goes on with the others.
 #[test]
 fn everything_from_one_agent_works_in_the_others() {

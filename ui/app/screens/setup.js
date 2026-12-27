@@ -6,7 +6,7 @@ import { go } from '../lib/router.js';
 import { t } from '../lib/text.js';
 import { say, theirs } from '../lib/theirs.js';
 import { ABOUT_PAGE, Answer, button, Field, Fold, foot, icon, note, startInField, stepHead, Tick, toFirstWrong, trouble, wholePage } from '../lib/ui.js';
-import { bringInWords, broughtIn, EVERYTHING, GENERAL, goodToKnow, Known, Plan, whichArea } from './connect.js';
+import { bringInWords, broughtIn, firstOptions, GENERAL, goodToKnow, Known, Plan, unaskedTick, whichArea } from './connect.js';
 import { KitSteps } from './kit.js';
 import { JoinStep } from './pairing.js';
 import { asRequest, lookAt, noBrain, otherBrain, PlacePicker } from './place.js';
@@ -321,7 +321,7 @@ class CopyStep extends Part {
 class AgentsStep extends Part {
   rows = this.props.agents
     .filter((agent) => agent.installed)
-    .map((agent) => ({ agent, plan: new Plan(this, agent.id, EVERYTHING), isWanted: agent.id !== GENERAL, isConnected: false, error: null }));
+    .map((agent) => ({ agent, plan: new Plan(this, agent.id, firstOptions(agent)), isWanted: agent.id !== GENERAL, isConnected: false, error: null }));
   /** What the program said after connecting an agent, by the id of the agent. */
   notes = new Map();
 
@@ -336,7 +336,7 @@ class AgentsStep extends Part {
 
   view({ agents }) {
     const missing = agents.filter((agent) => !agent.installed && agent.id !== GENERAL);
-    const isLoading = this.rows.some(({ plan }) => plan.answer.data === undefined && !plan.answer.error);
+    const isLoading = this.rows.some(({ plan }) => !plan.isReady && !plan.answer.error);
     const count = this.next.length;
     if (this.rows.length === 0) {
       return h('div', null, stepHead(t('setup.agents'), t('setup.agents.none')), foot(button(t('next'), () => this.finish(), { kind: 'main' })));
@@ -375,11 +375,22 @@ class AgentsStep extends Part {
               this.update();
             },
           }),
+      isWanted &&
+        !isConnected &&
+        !isBroken &&
+        agent.can_be_unasked &&
+        h('div', { class: 'agent-choice' }, unaskedTick(agent, plan.options, (options) => this.choose(row, options))),
       error && trouble(error),
       isBroken
         ? plan.view()
         : h(Fold, { label: plan.count > 0 ? t('plan.see', { n: plan.count }) : t('plan.see.any'), inside: () => h('div', null, plan.view()) }),
     );
+  }
+
+  choose(row, options) {
+    row.error = null;
+    row.plan.choose(options);
+    this.update();
   }
 
   async go() {

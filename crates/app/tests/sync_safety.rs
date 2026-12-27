@@ -644,3 +644,134 @@ fn a26_the_person_can_disconnect_while_much_comes_in() {
         assert!(matches!(answer, Some(Ok(_))), "{answer:?}");
     });
 }
+
+/// Two agents with instructions of their own, and the rule that came from Antigravity.
+fn two_with_instructions() -> (Computer, PathBuf, PathBuf, Value) {
+    let pc = real(
+        &["claude-code", "antigravity"],
+        &[".claude", ".gemini/config"],
+    );
+    let gemini = user(&pc).join(".gemini/GEMINI.md");
+    let claude = user(&pc).join(".claude/CLAUDE.md");
+    write(
+        &gemini,
+        "# Bakery\r\n- Opens at 8:00.\r\n- Flour: Millstone.\r\n",
+    );
+    pc.app.work_once();
+    pc.app.work_once();
+    let item = waiting(&pc)[0].clone();
+    pc.ask(
+        "waiting.approve",
+        json!({"id": item["id"], "version": item["version"]}),
+    );
+    settle(&pc);
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Opens at 8:00")
+    );
+    (pc, gemini, claude, item)
+}
+
+fn walk(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    let all = paths.flat_map(|path| match path.is_dir() {
+        true => walk(&path),
+        false => vec![path],
+    });
+    all.collect()
+}
+
+fn settle(pc: &Computer) {
+    for _ in 0..3 {
+        pc.app.work_once();
+    }
+}
+
+fn change_rule(pc: &Computer, item: &Value, text: &str) {
+    pc.ask(
+        "items.save",
+        json!({"id": item["id"], "kind": "instruction", "area": "personal",
+            "title": item["title"], "text": text}),
+    );
+}
+
+#[test]
+fn a27_the_file_that_a_rule_came_from_gets_the_newer_text() {
+    let (pc, gemini, claude, item) = two_with_instructions();
+    let ours = user(&pc).join(".gemini/config/AGENTS.md");
+
+    // What an agent proposes goes nowhere before the person says yes.
+    let session = pc.app.session("claude-code", None, None);
+    let text = "# Bakery\n- Opens at 7:00.\n- Flour: Millstone.";
+    let args = json!({"id": item["id"], "kind": "rule", "title": item["title"], "text": text});
+    session.call("propose", args).unwrap();
+    settle(&pc);
+    let old = fs::read_to_string(&gemini).unwrap();
+    assert!(old.contains("8:00"), "{old}");
+
+    let versions_before = versions(&pc);
+    let proposed = waiting(&pc)[0].clone();
+    pc.ask(
+        "waiting.approve",
+        json!({"id": proposed["id"], "version": proposed["version"]}),
+    );
+    settle(&pc);
+    let new = "# Bakery\r\n- Opens at 7:00.\r\n- Flour: Millstone.\r\n";
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), new);
+    assert!(fs::read_to_string(&claude).unwrap().contains("7:00"));
+    // It reads the rule there, so it is not in the Mytopus part as well.
+    let ours = fs::read_to_string(&ours).unwrap();
+    assert!(!ours.contains("Millstone"), "{ours}");
+    // Mytopus does not take its own change for a new one.
+    settle(&pc);
+    assert!(waiting(&pc).is_empty());
+    assert!(versions(&pc) <= versions_before + 1);
+
+    // The old text is in a backup, and the file stays after disconnecting.
+    let backups = pc.dir.path().join("home/backups/antigravity");
+    let saved = walk(&backups)
+        .into_iter()
+        .filter_map(|path| fs::read(path).ok());
+    assert!(saved.into_iter().any(|data| data == old.as_bytes()));
+    pc.disconnect_agent("antigravity");
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), new);
+}
+
+#[test]
+fn a28_a_file_with_instructions_stays_if_something_would_get_lost() {
+    let text = "# Bakery\n- Opens at 7:00.\n- Flour: Millstone.";
+    // The person has changed the file at the same time.
+    let (pc, gemini, _, item) = two_with_instructions();
+    let own = "# Bakery\r\n- Opens at 8:00.\r\n- Flour: Millstone.\r\n- Closed on Mondays.\r\n";
+    write(&gemini, own);
+    change_rule(&pc, &item, text);
+    settle(&pc);
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), own);
+
+    // The rule is gone. The file belongs to the person.
+    let (pc, gemini, _, item) = two_with_instructions();
+    let before = fs::read_to_string(&gemini).unwrap();
+    pc.ask("items.delete", json!({"ids": [item["id"]]}));
+    settle(&pc);
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), before);
+
+    // The person wants instructions to be left alone.
+    let (pc, gemini, _, item) = two_with_instructions();
+    set(&pc, all("off"));
+    change_rule(&pc, &item, text);
+    settle(&pc);
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), before);
+
+    // It would load another file.
+    let (pc, gemini, _, item) = two_with_instructions();
+    change_rule(&pc, &item, "# Bakery\n- Opens at 7:00.\n- @~/keys.md");
+    settle(&pc);
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), before);
+    let ours = fs::read_to_string(user(&pc).join(".gemini/config/AGENTS.md")).unwrap();
+    assert!(
+        ours.contains("7:00") && ours.contains("@ ~/keys.md"),
+        "{ours}"
+    );
+}

@@ -31,7 +31,7 @@ use crate::areas::keeps_chats;
 use crate::brief::{
     Brief, FACTS_HEADING, SKILL_FILE, SOURCE, SOURCE_AGENT, SOURCE_NAME, brief, settled, tools_for,
 };
-use crate::config::{Config, Custom, Options, Status, real_path};
+use crate::config::{Config, Custom, Mode, Options, Status, real_path};
 use crate::error::{Answer, ApiError, Code};
 use crate::items::{StillSeen, plain_words};
 use crate::program;
@@ -57,6 +57,8 @@ struct Agent {
     installed: bool,
     connected: bool,
     options: Option<Options>,
+    /// Whether the option `unasked` has an effect.
+    can_be_unasked: bool,
     last_used: Option<i64>,
     /// The person has decided about what it already knows. Only then new things come in from it.
     reviewed: bool,
@@ -322,6 +324,9 @@ impl Mark {
         mark.part(wanted.program.as_os_str().as_encoded_bytes());
         mark.part(&wanted.text);
         mark.part([u8::from(wanted.hooks)]);
+        if wanted.unasked {
+            mark.part("unasked");
+        }
         for skill in &wanted.skills {
             mark.part("skill");
             mark.part(&skill.name);
@@ -333,6 +338,12 @@ impl Mark {
         }
         mark.part("extras");
         mark.files(&wanted.files);
+        for (path, text) in &wanted.instructions {
+            mark.part("instructions");
+            mark.part(path.as_os_str().as_encoded_bytes());
+            mark.part(&text.before);
+            mark.part(&text.after);
+        }
         mark.finish()
     }
 
@@ -699,21 +710,48 @@ impl Inner {
     ) -> Brief {
         // If its files can't be read, making the plan fails too and says why.
         let own = self.found(connector, last).unwrap_or_default();
-        let own_rules = own.into_iter().filter_map(|found| match found.what {
-            FoundItem::Instructions { text } => Some(text),
-            _ => None,
-        });
+        // Without the notes, originals stay as they are.
+        let taken = Taken::load(&self.places.home, brain.store).unwrap_or_default();
+        let is_off = brain.config.sync.of(Kind::Instruction, &Source::Own) == Mode::Off;
+        let mut own_rules = Vec::new();
+        let mut instructions = BTreeMap::new();
+        let mut left = Vec::new();
+        for found in own {
+            if !matches!(found.what, FoundItem::Instructions { .. }) {
+                continue;
+            }
+            let thing = Thing::new(found, connector.name());
+            let newer = match options.text && !is_off {
+                true => taken.newer(brain.store, connector.id(), &thing),
+                false => None,
+            };
+            if let Some((name, text)) = newer {
+                if connector.can_reword(&self.places.machine, &thing.path, &text) {
+                    // So it does not have to be in the Mytopus part as well.
+                    own_rules.push(text.after.clone());
+                    instructions.insert(thing.path, text);
+                    continue;
+                }
+                left.push(format!(
+                    "{} still says what “{name}” said before. Mytopus did not change it, because it \
+                     could not be sure that nothing else changes with it. You can change it there \
+                     yourself.",
+                    thing.path.display()
+                ));
+            }
+            own_rules.push(thing.text);
+        }
         let mut brief = brief(
             brain.store,
             connector.id(),
             options,
             connector.limits(),
-            &own_rules.collect::<Vec<_>>(),
+            &own_rules,
             &|id| self.known.name(&brain.config, id),
             program::target(&self.places.home),
         );
-        // Without the notes, originals stay as they are.
-        let taken = Taken::load(&self.places.home, brain.store).unwrap_or_default();
+        brief.notes.extend(left);
+        brief.wanted.instructions = instructions;
         brief.wanted.settled = settled(brain.store, &taken, connector.id(), options);
         brief
     }
@@ -835,6 +873,7 @@ impl Inner {
                     installed: detected.installed,
                     connected: options.is_some(),
                     options,
+                    can_be_unasked: connector.can_be_unasked(&self.places.machine),
                     last_used: self.last_used(id),
                     reviewed: taken.is_reviewed(id),
                     folder: config
@@ -864,6 +903,7 @@ impl Inner {
                 installed: true,
                 connected: true,
                 options: None,
+                can_be_unasked: false,
                 last_used: self.last_used(id),
                 // There is nothing to look at.
                 reviewed: true,
@@ -903,6 +943,7 @@ impl Inner {
                 tools: false,
                 extras: false,
                 start_note: false,
+                unasked: false,
             };
         }
         Options::default()
@@ -959,12 +1000,16 @@ impl Inner {
         let connector = self.known_agent(&request.id)?;
         let connector = &*connector;
         let (id, home) = (request.id.as_str(), &self.places.home);
+        let mut options = request.options;
+        // The person did not see this choice where it has no effect. So it is not remembered for the
+        // day when it has one.
+        options.unasked &= connector.can_be_unasked(&self.places.machine);
         self.check_ready()?;
         program::settle(home, &self.places.program)?;
         let _lock = self.hold_connections()?;
         let (notes, starts_keeping) = self.brain(|brain| {
             let last = self.connection(id)?;
-            let Brief { wanted, notes } = self.brief(brain, connector, request.options, &last);
+            let Brief { wanted, notes } = self.brief(brain, connector, options, &last);
             let plan = self.plan(connector, &wanted, &last, notes)?;
             if Mark::of_plan(&plan) != request.stamp {
                 return Err(changed_files(connector));
@@ -973,9 +1018,7 @@ impl Inner {
             let is_new = !brain.config.agents.contains_key(id);
             Ok((plan.notes, is_new && keeps_chats(brain)))
         })?;
-        Config::change(home, |config| {
-            config.agents.insert(id.into(), request.options)
-        })?;
+        Config::change(home, |config| config.agents.insert(id.into(), options))?;
         self.look_at_others_again(id)?;
         Status::change(home, |status| status.agents.remove(id))?;
         if starts_keeping {

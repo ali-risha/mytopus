@@ -14,9 +14,12 @@ agents and reading their files was only tested with made-up samples.
   also with a folder of their own. You see every change in their files before you connect them.
 - **Everything stays up to date.** Mytopus keeps looking for what is new in your agents: what they learned, rules,
   skills, ready-made commands, connections, and files in the folders of your projects. For each kind, you choose whether
-  it comes in by itself, waits for your OK, or is left alone.
+  it comes in by itself, waits for your OK, or is left alone. The file that a rule or a skill came from is brought up
+  to date, too.
 - **You decide.** Rules, skills and connections that an agent proposes wait for your OK, unless you want it otherwise.
   What your agents save can be undone, until you erase it for good.
+- **Few questions.** If you want, an agent does not ask you each time it uses Mytopus. That works for Claude Code, Codex,
+  Grok Build and Antigravity in the terminal, and only for Mytopus itself.
 - **Areas,** to choose which agent can see what.
 - **An encrypted copy** in a cloud drive, any other folder, a web folder (WebDAV), S3 or a server with SSH. It keeps
   several computers up to date.

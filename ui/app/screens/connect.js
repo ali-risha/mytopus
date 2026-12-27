@@ -12,8 +12,8 @@ import { fromWhere, kindTag } from '../lib/words.js';
 
 const FIRST = 30;
 
-export const EVERYTHING = Object.freeze({ text: true, skills: true, tools: true, extras: true, start_note: true });
-export const NOTHING = Object.freeze({ text: false, skills: false, tools: false, extras: false, start_note: false });
+const EVERYTHING = Object.freeze({ text: true, skills: true, tools: true, extras: true, start_note: true, unasked: true });
+export const NOTHING = Object.freeze({ text: false, skills: false, tools: false, extras: false, start_note: false, unasked: false });
 
 /**
  * This one is not a program but a folder that many agents read. It can be connected before the folder is there, and only
@@ -27,10 +27,24 @@ const PARTS = [
   ['tools', 'gets.tools', 'gets.tools.hint'],
   ['extras', 'gets.extras', 'gets.extras.hint'],
   ['start_note', 'gets.start_note', 'gets.start_note.hint'],
+  ['unasked', 'gets.unasked', 'gets.unasked.hint'],
 ];
 
-/** Ticks for what an agent gets, or only for the `some` that count for it. `choose` is called with the new options. */
-export const optionTicks = (options, choose, some = Object.keys(EVERYTHING)) =>
+/** Grok Build in the terminal also reads what is in the settings of Claude Code. */
+const hintFor = (agent, name, hint) => t(name === 'unasked' && agent.id === 'claude-code' ? 'gets.unasked.hint.claude' : hint);
+
+/**
+ * What an agent gets at first. A connection that is there already keeps what the person chose about asking, because only
+ * they can allow that.
+ */
+export const firstOptions = (agent) =>
+  Object.freeze({ ...EVERYTHING, unasked: agent.can_be_unasked && (agent.options === null || agent.options.unasked) });
+
+/** The names of the options that have an effect for an agent. */
+export const optionsFor = (agent) => Object.keys(EVERYTHING).filter((name) => name !== 'unasked' || agent.can_be_unasked);
+
+/** One tick for each option in `some`. `choose` is called with the new options. */
+export const optionTicks = (agent, options, choose, some = optionsFor(agent)) =>
   h(
     'fieldset',
     { class: 'choices' },
@@ -39,12 +53,22 @@ export const optionTicks = (options, choose, some = Object.keys(EVERYTHING)) =>
       h(Tick, {
         key: name,
         label: t(label),
-        hint: t(hint),
+        hint: hintFor(agent, name, hint),
         checked: options[name],
         onchange: (event) => choose({ ...options, [name]: event.target.checked }),
       }),
     ),
   );
+
+/** Only the tick for using Mytopus without asking. There can be one for each of many agents on a page. */
+export const unaskedTick = (agent, options, choose) =>
+  h(Tick, {
+    label: t('gets.unasked'),
+    hint: hintFor(agent, 'unasked', 'gets.unasked.hint'),
+    'aria-label': t('for_one', { action: t('gets.unasked'), title: visible(agent.name) }),
+    checked: options.unasked,
+    onchange: (event) => choose({ ...options, unasked: event.target.checked }),
+  });
 
 const WHAT = new Map([
   ['new', 'file.new'],

@@ -117,6 +117,9 @@ pub struct Wanted {
     pub tools: Vec<Tool>,
     /// Add the start-of-chat hook where the agent has one.
     pub hooks: bool,
+    /// Let the agent use the tools of Mytopus itself without asking the person each time. Has no
+    /// effect unless [`Connector::can_be_unasked`] says yes.
+    pub unasked: bool,
     /// Customizations that only this agent understands, by path relative to its settings folder,
     /// as in [`FoundItem::File`].
     pub files: BTreeMap<String, Vec<u8>>,
@@ -124,6 +127,16 @@ pub struct Wanted {
     /// customization: the full path, and the SHA-256 of that content as in [`Record::files`]. As
     /// long as they say exactly that, they can be brought up to date without losing anything.
     pub settled: BTreeMap<PathBuf, String>,
+    /// Files with the person's own instructions that say what the brain has as an earlier version.
+    /// Only those for which [`Connector::can_reword`] said yes.
+    pub instructions: BTreeMap<PathBuf, Reworded>,
+}
+
+/// An earlier text, and the one that the person wants now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reworded {
+    pub before: String,
+    pub after: String,
 }
 
 /// How much text an agent can take in its personal instruction file.
@@ -174,8 +187,8 @@ pub struct Record {
     /// it, so that a removal gives back exactly the file from before.
     #[serde(default)]
     pub created: BTreeMap<PathBuf, Vec<String>>,
-    /// Our entries in each settings file (tool connections and the hook) exactly as we wrote them,
-    /// to notice if the person changed one. They never hold a secret.
+    /// Our entries in each settings file (tool connections, the hook and the permission) exactly as
+    /// we wrote them, to notice if the person changed one. They never hold a secret.
     #[serde(default)]
     pub entries: BTreeMap<PathBuf, BTreeMap<String, serde_json::Value>>,
 }
@@ -251,6 +264,11 @@ pub trait Connector: Send + Sync {
     fn name(&self) -> &'static str;
     fn limits(&self) -> Limits;
     fn detect(&self, machine: &Machine) -> Detected;
+    /// Whether [`Wanted::unasked`] has an effect: the agent asks before it uses a tool, and it keeps
+    /// in a file what it need not ask about.
+    fn can_be_unasked(&self, _machine: &Machine) -> bool {
+        false
+    }
     /// Work out the changes for connecting or refreshing. Reads only. An empty list of changes
     /// means everything is already as wanted.
     fn plan(&self, machine: &Machine, wanted: &Wanted, last: &Record) -> Result<Plan, AgentError>;
@@ -258,6 +276,11 @@ pub trait Connector: Send + Sync {
     fn plan_removal(&self, machine: &Machine, last: &Record) -> Result<Plan, AgentError>;
     /// What the agent already has. Leaves out everything Mytopus wrote itself.
     fn find(&self, machine: &Machine, last: &Record) -> Result<Vec<Found>, AgentError>;
+    /// Whether a file with instructions from [`Connector::find`] says just the earlier text, and can
+    /// get the newer one without losing anything.
+    fn can_reword(&self, _machine: &Machine, _path: &Path, _reworded: &Reworded) -> bool {
+        false
+    }
     /// What lies for this agent in the folder of a project: instructions, rules, skills and
     /// commands. Everything in it comes from [`Source::Project`].
     fn find_in_project(&self, _machine: &Machine, _project: &Path) -> Vec<Found> {

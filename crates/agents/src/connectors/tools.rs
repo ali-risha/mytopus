@@ -10,6 +10,7 @@ use super::edit::{Edit, Format, Settings, Step, What};
 use super::files::unknown;
 use super::hooks::is_start_note;
 use super::logins::read_tool;
+use super::permission::is_permission;
 use super::secrets::fill_in;
 use crate::{AgentError, Machine, Setting, Tool, Transport, Wanted};
 
@@ -192,9 +193,10 @@ pub(crate) fn plan(draft: &mut Draft, wanted: Option<&Wanted>) -> Result<(), Age
     Ok(())
 }
 
-/// Whether an entry in the record is a tool connection. The start note can be in the same file.
+/// Whether an entry in the record is a tool connection. The start note and the permission can be in
+/// the same file.
 fn is_tool(name: &str) -> bool {
-    !is_start_note(name)
+    !is_start_note(name) && !is_permission(name)
 }
 
 /// The files that get our entries, by their position.
@@ -239,6 +241,8 @@ fn entries(
         let name = &tool.name;
         let problem = if table.reserved.contains(&name.as_str()) {
             format!("{} uses this name for something else", agent.name)
+        } else if looks_like_us(name) {
+            format!("names that start with \"{OWN}_\" are only for Mytopus itself")
         } else if !is_plain_name(name) || name.len() > table.longest_name {
             let existing = existing.get_or_insert_with(|| existing_entries(draft, table, files));
             if existing.iter().any(|(name, now)| is_same(tool, name, now)) {
@@ -303,6 +307,13 @@ fn own_args(agent: &str) -> [String; 3] {
 /// Names the agent too, because two areas of a brain can have a tool with the same name.
 fn helper_args(agent: &str, tool: &str) -> [String; 4] {
     ["run-tool", "--agent", agent, tool].map(str::to_owned)
+}
+
+/// Agents put the names of a connection and of its tools together, as in `mcp__mytopus__recall`. So
+/// a permission for everything of `mytopus` would also count for a connection like `mytopus__x`.
+fn looks_like_us(name: &str) -> bool {
+    let name = format!("{}__", name.to_ascii_lowercase());
+    name.starts_with(&format!("{OWN}__")) && name.len() > OWN.len() + 2
 }
 
 /// Names that work in every agent: the documentation of most allows just these characters. A dash

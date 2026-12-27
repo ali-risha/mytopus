@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::chats::ChatError;
 use crate::files;
-use crate::graph::MAX_ENDS;
+use crate::graph::{MAX_ENDS, brought_in};
 use crate::ids::{DeviceId, KeyId, OpId, VaultId, hex, random_bytes};
 use crate::keychain::{Keychain, KeychainError};
 use crate::keys::{PublicKey, SecretKey, VaultKey};
@@ -281,8 +281,9 @@ pub struct Answers {
     /// These were shut out by mistake or by a thief, and have to be in again. Whoever has shut out
     /// one of them stays out for good, and nothing counts that they did from then on. That can be
     /// much if it was long ago, so show the person [`Recovery::preview`] first. It does not work
-    /// against a computer that stays, or against a recovery kit. And it does not work if this kit,
-    /// or a computer that stays, was only brought in by what does not count any more then.
+    /// against a computer that stays, or against a recovery kit that has counted. And it does not
+    /// work if this kit, or a computer that stays, was only brought in by what does not count any
+    /// more then.
     pub back: BTreeSet<DeviceId>,
 }
 
@@ -339,6 +340,10 @@ impl Shown {
     /// that makes a removal void, somebody of whom the person has said nothing can be in again, or
     /// is still out but more counts of what they did. So the kit shuts out these, too. Of all who
     /// don't stay, nothing counts then that did not count when the person looked.
+    ///
+    /// Somebody can also be shut out by a computer or a kit that the person has not seen, because
+    /// a thief has added it in the meantime. The kit then shuts out whoever has brought it in. That
+    /// makes void what the new one did, however many there are.
     fn plan(&self, store: &Store, kit: &SecretKey, answers: &Answers) -> Plan {
         let (kit, me) = (kit.public().kit_id(), store.key().public());
         let known = self.membership.members.keys();
@@ -348,15 +353,30 @@ impl Shown {
         };
         let staying = known.clone().filter(|id| stays(id));
         let keep: Vec<&DeviceId> = staying.clone().chain([&kit]).collect();
+        // Who has brought in whom, as far as that did not count when the person looked.
+        let mut sources: BTreeMap<DeviceId, Vec<&DeviceId>> = BTreeMap::new();
+        for Entry { id, op } in store.entries() {
+            if let Some((new, ..)) = brought_in(&op.action)
+                && !self.membership.counts(id)
+            {
+                sources.entry(new).or_default().push(&op.dev);
+            }
+        }
         let mut trial = store.trial();
         let mut membership = store.state().membership.clone();
         let (mut actions, mut done) = (Vec::new(), BTreeSet::new());
         loop {
             let staying = staying.clone();
             let staying = staying.filter_map(|id| membership.members.get(id));
-            let against: BTreeSet<&DeviceId> = staying
+            let mut open: Vec<&DeviceId> = staying
                 .flat_map(|member| member.out.iter().map(|reason| &reason.by.by))
                 .collect();
+            let mut against = BTreeSet::new();
+            while let Some(id) = open.pop() {
+                if against.insert(id) && !self.membership.members.contains_key(id) {
+                    open.extend(sources.get(id).into_iter().flatten().copied());
+                }
+            }
             let is_new = |id: &OpId| membership.counts(id) && !self.membership.counts(id);
             let news = store.entries().filter(|entry| is_new(&entry.id));
             let news: BTreeSet<&DeviceId> = news.map(|entry| &entry.op.dev).collect();

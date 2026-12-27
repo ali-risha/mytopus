@@ -10,6 +10,7 @@ use super::super::edit::{Format, Settings, Step, What};
 use super::super::find::{Note, remembered, text};
 use super::super::folders::{folders_like, inside, matching, skill_folders};
 use super::super::hooks::{Hook, Runner};
+use super::super::permission::{Entry, Permission};
 use super::super::project::Project;
 use super::super::skills::{Place, Skills, Whose, of_installed_plugins};
 use super::super::text::Text;
@@ -51,6 +52,13 @@ pub(super) static AGENT: Agent = Agent {
         runner: Runner::Program,
         entry: |start| json!({"type": "command", "command": start.program, "args": start.args, "timeout": 30}),
         output: start_note,
+    }),
+    // Page `permissions`. Grok Build in the terminal follows this file as well.
+    permission: Some(Permission {
+        file: |_, folder| Some(folder.join("settings.json")),
+        format: Format::Json,
+        place: &["permissions", "allow"],
+        entry: Entry::Item(|name| format!("mcp__{name}__*")),
     }),
     skills: Some(Skills {
         // Those that the person switched on at claude.ai.

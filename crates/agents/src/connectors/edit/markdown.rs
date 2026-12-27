@@ -1,6 +1,7 @@
 //! The Mytopus part of a Markdown file: everything between two marker lines. The markers are HTML
 //! comments, so they don't show up where the file is displayed.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::{Edit, append_block, line_end, splice, take_block};
@@ -129,6 +130,18 @@ fn harmless(block: &str) -> String {
 fn has_links_in_code(line: &str) -> bool {
     let mut code = line.split('`').skip(1).step_by(2);
     code.any(|code| code.contains(['[', ']']))
+}
+
+/// Everything that could be an import, wherever it is.
+pub(crate) fn imports(text: &str) -> BTreeSet<&str> {
+    let parts = text.match_indices('@').filter(|(at, _)| {
+        let before = text
+            .get(..*at)
+            .and_then(|before| before.chars().next_back());
+        !before.is_some_and(char::is_alphanumeric)
+    });
+    let words = parts.filter_map(|(at, _)| text.get(at..)?.split_whitespace().next());
+    words.filter(|word| *word != "@").collect()
 }
 
 /// Puts a space behind each `@` that could start an import such as `@~/notes.md`. E-mail addresses

@@ -63,6 +63,10 @@ pub(super) static AGENT: Agent = Agent {
         added: &[("installed-plugins/*/*", Whose::Plugin)],
         ..Skills::SIMPLE
     }),
+    notes: &[
+        "GitHub Copilot asks you before it uses Mytopus. At its first question, you can allow it \
+         for the folder that you work in, so that it does not ask there again.",
+    ],
     rules: &["instructions/**/*.instructions.md"],
     extras: &["agents/*.agent.md"],
     project: Project {

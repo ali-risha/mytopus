@@ -8,7 +8,7 @@ use common::{Computer, Memory};
 use mytopus_core::ids::DeviceId;
 use mytopus_core::keychain::{Keychain, in_file};
 use mytopus_core::keys::SecretKey;
-use mytopus_core::op::{Action, Heads};
+use mytopus_core::op::{Action, Heads, recovery_proof};
 use mytopus_core::setup::{self, Answers, Recovery, SetupError, kit_opens};
 use mytopus_core::sync::SyncError;
 use tempfile::TempDir;
@@ -388,6 +388,64 @@ fn what_happens_while_the_person_thinks_does_not_slip_through() {
             assert!(matches!(result, Err(SetupError::Changed)), "{result:?}");
             assert_eq!(*remote.files.lock().unwrap(), before);
         }
+    }
+}
+
+/// A stolen computer was removed long ago, but it can still write to the storage. While the person
+/// is thinking, it brings in somebody else, who then removes a computer that the person has. Nobody
+/// has asked about this new one, but the person must not have to begin again because of a thief.
+#[test]
+fn whoever_a_removed_computer_brings_in_does_not_stop_a_recovery() {
+    for is_kit in [false, true] {
+        let remote = Memory::default();
+        let ([mut laptop, mut stolen], kit) = some_computers(&remote, ["Laptop", "Stolen"]);
+        // The thief prepares this without hearing of the removal.
+        let elsewhere = Memory::default();
+        *elsewhere.files.lock().unwrap() = remote.files.lock().unwrap().clone();
+        remove(&mut laptop, &stolen);
+        laptop.save("two");
+        laptop.sync(&remote);
+        if is_kit {
+            let other = SecretKey::generate();
+            let store = &mut stolen.opened.store;
+            let new = Action::RecoverySet {
+                key: other.public(),
+                proof: recovery_proof(store.vault(), &other),
+                old: BTreeMap::new(),
+            };
+            let cut = Action::DeviceRemove {
+                device: laptop.opened.store.me().clone(),
+                last: Heads::new(),
+            };
+            store.write(|w| w.add(new)).unwrap();
+            store.write(|w| w.add_as(&other, cut)).unwrap();
+        } else {
+            let mut friend = stolen.invite(&elsewhere, "Friend");
+            remove(&mut friend, &laptop);
+            friend.sync(&elsewhere);
+        }
+        stolen.sync(&elsewhere);
+
+        let new = Newcomer::new();
+        let mut recovery = new.open(&remote, &kit);
+        let gone = ids_of(&recovery, &["Desk"]);
+        // The thief leaves out what needs a new key. A file that can't be read stops every recovery,
+        // because nobody can say whose it is.
+        let ring = &stolen.opened.ring;
+        let key = ring.get(&stolen.opened.store.genesis().key).unwrap();
+        for (name, file) in elsewhere.files.lock().unwrap().iter() {
+            if name.starts_with("packs/") && key.open(file, 1 << 20).is_ok() {
+                let mut files = remote.files.lock().unwrap();
+                files.entry(name.clone()).or_insert_with(|| file.clone());
+            }
+        }
+        new.finish(&remote, &mut recovery, &gone);
+        let new = new.computer(recovery);
+        assert_eq!(new.names(), ["Laptop", "New"]);
+        let both = BTreeSet::from(["one".into(), "two".into()]);
+        assert_eq!(new.texts(), both);
+        assert!(!laptop.sync(&remote).removed);
+        assert_eq!(laptop.texts(), both);
     }
 }
 

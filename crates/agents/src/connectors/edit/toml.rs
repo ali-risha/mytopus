@@ -10,8 +10,8 @@ use toml_edit::{Document, Item, Table};
 
 use super::tree::Pair;
 use super::{
-    Edit, Node, Step, What, append_block, line_end, line_start, line_stop, quote, splice,
-    take_block, take_lines,
+    Edit, Node, Step, What, append_block, cut_in_brackets, line_end, line_start, line_stop, quote,
+    splice, take_block, take_lines,
 };
 
 /// A table with a line of its own, such as `[mcp_servers.search]`.
@@ -86,7 +86,8 @@ fn place(span: Option<Range<usize>>) -> Range<usize> {
     span.unwrap_or_default()
 }
 
-/// Adds the table `[section.name]` at the end of the file, or one more line to such a table.
+/// Adds the table `[section.name]` at the end of the file, one more line to such a table, or one
+/// more item to a list in brackets.
 pub(crate) fn add(
     text: &str,
     root: &Node,
@@ -95,6 +96,12 @@ pub(crate) fn add(
     value: &Value,
 ) -> Edit<String> {
     let line_end = line_end(text);
+    if let [list @ .., Step::Item(_)] = path {
+        return match root.get(list)? {
+            Some(old) => add_item(text, old, value),
+            None => add(text, root, list, known, &Value::Array(vec![value.clone()])),
+        };
+    }
     match (path, value) {
         ([Step::Key(section), Step::Key(name)], Value::Object(entries)) => {
             if root
@@ -118,8 +125,33 @@ pub(crate) fn add(
             let line = format!("{line_end}{} = {}", key(name), inline(value)?);
             splice(text, at..at, &line)
         }
+        ([Step::Key(table), Step::Key(name)], _) if known == 0 => {
+            let line = format!("{} = {}", key(name), inline(value)?);
+            let block = [format!("[{}]", key(table)), line].join(line_end);
+            Ok(append_block(text, &block, line_end))
+        }
         _ => Err("the new entry has no place".into()),
     }
+}
+
+/// Adds an item behind the last one, on the same line, so that every comment stays where it is.
+fn add_item(text: &str, list: &Node, value: &Value) -> Edit<String> {
+    if !is_in_brackets(list) {
+        return Err("a list in brackets was expected, but something else is there".into());
+    }
+    let item = inline(value)?;
+    match list.parts().last() {
+        Some(last) => splice(text, last.end..last.end, &format!(", {item}")),
+        None => {
+            let at = list.at.start + 1;
+            splice(text, at..at, &item)
+        }
+    }
+}
+
+/// Whether this is a list such as `["a", "b"]`, and not one of tables.
+fn is_in_brackets(node: &Node) -> bool {
+    matches!(node.what, What::List(_)) && node.marks.is_empty()
 }
 
 /// Puts another value in the place of an existing one.
@@ -145,6 +177,9 @@ pub(crate) fn cut(text: &str, root: &Node, path: &[Step]) -> Edit<String> {
     let entry = container.get(&[*last])?.ok_or_else(missing)?;
     if entry.marks.is_empty() {
         let index = container.position(*last).ok_or_else(missing)?;
+        if is_in_brackets(container) {
+            return cut_in_brackets(text, container, index);
+        }
         let place = container.parts().get(index).ok_or_else(missing)?.clone();
         let lead = text.get(line_start(text, place.start)..place.start);
         if container.marks != TABLE || !lead.is_some_and(|lead| lead.trim().is_empty()) {
@@ -305,6 +340,80 @@ mod tests {
     }
 
     #[test]
+    fn items_of_a_list() {
+        let place = [Step::Key("permission"), Step::Key("allow")];
+        for (text, new) in [
+            ("a = 1\n", "a = 1\n\n[permission]\nallow = [\"x\"]\n"),
+            ("a = 1", "a = 1\n\n[permission]\nallow = [\"x\"]"),
+            (
+                "[permission]\r\ndeny = ['y']\r\n\r\n[z]\r\n",
+                "[permission]\r\ndeny = ['y']\r\nallow = [\"x\"]\r\n\r\n[z]\r\n",
+            ),
+            (
+                "[permission]\nallow = [ ] # none\n",
+                "[permission]\nallow = [\"x\" ] # none\n",
+            ),
+            (
+                "[permission]\nallow = [ # a, b\n]\n",
+                "[permission]\nallow = [\"x\" # a, b\n]\n",
+            ),
+            (
+                "[permission]\nallow = [\n  'a', # one, two\n  'b', # ]\n]\n",
+                "[permission]\nallow = [\n  'a', # one, two\n  'b', \"x\", # ]\n]\n",
+            ),
+            (
+                "permission.allow = ['a']\n",
+                "permission.allow = ['a', \"x\"]\n",
+            ),
+            (
+                "permission = {allow = ['a']}",
+                "permission = {allow = ['a', \"x\"]}",
+            ),
+        ] {
+            let old = tree(text);
+            let length = old
+                .get(&place)
+                .unwrap()
+                .map_or(0, |list| list.parts().len());
+            let known = usize::from(old.get(&place[..1]).unwrap().is_some());
+            let item = [place[0], place[1], Step::Item(length)];
+            let added = add(text, &old, &item, known, &json!("x")).unwrap();
+            assert_eq!(added, new);
+            // What we made besides the item goes away with it.
+            let ours = match (known, text.contains("allow")) {
+                (0, _) => &item[..1],
+                (_, false) => &item[..2],
+                _ => &item[..],
+            };
+            assert_eq!(cut(&added, &tree(&added), ours).unwrap(), text);
+        }
+        for text in [
+            "permission = {}\n",
+            "permission.deny = []\n",
+            "[[permission.allow]]\na = 1\n",
+            "[permission.other]\na = 1\n",
+        ] {
+            let old = tree(text);
+            let item = [place[0], place[1], Step::Item(0)];
+            assert!(add(text, &old, &item, 1, &json!("x")).is_err(), "{text}");
+        }
+        // The person has put something around ours.
+        for (text, index, rest) in [
+            ("allow = [\"x\", 'a']\n", 0, "allow = ['a']\n"),
+            ("allow = ['a', \"x\", 'b']\n", 1, "allow = ['a', 'b']\n"),
+            (
+                "allow = [\n  'a',\n  \"x\",\n]\n",
+                1,
+                "allow = [\n  'a',\n  \n]\n",
+            ),
+            ("allow = [\"x\",]\n", 0, "allow = []\n"),
+        ] {
+            let item = [Step::Key("allow"), Step::Item(index)];
+            assert_eq!(cut(text, &tree(text), &item).unwrap(), rest);
+        }
+    }
+
+    #[test]
     fn errors_only_name_the_line() {
         assert_eq!(
             read("a = 1\nkey = content\n").unwrap_err(),
@@ -362,6 +471,22 @@ mod tests {
             prop_assert_eq!(&cut(&rest, &tree(&rest), &PATH).unwrap(), &text);
             let rest = cut(&two, &read, &PATH).unwrap();
             prop_assert_eq!(&cut(&rest, &tree(&rest), &other).unwrap(), &text);
+        }
+
+        /// The same for a list in a table that was not there before, together with a tool.
+        #[test]
+        fn a_new_list_leaves_no_trace(text in toml_text(), tool_first in any::<bool>()) {
+            let item = [Step::Key("zz-2"), Step::Key("allow"), Step::Item(0)];
+            let one = put(&text, &json!({"command": "x"}));
+            let two = add(&one, &tree(&one), &item, 0, &json!("y(*)")).unwrap();
+            let read = tree(&two);
+            prop_assert_eq!(read.get(&item[..2]).unwrap().unwrap().value(), json!(["y(*)"]));
+            let mut order = [&PATH[..], &item[..1]];
+            if !tool_first {
+                order.reverse();
+            }
+            let rest = cut(&two, &read, order[0]).unwrap();
+            prop_assert_eq!(&cut(&rest, &tree(&rest), order[1]).unwrap(), &text);
         }
 
         #[test]

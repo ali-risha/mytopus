@@ -1,5 +1,5 @@
 //! Connecting agents. Each agent is a table in `agents/`, and the other modules work from these
-//! tables: `text`, `tools`, `hooks` and `copies` compare what is there with what should be there,
+//! tables: `text`, `tools`, `hooks`, `permission` and `copies` compare what is there with what should be there,
 //! `find` looks for what the agent already knows, `project` does the same in the folder of a project,
 //! and `apply` writes the result. `custom` is for agents without a table.
 
@@ -15,7 +15,9 @@ mod files;
 mod find;
 mod folders;
 mod hooks;
+mod instructions;
 mod logins;
+mod permission;
 mod project;
 pub mod secrets;
 mod shared;

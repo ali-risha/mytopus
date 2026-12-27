@@ -59,7 +59,7 @@ mod tests {
                 .hook
                 .as_ref()
                 .is_some_and(|h| h.format == Format::Toml);
-            assert!(!is_toml, "{id}: Mytopus can't add to a list in TOML yet");
+            assert!(!is_toml, "{id}: nobody has tried a start note in TOML yet");
             for command in agent.commands {
                 assert!(agent.extras.contains(command), "{id}: {command}");
             }

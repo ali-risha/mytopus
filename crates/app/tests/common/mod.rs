@@ -277,7 +277,10 @@ impl Computer {
     }
 
     pub fn all_options() -> Value {
-        json!({"text": true, "skills": true, "tools": true, "extras": true, "start_note": true})
+        json!({
+            "text": true, "skills": true, "tools": true, "extras": true, "start_note": true,
+            "unasked": true,
+        })
     }
 
     /// Connect the made-up agent. Returns the notes.

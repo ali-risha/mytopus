@@ -105,8 +105,10 @@ pub(crate) fn brief(
             skills,
             tools,
             hooks: options.start_note,
+            unasked: options.unasked,
             files,
             settled: BTreeMap::new(),
+            instructions: BTreeMap::new(),
         },
         notes,
     }

@@ -748,6 +748,31 @@ def test_an_agent_that_does_not_connect(open_app):
     assert app.program.called("agents.bring_in") == []
 
 
+def test_whether_an_agent_may_use_mytopus_without_asking(open_app):
+    """The person sees it before the first connection. A choice from before stays as it is."""
+
+    def prepare(app):
+        codex = next(one for one in app.program.agents if one["id"] == "codex")
+        codex.update(connected=True, options={**EVERYTHING, "unasked": False})
+        next(one for one in app.program.agents if one["id"] == "general")["installed"] = True
+
+    app = open_app("new", prepare=prepare)
+    to_agents(app)
+    label = "Use Mytopus without asking: {}"
+    expect(app.field(label.format("Claude Code"))).to_be_checked()
+    expect(app.field(label.format("Codex"))).not_to_be_checked()
+    app.sees("This is only about Mytopus: for everything else, the agent asks you as before.")
+    expect(app.field(label.format("Other agents"))).to_have_count(0)
+    app.program.slow["agents.preview"] = 0.5
+    app.field(label.format("Claude Code")).uncheck()
+    # What the button does is always what the page shows.
+    expect(app.button("Connect", exact=True)).to_be_disabled()
+    app.click("Connect 2 agents")
+    app.title("What your agents already know")
+    sent = {request["id"]: request["options"] for request in app.program.called("agents.connect")}
+    assert sent == dict.fromkeys(("claude-code", "codex"), {**EVERYTHING, "unasked": False})
+
+
 def test_an_agent_with_unreadable_files(open_app):
     app = open_app("new")
     app.expects("agents.preview")
