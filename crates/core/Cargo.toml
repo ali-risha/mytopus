@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 age.workspace = true
-base64 = "0.22"
+base64.workspace = true
 diffy.workspace = true
 ed25519-dalek.workspace = true
 flate2.workspace = true
