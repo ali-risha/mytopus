@@ -796,3 +796,38 @@ fn a29_a_file_that_was_known_before_the_first_look_gets_the_newer_text() {
     let now = fs::read_to_string(&gemini).unwrap();
     assert!(now.contains("7:00"), "{now}");
 }
+
+/// Somebody can connect an agent long after a rule from it was changed, or look at what it knows
+/// only then. Its old text must not become a second rule that says the opposite.
+#[test]
+fn a30_an_earlier_text_of_a_rule_does_not_come_in_as_a_second_one() {
+    let (pc, gemini, _, item) = two_with_instructions();
+    fs::remove_file(pc.dir.path().join("home/taken.json")).unwrap();
+    change_rule(
+        &pc,
+        &item,
+        "# Bakery\n- Opens at 7:00.\n- Flour: Millstone.",
+    );
+    let rules = || {
+        let list = pc.ask("items.list", json!({"kind": "instruction"}));
+        list["items"].as_array().unwrap().len()
+    };
+    let before = rules();
+
+    let knows = pc.ask("agents.look", json!({"id": "antigravity"}));
+    let found = knows["found"].as_array().unwrap();
+    let rule = found.iter().find(|one| one["kind"] == "instruction");
+    let rule = rule.unwrap();
+    assert_eq!(rule["known"], true, "{rule:#}");
+
+    // Also if a screen that was open before asks for it.
+    let result = pc.ask(
+        "agents.bring_in",
+        json!({"id": "antigravity", "keys": [rule["key"]], "left": [], "area": "personal"}),
+    );
+    assert_eq!(result["saved"], 0, "{result:#}");
+    settle(&pc);
+    assert_eq!(rules(), before);
+    let now = fs::read_to_string(&gemini).unwrap();
+    assert!(now.contains("7:00"), "{now}");
+}

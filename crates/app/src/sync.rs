@@ -419,6 +419,41 @@ impl Ever {
     }
 }
 
+/// What rules, facts and other texts in the brain said at some time. An agent that still has such
+/// an earlier text has nothing new.
+pub(crate) struct Earlier {
+    versions: BTreeMap<String, Vec<(ItemId, OpId)>>,
+}
+
+impl Earlier {
+    pub fn new(store: &Store) -> Self {
+        let mut versions: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        // Two skills or files with the same name are never both in the brain anyway.
+        let kinds = KINDS.into_iter();
+        for kind in kinds.filter(|kind| !matches!(kind, Kind::Skill | Kind::AgentFile)) {
+            for (id, op, body) in store.ever(&[kind]) {
+                let sense = sense_of(store, kind, &body);
+                versions.entry(sense).or_default().push((id, op));
+            }
+        }
+        Self { versions }
+    }
+
+    /// Whether something that is still in the brain said this, and the person agreed to it.
+    pub fn has(&self, store: &Store, agent: &str, thing: &Thing) -> bool {
+        let same = self.versions.get(&thing.own_sense(agent));
+        same.into_iter().flatten().any(|(id, op)| {
+            let item = store.state().items.get(id);
+            let is_same = |view: View| {
+                let area = thing.area.as_ref();
+                same_source(thing, &view.body) && area.is_none_or(|area| *area == view.body.space)
+            };
+            item.is_some_and(|item| is_decided(store, item, op))
+                && store.view(&Who::Person, id).is_some_and(is_same)
+        })
+    }
+}
+
 /// Whether the brain has ever had something with the same content.
 enum Before {
     New,

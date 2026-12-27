@@ -36,7 +36,7 @@ use crate::error::{Answer, ApiError, Code};
 use crate::items::{StillSeen, plain_words};
 use crate::program;
 use crate::show::{FileDiff, ShownSource, data_lines, kind_name, preview};
-use crate::sync::{Decided, Taken, area_of_memory};
+use crate::sync::{Decided, Earlier, Taken, area_of_memory};
 use crate::{Brain, Inner};
 
 /// Settings files of agents can be large, because some agents also keep their history in them.
@@ -1210,10 +1210,14 @@ impl Inner {
         let things = self.things(&config, connector)?;
         let (known, taken) = self.brain(|brain| {
             let taken = Taken::load(&self.places.home, brain.store)?;
-            Ok((known_senses(brain), taken))
+            let (now, earlier) = (known_senses(brain), Earlier::new(brain.store));
+            let is_known = |thing: &Thing| {
+                now.contains(&thing.own_sense(id)) || earlier.has(brain.store, id, thing)
+            };
+            Ok((things.iter().map(is_known).collect::<Vec<_>>(), taken))
         })?;
         let who = Who::Import { agent: id.into() };
-        let found = things.into_iter().map(|thing| {
+        let found = things.into_iter().zip(known).map(|(thing, known)| {
             let mut shown = ShownThing {
                 key: thing.key(),
                 kind: kind_name(thing.kind),
@@ -1223,7 +1227,7 @@ impl Inner {
                 source: ShownSource::of(&thing.from),
                 area: thing.area.clone(),
                 left: taken.is_left(&thing.place()),
-                known: known.contains(&thing.own_sense(id)),
+                known,
                 reasons: Vec::new(),
                 files: match thing.kind {
                     Kind::Skill => thing.files.keys().cloned().collect(),
@@ -1272,6 +1276,7 @@ impl Inner {
         };
         self.own_brain(|brain| {
             let mut known = known_senses(brain);
+            let earlier = Earlier::new(brain.store);
             let members = &brain.store.state().membership.members;
             let me = members.get(brain.store.me());
             let computer = me.map_or_else(String::new, |m| m.name.clone());
@@ -1284,7 +1289,8 @@ impl Inner {
                     files: thing.on_disk(),
                     item: None,
                 };
-                let is_new = known.insert(thing.own_sense(&request.id));
+                let is_new = known.insert(thing.own_sense(&request.id))
+                    && !earlier.has(brain.store, &request.id, &thing);
                 let is_taken = |title: &str| {
                     let store = &brain.store;
                     let agent = Some(request.id.as_str());
