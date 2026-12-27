@@ -47,7 +47,9 @@ def test_install_use_update_and_remove(home, start):
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
         winreg.SetValueEx(key, "Mytopus", 0, winreg.REG_SZ, "made up")
-    subprocess.run([folder / "uninstall.exe", "/S"], env=home.variables(), check=True, timeout=60)
+    # With a made-up personal folder, Windows would name a made-up start menu to the uninstaller as well.
+    real = {name: os.environ[name] for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA")}
+    subprocess.run([folder / "uninstall.exe", "/S"], env={**home.variables(), **real}, check=True, timeout=60)
     # The uninstaller goes on in a copy of itself.
     native.wait_until(lambda: not folder.exists(), "the folder is gone", 120)
     native.wait_until(lambda: value(LIST, "DisplayName") is None, "it is not in the list of programs any more", 30)
