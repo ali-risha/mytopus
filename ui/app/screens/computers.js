@@ -60,8 +60,8 @@ export class Computers extends Screen {
             { class: 'stack' },
             h('p', null, t('renew.text')),
             h('div', { class: 'actions' }, button(t('renew'), () => begin('renew'))),
-            h('p', null, t('move.offer')),
-            h('div', { class: 'actions' }, button(t('move'), () => begin('move'))),
+            h('p', null, t('switch.offer')),
+            h('div', { class: 'actions' }, button(t('switch'), () => begin('move'))),
           ),
       }),
     );

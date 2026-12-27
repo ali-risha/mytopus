@@ -48,6 +48,8 @@ env:
   MYTOPUS_KEYSTORE: file
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Only for the tests. Nobody looks into these programs with a debugger, and they are built faster like this.
+  CARGO_PROFILE_DEV_DEBUG: 0
   TAURI_CLI: https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1
 
 jobs:
@@ -79,7 +81,8 @@ jobs:
     needs: look
     if: needs.look.outputs.app == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.windows)
     runs-on: windows-2025
-    timeout-minutes: 90
+    # These computers are slow: one hour alone for the first tests in December 2026.
+    timeout-minutes: 120
     outputs:
       files: ${{ steps.keep.outputs.artifact-id }}
     steps:

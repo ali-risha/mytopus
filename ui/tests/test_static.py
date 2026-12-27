@@ -184,8 +184,17 @@ def test_imports_fit_and_are_used():
     assert left <= {("app/lib/text.js", "useLanguage")}
 
 
+def all_keys():
+    return re.findall(r"^  '([a-z][\w.-]*)':", read(APP / "strings" / "en.js"), re.MULTILINE)
+
+
 def known_keys():
-    return set(re.findall(r"^  '([a-z][\w.-]*)':", read(APP / "strings" / "en.js"), re.MULTILINE))
+    return set(all_keys())
+
+
+def test_no_text_takes_the_place_of_another_one():
+    keys = all_keys()
+    assert sorted({key for key in keys if keys.count(key) > 1}) == [], "These names are in en.js twice. The last one wins."
 
 
 def test_every_text_is_there_and_used():

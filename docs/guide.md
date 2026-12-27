@@ -528,7 +528,7 @@ So delete this folder when you don't need it any more.
 **Was it not you who removed it?** Then somebody else may be using the computer that is named there, or has your
 recovery kit. Click **That was not me** and get your kit. Mytopus reminds you to change the password of your cloud drive
 or server first. Then remove the wrong computer, and this one is in again. If you don't have your kit any more, start a
-new brain, as in the last part of this page about lost computers.
+[new brain](#somebody-else-had-a-computer-and-your-recovery-kit).
 
 If this computer was removed with a recovery kit, nobody can take that back. If you have another computer that is not
 removed, make a new kit there and add this one again. If not, start a new brain, as in the next part.
@@ -554,7 +554,8 @@ Whoever had both can always get back into your brain. So start a new one, which 
 7. When everything works, delete the old copy. Also delete the folders `old-…` in `.mytopus` on your computers.
 
 Your memory with its older versions, your areas, chats, settings and connected agents come along. What only another
-computer knew, and had not sent yet, does not. It stays in the old files on that computer.
+computer knew, and had not sent yet, does not. It stays in the old files on that computer. So if you can, open Mytopus on
+your other computers for a few minutes before you begin with step 2.
 
 ## Take everything with you
 

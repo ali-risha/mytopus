@@ -769,11 +769,11 @@ export default {
 
   // A new brain that takes over what the old one knows.
   'renew': 'Start a new brain with everything in it',
-  'move': 'Move to the new brain',
-  'move.offer': 'Have you started a new brain on another computer already? Then this one can move there.',
-  'move.text': 'This computer leaves the old brain and joins the new one. For that, you get a code on the computer with the new brain.',
-  'move.old': 'The old brain stays on this computer, in the data folder of Mytopus. What only this computer knew stays there too, and does not come along.',
-  'move.place': 'When Mytopus asks for the place of the copy, choose the new one and not the old one.',
+  'switch': 'Move to the new brain',
+  'switch.offer': 'Have you started a new brain on another computer already? Then this one can move there.',
+  'switch.text': 'This computer leaves the old brain and joins the new one. For that, you get a code on the computer with the new brain.',
+  'switch.old': 'The old brain stays on this computer, in the data folder of Mytopus. What only this computer knew stays there too, and does not come along.',
+  'switch.place': 'When Mytopus asks for the place of the copy, choose the new one and not the old one.',
   'renew.text': 'This helps when somebody else had one of your computers and your recovery kit too. Then they could always get back into the old brain.',
   'renew.comes': 'Your memory with its older versions, your areas, chats, settings and connected agents come along.',
   'renew.kit': 'You get a new recovery kit. Your old one does not open the new brain.',

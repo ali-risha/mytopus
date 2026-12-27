@@ -216,9 +216,9 @@ const move = ({ go, leave }) =>
   h(
     'div',
     { key: 'move', class: 'stack' },
-    stepHead(t('move'), t('move.text')),
-    h('p', null, t('move.old')),
-    h('p', null, t('move.place')),
+    stepHead(t('switch'), t('switch.text')),
+    h('p', null, t('switch.old')),
+    h('p', null, t('switch.place')),
     foot(button(t('next'), go, { kind: 'main' }), button(t('back'), leave)),
   );
 
