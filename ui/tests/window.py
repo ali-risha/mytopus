@@ -392,10 +392,16 @@ class App:
 
     # ---- after every test ----
 
+    def is_expected(self, method, code):
+        # An open page can ask once more for what was erased a moment ago, before it hears that this worked.
+        name, _, what = method.partition(".")
+        was_erased = (what, code) == ("get", "not_found") and self.program.called(f"{name}.erase") != []
+        return was_erased or method in self.expected
+
     def check(self):
         """Nothing went wrong that the test did not expect."""
         assert self.program.complaints == []
-        assert [problem for problem in self.program.problems if problem[0] not in self.expected] == []
+        assert [problem for problem in self.program.problems if not self.is_expected(*problem)] == []
         assert "refused" in self.expected or self.server.refused == []
         assert self.errors == []
         lines = [line for line in self.console if not FROM_BROWSER.match(line)]

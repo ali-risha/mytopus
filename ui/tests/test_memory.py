@@ -444,6 +444,24 @@ def test_the_focus_when_something_is_gone(memory, button, late):
     memory.has_focus("Memory")
 
 
+def test_the_page_hears_of_the_erasing_first(memory):
+    """It loads what is open again after every change, and that can be before it knows that the erasing worked."""
+    open_item(memory, "Short answers")
+    memory.fold("More").click()
+    memory.settle()
+    erasing = memory.hold("items.erase")
+    before = len(memory.program.called("items.get"))
+    memory.click("Erase for good")
+    memory.dialog.get_by_role("button", name="Erase for good").click()
+    erasing.wait_for(1)
+    erasing.arrive(0)
+    memory.asked("items.get", before + 1)
+    erasing.answer(0)
+    memory.has_focus("Memory")
+    expect(memory.dialog).to_have_count(0)
+    memory.misses("This doesn't exist any more.")
+
+
 def test_erase_for_good(memory):
     memory.program.still_seen = [{"agent_name": "Codex", "path": "C:\\Users\\sam\\.codex\\old.md"}]
     open_item(memory, "Short answers")
