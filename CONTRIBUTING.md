@@ -1,16 +1,19 @@
 # Help with Mytopus
 
-Everybody can help, also without programming.
+Good to have you here! Mytopus is young, so even small things make a big difference. You can help with or without
+programming, and there is no such thing as a silly question.
+
+Please [be kind](CODE_OF_CONDUCT.md) to each other.
 
 ## Without programming
 
 - **Try it with your agents, and tell us what happens.** So far, Mytopus was only tested with made-up files that follow
   the documentation of each agent. If something does not work with the real one,
-  [that is what we want to know most](../../issues).
-- **Tell us about your agent** if it is not in [the list](README.md#which-agents-work). We only need its name and the
+  [that is what we want to know most](../../issues/new/choose).
+- **Tell us about your agent** if it is not in [the list](docs/which-agents.md). We only need its name and the
   address of its documentation.
 - **Say what you don't understand.** If a text in the app or on these pages is hard to read, that is a mistake, too.
-- **Translate the app.** All texts of the screens are in one file. [This page](ui/README.md#add-a-language) says how to
+- **Translate the app.** Nearly all texts of the screens are in one file. [This page](ui/README.md#add-a-language) says how to
   add a language.
 
 Please never send us anything private: no memory of yours, no recovery kit, and no settings files of your agents,

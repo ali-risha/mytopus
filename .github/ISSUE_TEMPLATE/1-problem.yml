@@ -71,7 +71,7 @@ body:
     id: agent
     attributes:
       label: Is it about a certain AI agent?
-      placeholder: For example Claude, Codex or Gemini
+      placeholder: For example Claude Code, Codex or Cursor
     validations:
       required: false
 

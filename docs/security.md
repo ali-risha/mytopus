@@ -78,7 +78,7 @@ Did you find a mistake? [SECURITY.md](../SECURITY.md) says how to tell us in pri
   in there until you delete this folder.
 - **Somebody who deletes the copy.** As long as you have one of your computers, nothing is lost, because each of them
   has everything.
-- **A harmful program that pretends to be Mytopus.** Mytopus is [not signed yet](../README.md#how-do-i-get-it), so your
+- **A harmful program that pretends to be Mytopus.** Mytopus is [not signed yet](../README.md#get-mytopus), so your
   computer can't tell the difference. Take it only from the page with the releases.
 - **Losing everything at once.** Without your computers and without your recovery kit, nobody can open the copy.
 

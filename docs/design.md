@@ -31,7 +31,7 @@ Mytopus is for people who never open a terminal, and also for people who live in
    the plain word for each.
 5. **Helpful problems.** Every message says what happened, whether anything was lost, and what to do next, with a button
    for it where possible.
-6. **No traps.** Everything can be undone except erasing for good, and that is said before it happens.
+6. **No traps.** What agents save can be undone. Where something can't, that is said before it happens.
 7. **For all abilities and languages.** Keyboard, screen readers, large text, dark mode and right-to-left layout work.
    All texts of the app are in one file, so that it can be translated.
 8. **Quiet afterwards.** After set-up, saving, copying between computers and updating the agents happen by themselves.

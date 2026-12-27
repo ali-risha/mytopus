@@ -1,6 +1,9 @@
 # Without a form, people would not see the warning about private things.
 blank_issues_enabled: false
 contact_links:
+  - name: How do I …?
+    url: https://github.com/ali-risha/mytopus/blob/main/docs/guide.md
+    about: The guide explains everything step by step. Is your question not in there? Then use the first form.
   - name: I found a security problem
     url: https://github.com/ali-risha/mytopus/security/advisories/new
     about: Could strangers get at somebody's memory? Tell us in private, so that nobody can use it before it is repaired.

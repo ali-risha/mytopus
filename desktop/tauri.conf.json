@@ -43,7 +43,7 @@
     "copyright": "Free and open source under the Apache License 2.0",
     "category": "Productivity",
     "shortDescription": "One private memory for all your AI agents",
-    "longDescription": "Mytopus gives all your AI agents one shared memory. It is encrypted, keeps every older version, and belongs only to you.",
+    "longDescription": "Mytopus gives all your AI agents one shared memory. It is on your computer in normal text files, and copies in other places are encrypted.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

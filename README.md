@@ -1,203 +1,150 @@
-# Mytopus
+<p align="center">
+  <img src="docs/pictures/banner.png" width="860" alt="Mytopus: one memory for all your AI agents. A friendly octopus waves, and around it are the names of agents such as Claude Code, Codex, Cursor and Hermes. Below: On your computer. Encrypted copies. You decide.">
+</p>
 
-**One shared memory for all your AI agents. It belongs to you.**
+<p align="center">
+  <strong>Free and open source · Windows, Mac and Linux · No account</strong>
+</p>
 
-> [!WARNING]
-> **This is a first version** (0.1.0). Nobody from outside has checked its security yet. Connecting agents and reading
-> their files was only tested with made-up samples, and not with the agents themselves. Please don't rely on Mytopus for
-> anything that you could not replace.
+<p align="center">
+  <a href="#get-mytopus">Get Mytopus</a> ·
+  <a href="docs/guide.md">Guide</a> ·
+  <a href="docs/questions.md">Questions</a> ·
+  <a href="docs/security.md">Security</a> ·
+  <a href="CONTRIBUTING.md">Help out</a>
+</p>
 
-AI agents such as Claude Code, Codex or Cursor each keep a memory of their own, and none of them knows what you told the
-others. Mytopus gives them one memory that they share. It lives on your computer, you decide what stays in it, and it is
-encrypted before a copy goes anywhere else.
+You spent a week teaching Claude Code how you like things done. Then you open Codex, and it knows nothing. So you
+explain it all again.
 
-<img src="ui/screenshots/home.png" width="800" alt="The first page of Mytopus. At the top it says that 4 things wait for your OK. Below are the things that agents saved lately, each with a button to undo it. On the left are the other pages: Memory, Tasks, Chats, Agents, Areas, Computers and Settings.">
+**Mytopus ends that.** It gives your AI agents (programs like Claude Code or Codex that [work for you with the help of
+an AI](docs/questions.md#what-is-an-ai-agent)) one memory that they share. Tell one of them something once, and the next
+one can pick it up from there. The memory is on your computer, in plain text files that you can read, and nothing stays
+in it that you don't want.
 
-## Who is it for?
+You don't need to know programming. It's a normal app with buttons, and a very helpful octopus.
 
-For everybody who uses more than one AI agent, or one agent on several computers. An *agent* is a program that works for
-you with the help of an AI: it answers, and it can also change files and use other programs.
+<p align="center">
+  <img src="ui/screenshots/home.png" width="860" alt="The first page of Mytopus. At the top it says that 4 things wait for your OK. Below are the things that agents saved lately, each with a button to undo it. On the left are the other pages: Memory, Tasks, Chats, Agents, Areas, Computers and Settings.">
+</p>
 
-You don't need to know anything about programming, and you never have to type a command.
+> [!IMPORTANT]
+> **Mytopus is brand new, so please be a little careful with it.** Nobody from outside has checked its security yet. We
+> tested connecting agents only with made-up files, not with the real agents. Try it, tell us what breaks, and don't put
+> anything in it yet that you couldn't replace.
 
-## What does it do?
+## What you get
 
-- **Your agents remember together.** Facts, rules, and *skills* (step-by-step instructions for a certain job) are
-  written down once. All agents that you connect can use them.
-- **You can change the agent without explaining everything again.** An agent can leave a note for the next one: what the
-  goal was, what is done, and what comes next.
-- **Several agents can work at the same time.** They share a list of tasks and see who is working on what.
-- **You decide.** What an agent saved is on the first page, and you can undo it. New rules, skills and connections to
-  tools wait until you say OK.
-- **You can keep things apart.** Make an *area* for your work or for one project, and choose which agents can see it.
-- **It is on all your computers.** If you want, Mytopus keeps an encrypted copy in your cloud drive or on your own
-  server. The copy brings your memory to your other computers, and brings it back if a computer breaks.
+- 🧠 **Say it once.** Facts, rules and skills (step-by-step instructions for a job) are written down in one place, for
+  all the agents that you connect.
+- 🔄 **Switch whenever you like.** Start in Claude Code, go on in Antigravity, come back three days later. An agent can
+  leave a note for the next one: the goal, what is done, and what comes next.
+- 🤝 **Let them work side by side.** Your agents share one list of tasks and see who is working on what.
+- ✅ **You have the last word.** When an agent wants to add a rule, a skill or a connection to a tool, it waits for your
+  OK. The facts that your agents saved are on the first page, next to a button that says **Undo**.
+- 🗂️ **Keep things apart.** Make an area for work and one for private things, and choose what each agent gets from
+  Mytopus. That keeps things tidy, but [it is not a lock](docs/guide.md#keep-things-apart-with-areas).
+- 💻 **Take it with you.** Mytopus can keep an encrypted copy in your cloud drive or on your own server. It brings your
+  memory to your other computers, and brings it back if one breaks.
 
-One thing to know: an agent decides by itself when it looks something up and when it saves something. Mytopus explains
-to it how that works, but can't make it do it.
+| You decide what your agents learn | Everybody knows who does what |
+|---|---|
+| <img src="ui/screenshots/waiting.png" alt="The page Waiting for your OK. An agent wants to change a skill. The old and the new lines are shown in red and green, above the buttons OK use it, Edit first, and No don't use it."> | <img src="ui/screenshots/tasks.png" alt="The page Tasks with three columns: Open, In progress and Done. One task says that Codex is working on it."> |
 
-## How do I get it?
+## Which agents is it made for?
 
-**There is no release yet.** As soon as there is one, take the file for your computer from the page
-[Releases](../../releases):
+**Claude Code · Codex · Cursor · GitHub Copilot in the terminal · Antigravity · OpenCode · Hermes · DeepSeek Harness ·
+the Claude app for the desktop**
+
+We built this from the documentation of each agent and have not tried it with the real ones yet. Not every agent can use
+everything, so here is [what each one can do](docs/which-agents.md).
+
+Yours is not in the list? If it can use tools (look for the word *MCP* in its settings), you can probably connect it
+yourself.
+
+## Get Mytopus
+
+Go to **[Releases](../../releases/latest)** and take the file for your computer:
 
 | Your computer | File |
 |---|---|
-| Windows 10 or 11 | `Mytopus-Windows.exe` |
-| Mac with macOS 12 or newer | `Mytopus-Mac.dmg` |
-| Linux: Ubuntu 22.04, Debian 12, Mint 21 or newer ¹ | `Mytopus-Linux.deb` |
-| Any other Linux from 2022 or newer ¹ | `Mytopus-Linux.AppImage` |
+| **Windows** 10 or 11 | `Mytopus-Windows.exe` |
+| **Mac** with macOS 12 or newer | `Mytopus-Mac.dmg` |
+| **Linux:** Ubuntu 22.04, Debian 12, Mint 21 or newer ¹ | `Mytopus-Linux.deb` |
+| **Another Linux** that is as new as Ubuntu 22.04 ¹ | `Mytopus-Linux.AppImage` |
 
 ¹ With an Intel or AMD processor. Most computers have one, but for example a Raspberry Pi doesn't.
 
-**Your computer will warn you.** Mytopus is not signed yet, so your computer can't tell who made it. Only go on if you
-got the file from the page above.
+**Then install it.** On Windows, open the file and follow the steps. On a Mac, open the file and pull Mytopus into the
+folder *Applications*. On Linux, open the `.deb` file with your app store. The AppImage needs no installation.
 
-- **Windows** says that it protected your PC. Click **More info**, then **Run anyway**. If Windows blocks Mytopus
-  without such a button, a protection called *Smart App Control* is on, which allows nothing that is not signed. Please
-  leave it on. Mytopus can't be used on this computer until it is signed.
-- **A Mac** says that it can't check Mytopus. Click **Done**. Then open **System Settings**, go to
-  **Privacy & Security**, scroll down, and click **Open Anyway** next to Mytopus.
+*The page is still empty? Then the first version is on its way. With a free GitHub account, you can click **Watch** at
+the top, then **Custom** and **Releases**, and GitHub tells you when it's here.*
+
+<details>
+<summary><strong>Your computer will warn you. Here is what to do.</strong></summary>
+
+<br>
+
+Mytopus is not signed yet, so your computer can't tell who made it. Only go on if you got the file from the page above.
+
+- **Windows** says that it protected your PC. Click **More info**, then **Run anyway**. If there is no such button, a
+  protection called *Smart App Control* is on, which allows nothing that is not signed. Please leave it on. Mytopus
+  can't be used on this computer until it is signed.
+- **A Mac** says that it can't check Mytopus. Close this message with **Done** (on older Macs **OK** or **Cancel**).
+  Then open **System Settings**, go to **Privacy & Security**, scroll down, and click **Open Anyway** next to Mytopus.
+  On macOS 12, these are called **System Preferences** and **Security & Privacy**.
 - **Linux** starts an AppImage only after you allow it. Right-click the file, open **Properties**, and allow it to be
   run as a program.
 
-## The first five minutes
+</details>
 
-1. Open Mytopus and choose **Start new**.
-2. Give your computer a name, for example "Laptop".
-3. Choose where the encrypted copy should be. Mytopus finds the cloud drives on your computer by itself. You can also
-   choose **Only on this computer** and change it later.
-4. Save your *recovery kit*, as a file or on paper. It is a long key. If you lose all your computers, only this key can
-   open your copy again. Mytopus asks for its last letters, to be sure that you really have it.
-5. Choose which agents share the memory. Before you click **Connect**, you can look at every change in their files.
-6. Your agents may know a lot about you already. Choose what comes into the shared memory.
+## Your first five minutes
 
-Now try it. Close your agents and open them again, so that they notice Mytopus. Tell one of them: "Remember that I like
-short answers." You see on the first page of Mytopus what it saved. Then start a new chat in another agent, and ask it
-how you like your answers.
+1. **Open Mytopus** and choose **Start new**. Give your computer a name.
+2. **Choose a place for the encrypted copy.** Mytopus finds the cloud drives on your computer by itself. You can also
+   choose **Only on this computer** and add a place later. But until then, your memory is gone if this computer breaks.
+3. **Save your recovery kit.** It's one long key. If you lose all your computers, only this key can open your copy.
+4. **Connect your agents.** You can look at every change in their files before it is made.
+5. **Bring in what they already know,** if you like. This counts at once, so take the tick away from everything that you
+   don't know.
 
-The [guide](docs/guide.md) explains everything else.
+Then close your agents and open them again. In Codex, also type `/hooks` once and allow the note from Mytopus. Now try
+this:
 
-## Which agents work?
+> **You, to the first agent:** Remember that I like short answers.
+>
+> **You, in a new chat with another agent:** How do I like my answers?
 
-| Agent | Has your rules and facts from the start | Looks things up, saves them, uses your tools | Your skills | A note when a chat starts | Its own notes can come in | Its chats can be kept |
-|---|---|---|---|---|---|---|
-| Claude Code | yes | yes | yes | yes | yes | yes |
-| Claude app for the desktop | no ¹ | yes | no ¹ | no | no | no |
-| Codex | yes | yes | yes | yes ² | yes | yes |
-| Cursor | with the note ¹ | yes | yes | yes | no | yes |
-| GitHub Copilot in the terminal | yes | yes | yes | yes | no | yes |
-| Antigravity | yes | yes | yes | yes | no | yes |
-| OpenCode | yes | yes | yes | no | no | yes |
-| Hermes | yes ³ | yes | yes | no | yes | yes |
-| DeepSeek Harness | yes | yes | yes | no | no | yes |
-| Other agents | maybe ⁴ | yes ⁴ | maybe ⁴ | no | no | no |
+What the first one saved is on the first page of Mytopus. The [guide](docs/guide.md) has everything else.
 
-- **From the start** means: Mytopus writes your rules and some facts into the file that the agent reads before every
-  chat.
-- **The note** tells the agent which tasks are open, and where the last agent stopped.
-- **Its own notes** are what the agent wrote down about you by itself. Rules, skills and connections to tools can come
-  in from all agents that keep them in files.
-- **Chats** are only kept if you want that. You choose it for each area.
+## Your memory belongs to you
 
-¹ These two apps keep your personal rules to themselves, so no other program can add any. Cursor gets your rules with
-the note at the start of a chat. The Claude app can look them up.<br>
-² Codex asks you once whether you trust the note. Type `/hooks` in Codex and allow it.<br>
-³ Only if you have already written a character for Hermes yourself. Otherwise Hermes would lose the one that it comes
-with.<br>
-⁴ If your agent can use tools (the standard for that is called MCP), Mytopus gives you a short text that you copy into
-its settings. If it also reads the folder `.agents` in your personal folder, it can get your rules, facts and skills
-too.
+- **No account, and no server of ours.** Mytopus sends nothing about you to anyone.
+- **Copies are encrypted before they leave your computer.** Whoever runs your cloud drive can't read them.
+- **You can always leave.** Your memory is a folder of normal text files, and even the encrypted copy can be [opened
+  without Mytopus](docs/recovery-by-hand.md).
 
-**So far, all this was only tested with made-up files that follow the documentation of each agent, and not with the
-agents themselves.** If something does not work with yours, please [tell us](../../issues).
+Two things to know: on your own computer, the memory is not encrypted, so turn on the encryption of your disk. And what
+an agent looks up goes to the AI behind it, like everything else in your chats.
 
-## Where is my data, and who can read it?
+[Security](docs/security.md) says plainly what Mytopus protects against, and what it doesn't.
 
-| What | Where it is | Who can read it |
-|---|---|---|
-| Your memory | In the folder `Mytopus` in your personal folder (on Windows, that is `C:\Users\` and your name), as normal text files | You, and every program that runs on your computer under your name |
-| What Mytopus needs itself, and saved chats | In the folder `.mytopus`, also in your personal folder | The same. Only the chats are encrypted there. |
-| Your keys | In the password store of your computer | You, and programs under your name, while you are signed in to the computer |
-| The copy, if you want one | In the place that you chose | Only your own computers and your recovery kit can open it. Whoever runs the place can see how many files there are, about how big they are and when they change, and can work out how many computers you have. |
-| What an agent looks up | Goes to the AI that this agent uses, like everything else in your chats | Whoever runs this AI, by their own rules |
+## Come and help
 
-There is no account, and Mytopus has no server of its own. What it protects against and what it does **not** protect
-against is in [Security](docs/security.md).
+Mytopus is young, and every report makes it better. You don't have to be a programmer:
 
-## What does it cost?
+- 🐙 **Try it with your agents** and [tell us what happened](../../issues/new/choose), good or bad. You need a free
+  GitHub account for that, and everybody can read what you write.
+- 💬 **Something is hard to understand?** Then that's our mistake. Please tell us.
+- 🌍 **Speak another language?** Nearly all texts of the app are in one file. [Here is how to translate
+  it](ui/README.md#add-a-language).
+- 🛠️ **You write code?** Mytopus is made with Rust and plain HTML, CSS and JavaScript. [Start here](CONTRIBUTING.md), or
+  see [how it works](docs/design.md).
 
-Nothing. Mytopus is free, and everyone can read how it is made. You only pay for what you use anyway: your agents, and
-maybe your cloud drive. What your agents read in your memory is text for them like any other, so it can count towards
-their limits.
-
-## Questions
-
-**What if I lose my computer?** With a copy in another place, only what was not copied yet is lost. If you still have
-another computer with Mytopus, remove the lost one there, on the page **Computers**. If you have none, install Mytopus
-on a new computer and choose **Use my recovery kit**. If somebody else could have the lost one, first change the
-password of the place where your copy is. Mytopus can then also leave out what was saved on the lost computer after a
-certain day. Without a copy, your memory was only on the lost computer.
-
-What is on the lost computer stays there. Your memory is not encrypted there, so turn on the encryption of the whole
-disk on every computer (it is called BitLocker or device encryption on Windows, FileVault on a Mac, and LUKS on Linux).
-
-**What if I lose my recovery kit?** As long as you have a computer with Mytopus, you can make a new one on the page
-**Computers**. The old one stops working then. If you lose your kit and all your computers, nobody can open your copy
-any more, not even we.
-
-**Can the makers of Mytopus read my memory?** No. It never comes to us.
-
-**Does Mytopus use an AI, or the internet?** It never uses an AI by itself. It goes to the internet only for two things:
-to the place that you chose for the copy, and to a tool on the web, if you connected one that needs Mytopus for that and
-an agent uses it. It sends no data about you to anyone, and does not look for updates. Without the internet, everything
-but these two things works as usual. On Windows, the installer also gets a part from Microsoft (WebView2) if your
-computer does not have it yet.
-
-**Can I keep passwords in it?** Please use a password manager for that. Mytopus tries to keep passwords out of the
-memory, but it can't recognize every one.
-
-**How do I get rid of it completely?**
-
-1. On Windows, remove Mytopus in the settings of Windows like any other app. This also takes it out of the files of your
-   agents. On a Mac or on Linux, first open each agent on the page **Agents** and disconnect it, then delete the app. If
-   you copied a text into the settings of an agent yourself, delete it there, too.
-2. Your memory is still there after that. If you don't want it any more, delete the folders `Mytopus` and `.mytopus` in
-   your personal folder, and the encrypted copy (in a cloud drive, that is the folder `Mytopus encrypted copy`). This
-   can't be undone.
-3. In the password store of your computer, there can still be entries with the word `mytopus`. You can delete them, too.
-
-**What if this project ends one day?** Your memory is a folder with normal text files, and you can read it with any
-program. The encrypted copy can be opened without Mytopus as well: with your recovery kit and the free program `age`.
-[This page](docs/recovery-by-hand.md) shows how.
-
-## For developers
-
-Mytopus is written in [Rust](https://rustup.rs). The screens are plain HTML, CSS and JavaScript.
-
-```
-cargo build --release -p mytopus
-cargo test --workspace
-```
-
-The first line makes the program `target/release/mytopus`, which agents start by themselves. On a computer without the
-app, `mytopus ui` shows the same screens in a web browser.
-
-| Read this | If you want to know |
-|---|---|
-| [CONTRIBUTING.md](CONTRIBUTING.md) | How to build it, test it and change something |
-| [docs/design.md](docs/design.md) | How it works inside |
-| [docs/security.md](docs/security.md) | What it protects against, and all cryptography in it |
-| [docs/add-an-agent.md](docs/add-an-agent.md) | How to add another agent |
-| [docs/app-api.md](docs/app-api.md) | How the screens talk to the program |
-| [docs/recovery-by-hand.md](docs/recovery-by-hand.md) | How the encrypted copy is built |
-| [CHANGELOG.md](CHANGELOG.md) | What is new |
-
-Did you find a security problem? Please don't write about it in public. [SECURITY.md](SECURITY.md) says how to tell us.
+Found a security problem? Please don't write about it in public. [Tell us in private](SECURITY.md).
 
 ## Licence
 
-Mytopus is free software under the [Apache License 2.0](LICENSE).
-
-The names of the agents belong to the companies and people that make them. Mytopus is an independent project and is not
-connected with any of them.
+Free software under the [Apache License 2.0](LICENSE). The names of the agents belong to the companies and people that
+make them. Mytopus is an independent project and is not connected with any of them.

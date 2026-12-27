@@ -1,10 +1,10 @@
 # Guide
 
-This page explains Mytopus by the things that you may want to do. You don't have to read it from beginning to end.
+Welcome! Pick what you want to do and jump right to it. Nobody has to read this page from beginning to end.
 
 > [!WARNING]
-> **Mytopus is new.** This is version 0.1.0, and nobody from outside has checked its security yet. Please don't rely on
-> it for anything that you could not replace.
+> **Mytopus is new.** This is version 0.1.0. Nobody from outside has checked its security yet, and connecting agents was
+> only tested with made-up files, not with the real agents. Please don't put anything in it that you could not replace.
 
 **Start**
 
@@ -223,7 +223,7 @@ them.
 | **Its own extras** | Things that only this agent understands, such as its commands and themes. They are most useful on a new computer. |
 | **A note at the start of each chat** | It says which tasks are open, and where the last chat stopped. |
 
-Not every agent can take all of this. The README has [a table](../README.md#which-agents-work).
+Not every agent can take all of this. Here is [what each one can do](which-agents.md).
 
 **2. Look at what changes.** Mytopus lists every file that it would change, and you can open each one. It changes only
 what you see there, and it keeps the old files.

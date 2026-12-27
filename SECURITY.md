@@ -9,7 +9,7 @@ works inside.
 
 ## Did you find a problem?
 
-Could strangers use it to read somebody's memory, to change it, or to do something on somebody's computer? Then
+Thank you for looking! Could strangers use it to read somebody's memory, to change it, or to do something on somebody's computer? Then
 **please don't write about it in public**, also not in an issue or a pull request.
 
 **[Report it in private](../../security/advisories/new)** instead. You need an account on GitHub for that, which is
