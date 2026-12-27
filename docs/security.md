@@ -120,9 +120,18 @@ can't add a computer any more. Three things can't be taken back:
 So if somebody could really have had both, change the password of the place where your copy is, and then
 [start a new brain](guide.md#somebody-else-had-a-computer-and-your-recovery-kit). It has other keys, a new recovery kit
 and a new place, and it knows everything that this computer knows. You can leave out what a lost computer saved after a
-certain day, and it does not come back through the files in the folder `Mytopus` either. Rules and skills that somebody
-wrote into these files themselves wait for your OK. The old brain is not changed: its files stay on this computer in a
-folder `old-…` in `.mytopus`, and in the old place. Delete both when everything works.
+certain day, or everything from a computer that you don't know. It does not come back through the files in the folder
+`Mytopus` either. Rules and skills that somebody wrote into these files themselves wait for your OK. The old brain is
+not changed: its files stay on this computer in a folder `old-…` in `.mytopus`, and in the old place. Delete both when
+everything works.
+
+Two things to know about it:
+
+- **A day comes from the clock of the other computer, and a thief can set that clock.** So also look at the list of your
+  computers there, and at your newest entries afterwards. Chats have no day that Mytopus could go by. So none of the
+  chats that such a computer saved or changed come along, also not older ones.
+- **If the old brain on a computer can't be opened any more**, Mytopus can't tell which files in the folder `Mytopus` it
+  wrote itself. When you set up this computer again, all of them come in, and that can include facts from somebody else.
 
 ## In detail
 

@@ -298,7 +298,7 @@ fn a_step_that_broke_off_can_be_repeated() {
     let before = || {
         let names = fs::read_dir(&home).unwrap().map(|e| e.unwrap().file_name());
         let mut names: Vec<String> = names.map(|n| n.to_string_lossy().into_owned()).collect();
-        names.retain(|name| !name.ends_with(".lock"));
+        names.retain(|name| !name.ends_with("lock"));
         names.sort();
         names
     };

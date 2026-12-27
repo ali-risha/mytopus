@@ -17,6 +17,7 @@ mod export;
 mod history;
 mod items;
 mod kit;
+mod moving;
 mod place;
 mod program;
 mod session;
@@ -184,6 +185,8 @@ impl App {
             seen: Mutex::default(),
             signal: worker::Signal::default(),
         };
+        // Without this, a brain that was put aside when the power failed would seem to be gone.
+        inner.end_a_move();
         Self {
             inner: Arc::new(inner),
             worker: Mutex::default(),

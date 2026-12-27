@@ -213,7 +213,11 @@ fn the_other_computers_move_to_the_new_brain() {
 
     // Only this computer knows this.
     laptop.save("fact", "Journey", "The hotel has a garden.");
+    laptop.write_testy("RULES.md", "Mine.\n");
+    laptop.connect(&Computer::all_options());
     laptop.app.work_once();
+    let rules = laptop.read_testy("RULES.md").unwrap();
+    assert!(rules.contains("The hotel has a garden."), "{rules}");
     let folder = laptop.dir.path().join("user/Mytopus/personal");
 
     // Not by accident, and not with a kit: the other computer has to say yes to it.
@@ -236,6 +240,10 @@ fn the_other_computers_move_to_the_new_brain() {
     // Mytopus did not write this file, so it can't know where else its text would be.
     fs::write(folder.join("facts/by-hand.md"), "# By hand\n\nWritten.").unwrap();
     desk.bring_in(&laptop, "Laptop", &place, true);
+    // The agent must not go on with what the old brain said, whatever the person does next.
+    assert_eq!(laptop.read_testy("RULES.md").unwrap(), "Mine.\n");
+    let agents = laptop.ask("agents.list", json!({}))["agents"].clone();
+    assert_eq!(agents[0]["connected"], json!(false));
     for _ in 0..2 {
         laptop.app.work_once();
         desk.app.work_once();
@@ -256,6 +264,86 @@ fn the_other_computers_move_to_the_new_brain() {
         found.iter().any(|name| name.starts_with("old-")),
         "{found:?}"
     );
+}
+
+/// The person does not know when somebody else began to use a computer, or never had it.
+#[test]
+fn nothing_comes_along_from_a_foreign_computer() {
+    let storage = tempfile::tempdir().unwrap();
+    let place = Computer::place(&storage);
+    let (desk, _) = desk(&storage);
+    let stolen = desk.invite("Stolen", &place);
+    stolen.app.work_once();
+    let foreign = stolen.invite("Foreign", &place);
+    foreign.save("fact", "Planted", "By nobody that the person knows.");
+    foreign.app.work_once();
+    for _ in 0..2 {
+        desk.app.work_once();
+    }
+    assert!(desk.titles().contains(&"Planted".to_owned()));
+    let without = json!({desk.id_of("Foreign"): 0});
+    let new = json!({"computer_name": "Desk", "take_over": true, "without": without});
+    desk.ask("setup.create", new);
+    let titles = desk.titles();
+    assert!(!titles.contains(&"Planted".to_owned()), "{titles:?}");
+    assert!(titles.contains(&"Coffee".to_owned()), "{titles:?}");
+}
+
+/// A chat does not say when it was signed. So a day can't tell which ones are from before the theft.
+#[test]
+fn chats_of_a_lost_computer_stay_behind() {
+    let storage = tempfile::tempdir().unwrap();
+    let (desk, _) = desk(&storage);
+    let laptop = desk.invite("Laptop", &Computer::place(&storage));
+    laptop.app.work_once();
+    let before = laptop.titles();
+    assert_eq!(memory(&laptop)["chats"].as_array().unwrap().len(), 1);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let without = json!({laptop.id_of("Desk"): mytopus_core::store::now_ms()});
+    let new = json!({"computer_name": "Laptop", "take_over": true, "without": without});
+    laptop.ask("setup.create", new);
+    assert_eq!(laptop.titles(), before);
+    assert_eq!(memory(&laptop)["chats"], json!([]));
+}
+
+/// The old brain is aside already, and the new one is not there yet.
+#[test]
+fn a_power_cut_while_a_new_brain_moves_in() {
+    let storage = tempfile::tempdir().unwrap();
+    let (mut desk, _) = desk(&storage);
+    let before = memory(&desk);
+    let home = desk.dir.path().join("home");
+    let config = fs::read_to_string(home.join("config.json")).unwrap();
+    let config: Value = serde_json::from_str(&config).unwrap();
+    fs::create_dir_all(home.join("old-1")).unwrap();
+    fs::create_dir_all(home.join("setting-up/vault")).unwrap();
+    let note = json!({"aside": "old-1", "had_vault": true, "had_key": true, "config": config});
+    fs::write(home.join("moving.json"), note.to_string()).unwrap();
+    // No program has a file open any more.
+    let places = desk.app.places().clone();
+    desk.app = mytopus_app::App::new(mytopus_app::Places {
+        home: desk.dir.path().join("nowhere"),
+        ..places.clone()
+    });
+    for name in ["vault", "device.json"] {
+        fs::rename(home.join(name), home.join("old-1").join(name)).unwrap();
+    }
+    fs::write(home.join("device.json"), "{}").unwrap();
+    fs::write(home.join("config.json"), "{}").unwrap();
+
+    let known = mytopus_app::Known {
+        connectors: vec![Box::new(common::Testy)],
+        readers: vec![Box::new(common::Testy)],
+    };
+    desk.app = mytopus_app::App::with_agents(places, known);
+    assert_eq!(desk.state()["phase"], "ready");
+    assert_eq!(memory(&desk), before);
+    assert_eq!(desk.state()["copy"]["on"], json!(true));
+    let names = files(&home).into_keys();
+    let left: Vec<String> = names
+        .filter(|name| name.starts_with("old-") || name.starts_with("moving"))
+        .collect();
+    assert_eq!(left, [""; 0]);
 }
 
 /// If the old brain can't be read, there is nothing to take over, and all of it stays as it was.

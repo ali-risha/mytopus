@@ -133,6 +133,7 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   config.json            settings of this device, no secrets
   status.json            what the work in the background did last, and its problems
   vault/genesis.json     first signed record, its hash is the vault id
+  vault/local-id         a random name of the brain in this folder, another one after each set-up
   vault/ops/<device>.jsonl
   vault/blobs/           contents, each with its own random salt: ab/cdef..., small texts together in small-<n>.jsonl
   vault/keys/            wrapped vault keys
@@ -145,6 +146,7 @@ the edit as a change from the *folder*, with the same rules as for an agent (see
   bin/                   the program that agents start
   storage/               what a storage needs itself, for example the known SSH servers
   setting-up/            a brain that is not complete yet
+  moving.json            only while a new brain takes the place of another one: how it was before
   config.damaged.json, status.damaged.json   settings that could not be read, kept for the person
   old-<time>/            what was here before this device was set up again, also what was erased since then
   *.lock, worker, wake   so that several mytopus processes work together
@@ -499,7 +501,18 @@ others move to it: each of them joins like a new computer, and its old brain is 
 about the brain folder name the new brain before it takes the place of the old one. So the files that Mytopus had
 written there are brought to what the new brain says, or go. Otherwise what was left behind on purpose would come in
 again as new files. What a person wrote into the folder comes along. If the old brain can't be read, all files come
-along.
+along. What Mytopus wrote for agents is taken back when a computer moves to another brain, so that they don't go on with
+the old one.
+
+Chats are not in the log and have no time of their own that is signed. So `take_over` leaves out all chats that a member
+whom the person has named has saved or signed, whatever the day. When another member signs a chat again, for example
+after a removal, the file keeps who had signed it before (`hands`).
+
+**One brain takes the place of another** in several renames, and the power can fail in between. So `moving.json` is
+written first. It says how everything was before, and the `local-id` of the new brain. Whoever finds it at the next start
+finishes the move if the brain in `vault/` has this name, and otherwise takes everything back
+(`crates/app/src/moving.rs`). The locks for changes and chats are held during the move. A program that still has the old
+brain open notices by the `local-id` that another one is there, and writes nothing into it.
 
 **Dates come from the clock of whoever signs.** A thief can choose them. So "everything since Monday" is a help for the
 person and no proof, and the app also shows which members X has added at any time.

@@ -848,6 +848,26 @@ impl Inner {
     /// Take everything back that Mytopus wrote for any agent, for example before it is
     /// uninstalled. Returns what did not work, by the name of the agent.
     pub(crate) fn disconnect_all(&self) -> Answer<Vec<(String, ApiError)>> {
+        let problems = self.disconnect_those(|_| true)?.into_iter();
+        let problems = problems.map(|(agent, problem)| (agent.name().to_owned(), problem));
+        Ok(problems.collect())
+    }
+
+    /// The same for agents that are not connected any more, because their brain was put aside.
+    /// What does not work is said on the first page.
+    pub(crate) fn disconnect_left_over(&self) -> Answer<()> {
+        let problems = self.disconnect_those(|is_connected| !is_connected)?;
+        Status::change(&self.places.home, |status| {
+            for (agent, problem) in problems {
+                status.agents.insert(agent.id().to_owned(), problem);
+            }
+        })
+    }
+
+    fn disconnect_those(
+        &self,
+        which: impl Fn(bool) -> bool,
+    ) -> Answer<Vec<(&dyn Connector, ApiError)>> {
         if !self.places.home.is_dir() {
             return Ok(Vec::new());
         }
@@ -856,13 +876,14 @@ impl Inner {
         let mut problems = Vec::new();
         for connector in &self.known.connectors {
             let has_record = self.connection_file(connector.id()).is_file();
-            if !has_record && !config.agents.contains_key(connector.id()) {
+            let is_connected = config.agents.contains_key(connector.id());
+            if !(has_record || is_connected) || !which(is_connected) {
                 continue;
             }
             let plan = self.plan_removal(&**connector);
             let result = plan.and_then(|plan| self.disconnect(&**connector, &plan));
             if let Err(problem) = result {
-                problems.push((connector.name().to_owned(), problem));
+                problems.push((&**connector, problem));
             }
         }
         Ok(problems)
@@ -878,6 +899,9 @@ impl Inner {
         }
         program::settle(&self.places.home, &self.places.program)?;
         let _lock = self.hold_connections()?;
+        // Maybe another brain has moved in while this one waited, or an agent was disconnected.
+        brain.store.check_place()?;
+        let agents = Config::load(&self.places.home)?.agents;
         let problems = Status::load(&self.places.home)?.agents;
         for connector in &self.known.connectors {
             let id = connector.id();

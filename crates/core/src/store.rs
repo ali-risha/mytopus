@@ -18,7 +18,7 @@ use crate::blobs::{Blob, Blobs, read_new_lines};
 use crate::body::Body;
 use crate::files;
 use crate::graph::{Ends, Graph, MAX_ENDS, Set, Waiting, ends_of, left_by_all};
-use crate::ids::{DeviceId, Digest, OpId, VaultId};
+use crate::ids::{DeviceId, Digest, OpId, VaultId, hex, random_bytes};
 use crate::intake::take_in;
 use crate::keys::SecretKey;
 use crate::membership::{Event, Membership, View};
@@ -26,6 +26,8 @@ use crate::op::{Action, Genesis, Heads, MAX_PAYLOAD, MAX_TIME, OpError, Signed, 
 use crate::state::{Contents, Entry, Logs, State, Trust};
 
 const LOCK_WAIT: Duration = Duration::from_secs(20);
+/// The file with [`Store::local_id`].
+const LOCAL_ID: &str = "local-id";
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -51,6 +53,8 @@ pub enum StoreError {
     TooMuch,
     #[error("This brain can only be read here.")]
     ReadOnly,
+    #[error("Another brain has taken the place of this one.")]
+    Replaced,
 }
 
 trait At<T> {
@@ -152,6 +156,7 @@ pub enum What {
 /// The brain's data on this computer.
 pub struct Store {
     dir: PathBuf,
+    local_id: Option<String>,
     vault: VaultId,
     signed_genesis: SignedGenesis,
     genesis: Genesis,
@@ -183,6 +188,23 @@ impl Store {
         Self::vault_dir(dir).join("genesis.json").is_file()
     }
 
+    /// A random name of the brain in this folder. Another one has another name, also if it is the
+    /// same brain, set up here once more.
+    pub fn local_id(dir: &Path) -> Result<Option<String>, StoreError> {
+        let path = Self::vault_dir(dir).join(LOCAL_ID);
+        let data = files::read(&path, 100).at(&path)?;
+        Ok(data.and_then(|data| String::from_utf8(data).ok()))
+    }
+
+    /// Fails if another brain has taken the place of this one in the meantime. Nothing of this one
+    /// may get into that.
+    pub fn check_place(&self) -> Result<(), StoreError> {
+        match Self::exists(&self.dir) && Self::local_id(&self.dir)? == self.local_id {
+            true => Ok(()),
+            false => Err(StoreError::Replaced),
+        }
+    }
+
     /// Start with a new brain, or with the first record of one that another device made.
     pub fn create(dir: &Path, key: SecretKey, genesis: &SignedGenesis) -> Result<Self, StoreError> {
         let _lock = lock(&dir.join("lock"), LOCK_WAIT)?;
@@ -193,6 +215,8 @@ impl Store {
         let vault = Self::vault_dir(dir);
         let ops = vault.join("ops");
         files::private_dir(&ops).at(&ops)?;
+        let path = vault.join(LOCAL_ID);
+        files::replace(&path, hex(&random_bytes::<16>()).as_bytes()).at(&path)?;
         let path = vault.join("genesis.json");
         let text = serde_json::to_vec(genesis).expect("the first record can be written as JSON");
         files::replace(&path, &text).at(&path)?;
@@ -201,6 +225,8 @@ impl Store {
 
     pub fn open(dir: &Path, key: SecretKey) -> Result<Self, StoreError> {
         let vault_dir = Self::vault_dir(dir);
+        // First, so that it is never the one of a brain that comes while this one is read.
+        let local_id = Self::local_id(dir)?;
         let path = vault_dir.join("genesis.json");
         let text = files::read(&path, 1 << 20)
             .at(&path)?
@@ -216,6 +242,7 @@ impl Store {
         let trust = Trust::default();
         let mut store = Self {
             dir: dir.to_owned(),
+            local_id,
             vault: signed_genesis.id(),
             me: key.public().id(),
             state: State::compute(&genesis, &Logs::new(), &trust),
@@ -564,6 +591,7 @@ impl Store {
 
     /// Read what other running programs added. Returns whether there was anything new.
     pub fn refresh(&mut self) -> Result<bool, StoreError> {
+        self.check_place()?;
         let dir = self.ops_dir();
         let mut read = self.read.clone();
         let mut new = Vec::new();

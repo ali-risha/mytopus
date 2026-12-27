@@ -151,9 +151,9 @@ older versions, what waits for the person, the areas and the chats. The settings
 But there is a new recovery kit, no other computer belongs to it, and the copy is off until the person chooses another
 place for it. That helps if the old brain can't be made safe again, for example because somebody with a stolen computer
 has shut out all the others. It works in the phases `ready`, `removed` and `contested`. On a computer that is shut out,
-nothing comes along that those who had shut it out did from then on. `without` names other computers and since when
-nothing counts that they did. The old files stay in the data folder. This can take a minute, and if it fails, everything
-stays as it was.
+nothing comes along that those who had shut it out did from then on, except for their chats. `without` names other
+computers and since when nothing counts that they did. Of these, no chats come along at all. With 0, nothing comes
+along. The old files stay in the data folder. This can take a minute, and if it fails, everything stays as it was.
 
 ## Memory
 

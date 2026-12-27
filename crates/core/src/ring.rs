@@ -37,7 +37,6 @@ pub fn parse_wrapped_name(name: &str) -> Option<(KeyId, DeviceId)> {
 
 impl Ring {
     pub fn open(dir: &Path, me: &SecretKey) -> io::Result<Self> {
-        files::private_dir(dir)?;
         let mut ring = Self {
             dir: dir.to_owned(),
             me: me.public().id(),
@@ -65,8 +64,14 @@ impl Ring {
 
     /// All wrapped keys on this computer, also those for other holders.
     pub fn names(&self) -> io::Result<Vec<(KeyId, DeviceId)>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            // Don't make it. Maybe the whole brain is just being put aside.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
         let mut names = Vec::new();
-        for entry in fs::read_dir(&self.dir)? {
+        for entry in entries {
             names.extend(entry?.file_name().to_str().and_then(parse_wrapped_name));
         }
         Ok(names)

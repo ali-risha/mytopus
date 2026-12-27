@@ -10,7 +10,7 @@ use std::io;
 use crate::blobs::Blob;
 use crate::body::Author;
 use crate::chats::Chats;
-use crate::ids::{Digest, ItemId, OpId};
+use crate::ids::{DeviceId, Digest, ItemId, OpId};
 use crate::op::Action;
 use crate::setup::{Opened, SetupError};
 use crate::state::{Contents, Item, State};
@@ -61,7 +61,14 @@ fn contents(old: &Store, digest: &Digest) -> io::Result<Vec<Blob>> {
 /// What was erased for good stays erased. What had not arrived in the old brain is missing in the
 /// new one as well, and the new one knows that, too. What somebody writes into the old brain in the
 /// meantime is not in the new one, so [hold](Store::hold) it.
-pub fn take_over(old: &Opened, new: &mut Opened) -> Result<(), SetupError> {
+///
+/// Chats that a computer in `not_theirs` has saved last stay behind. Unlike a change, a chat does not
+/// say when it was signed, so nobody knows which of them are from before the theft.
+pub fn take_over(
+    old: &Opened,
+    new: &mut Opened,
+    not_theirs: &BTreeSet<DeviceId>,
+) -> Result<(), SetupError> {
     let state = old.store.state();
     if state.newer {
         return Err(StoreError::Newer.into());
@@ -137,5 +144,5 @@ pub fn take_over(old: &Opened, new: &mut Opened) -> Result<(), SetupError> {
         }
         Ok::<_, StoreError>(())
     })?;
-    Ok(Chats::new(&new.store, &new.ring).take_over(&old_chats)?)
+    Ok(Chats::new(&new.store, &new.ring).take_over(&old_chats, not_theirs)?)
 }

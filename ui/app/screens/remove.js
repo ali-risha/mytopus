@@ -242,15 +242,17 @@ export class RemoveComputer extends Part {
   }
 
   /** What it did to the other computers, and what becomes of them now. */
-  whatItDid(name, { added, removed, kits, out, changes }) {
+  whatItDid(name, { added, removed, kits, out, back, changes, by }) {
+    const { own } = this.props;
+    const isIn = back.some(({ id }) => id === own);
     const staying = added.filter(({ id }) => !out.some((one) => one.id === id));
     const names = (computers) => h('ul', { class: 'names' }, computers.map((one) => h('li', { key: one.id }, theirs(one.name))));
-    const others = removed.filter(({ id }) => id !== this.props.own);
+    const others = removed.filter(({ id }) => id !== own);
     const ticked = others.filter(({ id }) => this.back.has(id)).length;
     return h(
       'div',
       { class: 'stack' },
-      this.props.own && h('p', null, t('remove.own')),
+      own && by !== null && h('p', null, t(isIn ? 'remove.own' : 'remove.own.not')),
       others.length > 0 && h('fieldset', { class: 'choices' }, h('legend', null, t('computers.remove.back', { n: others.length })), others.map((one) => this.question(one))),
       // What follows from the answer is read out as soon as it is there.
       h(

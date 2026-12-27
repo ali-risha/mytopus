@@ -1205,7 +1205,9 @@ class Program:
             raise Problem("not_found", "This doesn't exist any more.")
         if since is None and not back:
             deeds |= {"changes": 0, "out": []}
-        again = [{"id": one["id"], "name": one["name"]} for one in deeds["removed"] if one["id"] in back]
+        # Two others can have shut out this computer. Then both have to go before it is in again.
+        others = [doer for doer in self.removed_by if doer["id"] != id] if self.phase in SHUT_OUT else []
+        again = [{"id": one["id"], "name": one["name"]} for one in deeds["removed"] if one["id"] in back and not (others and one["id"] == self.computer["id"])]
         return {**deeds, "back": again, "by": ("this" if self.phase == "ready" else "kit") if self.signs == "" else self.signs}
 
     def do_computers_remove(self, id, since=None, back=(), key=None):
@@ -1214,12 +1216,12 @@ class Program:
             raise Problem("wrong", "This recovery kit does not fit your brain.", "Check whether you have a newer one.")
         if seen["by"] is None or (seen["by"] == "kit" and key is None):
             raise Problem("not_allowed", "This needs your recovery kit.")
+        if self.computer["id"] in back:
+            self.removed_by = [doer for doer in self.removed_by if doer["id"] != id]
         for one in seen["back"]:
             (self.this() if one["id"] == self.computer["id"] else self.need_computer(one["id"])).update(removed=False, removed_by=None, contested=False)
             if one["id"] == self.computer["id"]:
-                self.removed_by = [doer for doer in self.removed_by if doer["id"] != id]
-                if not self.removed_by:
-                    self.phase = "ready"
+                self.phase = "ready"
         for one in [{"id": id}, *seen["out"]]:
             self.shut_out(self.need_computer(one["id"]))
         if not any(one["contested"] for one in self.computers):

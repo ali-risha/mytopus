@@ -369,6 +369,7 @@ def test_two_have_shut_out_this_computer(open_app):
         app.click(f"Remove: {name}")
         app.tick(UNKNOWN)
         app.click("Next")
+        app.sees("This computer stays shut out for now" if name == "Desktop" else "This computer belongs to your brain again.")
         app.field("Recovery key").fill(app.program.key)
         app.click("Remove it")
         app.title(f"{name} is removed.")
@@ -423,7 +424,15 @@ def test_a_new_brain(open_app):
     app.click("Next")
     app.title("Did somebody else have one of these computers?")
     app.tick("Desktop")
+    # Nothing is taken for an answer that is none.
+    app.click("Start the new brain")
+    app.sees("Choose an answer.")
+    app.tick("I know the day")
     field = app.field("First day without it")
+    for impossible in ("", day(-1)[0]):
+        field.fill(impossible)
+        app.click("Start the new brain")
+        app.sees("Choose a day on which the computer was already in your brain, and not one in the future.")
     field.fill(day(-1)[0])
     app.click("Start the new brain")
     app.sees("Choose a day on which the computer was already in your brain, and not one in the future.")
@@ -454,9 +463,23 @@ def test_a_day_that_nobody_knows(open_app):
     app.click(RENEW)
     app.click("Next")
     app.tick("Desktop")
+    app.tick("I don’t know, or nobody could have used it")
     app.click("Start the new brain")
     app.title("Your recovery kit")
     assert app.asked("setup.create") == {"computer_name": "Laptop", "take_over": True}
+
+
+def test_a_foreign_computer_brings_nothing_along(open_app):
+    """A thief can have added it, and with a wrong clock no day would be possible."""
+    app = open_app(path="#/computers", prepare=lambda app: app.program.need_computer("computer-2").update(added=app.program.ago(-900 * HOUR)))
+    unfold_the_worst(app)
+    app.click(RENEW)
+    app.click("Next")
+    app.tick("Desktop")
+    app.tick(UNKNOWN)
+    app.click("Start the new brain")
+    app.title("Your recovery kit")
+    assert app.asked("setup.create") == {"computer_name": "Laptop", "take_over": True, "without": {"computer-2": 0}}
 
 
 @pytest.mark.parametrize("phase", ["ready", "removed"])

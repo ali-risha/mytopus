@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,17 +27,14 @@ use crate::computers::{Compared, Computer, check_number, computers_of, pass_on};
 use crate::config::{Config, KnownKeys, Status};
 use crate::error::{Answer, ApiError, Code};
 use crate::kit::{Kit, NewKit, NewKitAnswer, read_key};
+use crate::moving::{Move, hold_still};
 use crate::place::{self, Shown, Suggestion, suggestions};
 use crate::{Inner, hold};
 
 /// How long to wait for another program that sets up a brain.
 const SETUP_WAIT: Duration = Duration::from_secs(5);
-/// What makes a brain on this computer.
-const PARTS: [&str; 2] = ["vault", "device.json"];
-/// The notes about the readable folder. They stay when a new brain moves in. If it is the same
-/// brain, they say which files belong to something that was deleted in the meantime. Those of
-/// another brain are ignored.
-const NOTES: &str = "checkout.json";
+/// How long to wait for a program that writes something into the brain just now.
+const MOVE_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Look {
@@ -294,51 +291,6 @@ struct Begin {
     replaces: Option<VaultId>,
 }
 
-/// What was done until now of a move that has not come to its end.
-#[derive(Default)]
-struct Undo {
-    /// From where to where.
-    moved: Vec<(PathBuf, PathBuf)>,
-    /// The name of a new password in the keychain.
-    secret: Option<String>,
-    config: Option<Config>,
-    status: Option<Status>,
-}
-
-impl Undo {
-    fn rename(&mut self, from: PathBuf, to: PathBuf, home: &Path) -> Answer<()> {
-        if from.exists() {
-            rename_soon(&from, &to).map_err(|e| in_use(home, &e))?;
-            self.moved.push((from, to));
-        }
-        Ok(())
-    }
-
-    /// Everything is as it was before.
-    fn run(self, home: &Path) {
-        if let Some(old) = self.config {
-            let _ = Config::change(home, |config| *config = old);
-        }
-        if let Some(old) = self.status {
-            let _ = Status::change(home, |status| *status = old);
-        }
-        if let (Some(name), Ok(keychain)) = (self.secret, keychain::open(home)) {
-            let _ = keychain.delete(&name);
-        }
-        for (from, to) in self.moved.iter().rev() {
-            let _ = rename_soon(to, from);
-        }
-    }
-}
-
-/// Another program does not let go of a file of the old brain.
-fn in_use(home: &Path, error: &io::Error) -> ApiError {
-    ApiError::file(home, error).hint(
-        "Close the AI agents that are running, because they may still use the old brain. Then try \
-         again.",
-    )
-}
-
 /// The name of this computer in its system settings.
 fn computer_name(os: Os) -> String {
     let name = match os {
@@ -411,7 +363,9 @@ impl Inner {
 
     /// Only one program at a time may set up a brain.
     fn hold_setup(&self, wait: Duration) -> Answer<Lock> {
-        Ok(lock(&self.places.home.join("setup.lock"), wait)?)
+        let lock = lock(&self.places.home.join("setup.lock"), wait)?;
+        self.settle_move(wait)?;
+        Ok(lock)
     }
 
     /// A room for a new brain, if one may be set up here.
@@ -428,9 +382,13 @@ impl Inner {
         Ok(room)
     }
 
+    fn room_path(&self) -> PathBuf {
+        self.places.home.join("setting-up")
+    }
+
     fn room_as_it_is(&self, lock: Lock) -> Room {
         Room {
-            path: self.places.home.join("setting-up"),
+            path: self.room_path(),
             home: self.places.home.clone(),
             _lock: lock,
         }
@@ -439,78 +397,102 @@ impl Inner {
     /// Remove what is left of a set-up that never came to its end, for example because of a power
     /// cut.
     pub(crate) fn clear_room(&self) {
-        if self.places.home.join("setting-up").exists()
+        if self.room_path().exists()
             && let Ok(lock) = self.hold_setup(Duration::ZERO)
         {
             drop(self.room_as_it_is(lock));
         }
     }
 
+    /// Bring a move to its end that never came to it, or take it back.
+    fn settle_move(&self, wait: Duration) -> Answer<()> {
+        let home = &self.places.home;
+        let Some(moving) = Move::find(home, &self.room_path())? else {
+            return Ok(());
+        };
+        if moving.is_done()? {
+            self.finish_move(&moving)?;
+        } else {
+            let _still = hold_still(home, None, wait)?;
+            moving.take_back()?;
+        }
+        self.signal.changed();
+        Ok(())
+    }
+
+    /// The same when Mytopus starts. If it does not work now, the next one who wants to set up a
+    /// brain tries again.
+    pub(crate) fn end_a_move(&self) {
+        if Move::is_noted(&self.places.home) {
+            let _ = self.hold_setup(Duration::ZERO);
+        }
+    }
+
+    fn finish_move(&self, moving: &Move) -> Answer<()> {
+        if !moving.goes_on() {
+            // The files of the agents still say what the old brain knew.
+            self.disconnect_left_over()?;
+        }
+        moving.finish()
+    }
+
     /// The new brain gets its place and its settings, and the old one is put aside. If any part of
     /// this does not work, everything is as it was, and the new brain is still in its room.
     ///
-    /// `may_go` is asked right before the last step. Returns whether the brain has moved in.
-    fn move_in(&self, room: &Room, begin: &Begin, may_go: impl FnOnce() -> bool) -> Answer<bool> {
+    /// `held` is the lock of the old brain, if somebody has it already. `may_go` is asked right
+    /// before the last step. Returns whether the brain has moved in.
+    fn move_in(
+        &self,
+        room: &Room,
+        begin: &Begin,
+        held: Option<Lock>,
+        may_go: impl FnOnce() -> bool,
+    ) -> Answer<bool> {
         let home = &self.places.home;
+        // Maybe this is not the first try, and the last one could not be taken back.
+        self.settle_move(MOVE_WAIT)?;
+        // First, because whoever has it can wait for the other two.
         let mut access = hold(&self.brain);
+        let still = hold_still(home, held, MOVE_WAIT)?;
         // What is in a brain that can't be read is maybe only left in the readable folder.
         let is_kept = begin.goes_on || access.open().is_ok();
         access.close();
-        let _folder = match &begin.replaces {
-            Some(vault) if is_kept => Some(folder::hand_over(home, vault)?),
-            _ => None,
-        };
-        let aside = home.join(format!("old-{}", now_ms()));
-        let mut undo = Undo::default();
-        let result = self.try_to_move_in(&room.path, begin, &aside, may_go, &mut undo);
+        let mut moving = Move::begin(home, &room.path, begin.goes_on)?;
+        let result = self.try_to_move_in(&mut moving, begin, is_kept, may_go);
         if !matches!(result, Ok(true)) {
-            undo.run(home);
-            let _ = fs::remove_file(aside.join(NOTES));
-            let _ = fs::remove_dir(&aside);
+            // If this does not work either, the note stays, and it is tried again.
+            let _ = moving.take_back();
             return result;
         }
-        // Nobody knows any more what this password is for.
-        let old = undo.config.and_then(|config| config.place_secret);
-        if let (Some(name), Ok(keychain)) = (old, keychain::open(home)) {
-            let _ = keychain.delete(&name);
-        }
+        drop(access);
+        drop(still);
+        let _ = self.finish_move(&moving);
         self.signal.changed();
         result
     }
 
     fn try_to_move_in(
         &self,
-        room: &Path,
+        moving: &mut Move,
         begin: &Begin,
-        aside: &Path,
+        is_kept: bool,
         may_go: impl FnOnce() -> bool,
-        undo: &mut Undo,
     ) -> Answer<bool> {
         let home = &self.places.home;
-        if PARTS.iter().any(|name| home.join(name).exists()) {
-            let notes = home.join(NOTES);
-            let copy = || match notes.exists() {
-                true => fs::copy(&notes, aside.join(NOTES)).map(|_| ()),
-                false => Ok(()),
-            };
-            let made = files::private_dir(aside).and_then(|()| copy());
-            made.map_err(|e| in_use(home, &e))?;
-        }
-        // The key and the changes of different brains are never there together, and only the
-        // changes make the brain exist. So they come last.
-        for name in PARTS {
-            undo.rename(home.join(name), aside.join(name), home)?;
-        }
-        undo.rename(room.join("device.json"), home.join("device.json"), home)?;
-        undo.secret = self.keep_secret(begin.secret.clone())?;
-        let place_secret = undo.secret.clone();
-        let old = Config::change(home, |config| {
-            let old = config.clone();
+        let _folder = match &begin.replaces {
+            Some(vault) if is_kept => Some(folder::hand_over(home, vault)?),
+            _ => None,
+        };
+        moving.put_old_aside()?;
+        moving.bring_key()?;
+        moving.secret = self.keep_secret(begin.secret.clone())?;
+        let place_secret = moving.secret.clone();
+        Config::change(home, |config| {
             if !begin.goes_on {
                 // How the app looks stays as it is.
                 *config = Config {
-                    theme: old.theme,
-                    language: old.language.clone(),
+                    theme: config.theme,
+                    language: config.language.clone(),
                     ..Config::default()
                 };
             }
@@ -518,14 +500,12 @@ impl Inner {
             config.place_secret = place_secret;
             config.kit_saved = begin.kit_saved;
             config.known_keys = begin.known_keys.clone();
-            old
         })?;
-        undo.config = Some(old);
-        undo.status = Some(Status::change(home, std::mem::take)?);
+        Status::change(home, |status| *status = Status::default())?;
         if !may_go() {
             return Ok(false);
         }
-        undo.rename(room.join("vault"), home.join("vault"), home)?;
+        moving.bring_vault()?;
         Ok(true)
     }
 
@@ -566,8 +546,7 @@ impl Inner {
             replaces: request.take_over.then(|| opened.store.vault().clone()),
         };
         drop(opened);
-        self.move_in(&room, &begin, || true)?;
-        drop(old);
+        self.move_in(&room, &begin, old, || true)?;
         let kit = Kit::of(&key, &setup::clean_computer_name(&request.computer_name));
         *hold(&self.kit) = Some(NewKit::first(key));
         Ok(NewKitAnswer { kit })
@@ -595,13 +574,15 @@ impl Inner {
         let me = store.me().clone();
         let membership = &store.state().membership;
         let mut since: BTreeMap<DeviceId, Option<i64>> = BTreeMap::new();
+        let mut not_theirs = BTreeSet::new();
         for reason in &membership.members[&me].out {
             since.insert(reason.by.by.clone(), None);
         }
         for (id, time) in without {
             let id = DeviceId::parse(id).filter(|id| membership.members.contains_key(id));
             let id = id.filter(|id| *id != me).ok_or_else(ApiError::not_found)?;
-            since.insert(id, Some(time.saturating_sub(1)));
+            since.insert(id.clone(), Some(time.saturating_sub(1)));
+            not_theirs.insert(id);
         }
         if !since.is_empty() {
             let end = |(id, until)| {
@@ -611,7 +592,7 @@ impl Inner {
             let ends = since.into_iter().map(end).collect();
             store.read_as(&me, ends);
         }
-        take_over(&old, new)?;
+        take_over(&old, new, &not_theirs)?;
         Ok(lock)
     }
 
@@ -677,6 +658,8 @@ impl Inner {
         let mut slot = hold(&self.recovering);
         let open = slot.as_mut().ok_or_else(not_open)?;
         let answers = open.answers(request.computer_name, &request.remove, &request.back)?;
+        // Also the key in the room has to be the right one, if this is not the first try.
+        self.settle_move(MOVE_WAIT)?;
         // Maybe the brain that is here works again.
         self.may_set_up(open.put_aside)?;
         let keychain = keychain::open(&self.places.home)?;
@@ -703,7 +686,7 @@ impl Inner {
             goes_on: false,
             replaces: Some(store.vault().clone()),
         };
-        self.move_in(&open.room, &begin, || true)?;
+        self.move_in(&open.room, &begin, None, || true)?;
         *slot = None;
         Ok(())
     }
@@ -848,7 +831,7 @@ impl Inner {
         let Some(room) = &join.arrived else {
             return Ok(());
         };
-        let result = self.move_in(room, &join.begin, || talk.begin_to_move());
+        let result = self.move_in(room, &join.begin, None, || talk.begin_to_move());
         let mut now = hold(&talk.now);
         now.is_moving_in = false;
         if result? {
@@ -878,20 +861,6 @@ fn not_open() -> ApiError {
 fn not_joining() -> ApiError {
     ApiError::new(Code::NotReady, "This computer is not joining a brain.")
         .hint("Enter the code from your other computer again.")
-}
-
-/// Rename something that another program may be reading just now.
-fn rename_soon(from: &Path, to: &Path) -> io::Result<()> {
-    let mut tries = 0;
-    loop {
-        match fs::rename(from, to) {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries < 20 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            other => return other,
-        }
-    }
 }
 
 /// Open a place that should have a brain in it.

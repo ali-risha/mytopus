@@ -158,6 +158,7 @@ impl From<StoreError> for ApiError {
             StoreError::TooLarge => Self::new(Code::TooLarge, message),
             StoreError::TooMuch => Self::new(Code::TooLarge, message).hint(FULL),
             StoreError::ReadOnly => Self::new(Code::NotAllowed, message),
+            StoreError::Replaced => Self::new(Code::Busy, message).hint(TRY_AGAIN),
         }
     }
 }

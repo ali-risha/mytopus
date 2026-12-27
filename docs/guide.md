@@ -541,8 +541,14 @@ Whoever had both can always get back into your brain. So start a new one, which 
 2. On the computer that knows the most, go to **Computers**, open **Somebody else had a computer and my recovery kit**,
    and click **Start a new brain with everything in it**. If this computer is shut out, you find the same button behind
    **That was not me** and **Decide here**.
-3. If somebody else had one of the computers in the list, tick it and give the first day without it. What it saved from
-   that day on does not come along. Then click **Start the new brain**.
+3. If somebody else had one of the computers in the list, tick it. The same goes for a computer that you don't know.
+   Then choose what fits:
+   - **I know the day:** what the computer saved from that day on stays behind, and also all chats that it saved,
+     because nobody can tell from when they are.
+   - **I don't know, or nobody could have used it:** everything comes along. Look through what it saved lately.
+   - **I don't know this computer:** nothing that it saved comes along.
+
+   Then click **Start the new brain**.
 4. Save the new recovery kit. The old one does not open the new brain.
 5. Go to the **Settings**, click **Choose a place**, and choose a new one for the encrypted copy. The old copy stays
    where it is, so its folder can't be used. In a cloud drive, make a new empty folder first. Then choose it with
@@ -556,6 +562,9 @@ Whoever had both can always get back into your brain. So start a new one, which 
 Your memory with its older versions, your areas, chats, settings and connected agents come along. What only another
 computer knew, and had not sent yet, does not. It stays in the old files on that computer. So if you can, open Mytopus
 on your other computers for a few minutes before you begin with step 2.
+
+On each computer that moves to the new brain, Mytopus takes itself out of the agents, so that they don't go on with the
+old brain. Connect them again there.
 
 ## Take everything with you
 

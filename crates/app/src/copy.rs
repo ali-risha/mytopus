@@ -338,6 +338,7 @@ impl Inner {
         let home = &self.places.home;
         let result = self.remote(&brain.config).and_then(|remote| {
             let report = sync::sync(brain.store, brain.ring, &*remote)?;
+            brain.store.check_place()?;
             if !report.busy {
                 // Some of this is only ever said once, so nothing else may fail before.
                 let show = brain.show();
@@ -352,6 +353,8 @@ impl Inner {
             }
             Ok(report)
         });
+        // The status belongs to the brain that is here now.
+        brain.store.check_place()?;
         let report = match result {
             Ok(report) => report,
             Err(error) => {

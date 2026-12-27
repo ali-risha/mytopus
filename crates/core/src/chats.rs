@@ -126,6 +126,10 @@ struct Seal {
 #[derive(Serialize, Deserialize)]
 struct Head {
     n: u32,
+    /// Who signed the states before this one that its text comes from. Whoever signs a chat again
+    /// can't know whether that text is true.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hands: BTreeSet<DeviceId>,
     #[serde(flatten)]
     info: ChatInfo,
 }
@@ -180,6 +184,7 @@ struct Opened {
     by: DeviceId,
     key: KeyId,
     mark: String,
+    hands: BTreeSet<DeviceId>,
     info: ChatInfo,
     messages: Vec<Message>,
 }
@@ -410,6 +415,7 @@ impl<'a> Chats<'a> {
         self.store.check_writable()?;
         let path = self.store.dir().join("chats.lock");
         let _lock = lock(&path, Duration::from_secs(20))?;
+        self.store.check_place()?;
         let mut index = self.load()?;
         // Also after an error, the list must fit to the files that were already written.
         let result = work(&mut index);
@@ -649,7 +655,8 @@ impl<'a> Chats<'a> {
                 return Ok(false);
             }
         }
-        self.write(index, last.saturating_add(1), info, messages)?;
+        let hands = BTreeSet::new();
+        self.write(index, last.saturating_add(1), info, messages, hands)?;
         Ok(true)
     }
 
@@ -666,7 +673,7 @@ impl<'a> Chats<'a> {
                     opened.info.area = area.to_owned();
                     opened.info.moved = true;
                     let next = opened.n.saturating_add(1);
-                    self.write(index, next, opened.info, &opened.messages)?;
+                    self.write_again(index, next, opened)?;
                 }
             }
             Ok(())
@@ -690,13 +697,31 @@ impl<'a> Chats<'a> {
         Ok(found)
     }
 
-    /// Take over all chats of another brain on this computer. They get other ids and other keys.
-    pub(crate) fn take_over(&self, old: &Chats) -> Result<(), ChatError> {
-        let before = old.load()?;
+    /// Take over the chats of another brain on this computer, but not what a computer in
+    /// `not_theirs` has saved or signed, no matter who has signed it again since then. The same goes
+    /// for a computer that never belonged to the old brain as it is seen now. They get other ids and
+    /// other keys.
+    pub(crate) fn take_over(
+        &self,
+        old: &Chats,
+        not_theirs: &BTreeSet<DeviceId>,
+    ) -> Result<(), ChatError> {
+        let mut before = old.load()?;
         self.change(|index| {
-            for known in old.visible(&Who::Person, &before) {
-                // A damaged file can't be read in the old brain either.
-                let Some(opened) = old.open_file(&known.info.id, known.n) else {
+            let is_bad = |id: &DeviceId| not_theirs.contains(id) || old.signer(id).is_none();
+            for known in before.chats.values() {
+                if old.is_erased(&known.info.id) {
+                    continue;
+                }
+                let opened = old.open_file(&known.info.id, known.n);
+                let opened = opened.filter(|opened| {
+                    let is_theirs = not_theirs.contains(&opened.info.computer);
+                    !(is_theirs || is_bad(&opened.by) || opened.hands.iter().any(is_bad))
+                });
+                let Some(opened) = opened else {
+                    // If an agent on this computer still has it, it can come in again from there.
+                    let key = seen_key(&known.info.agent, &known.info.session);
+                    before.seen.remove(&key);
                     continue;
                 };
                 let mut info = opened.info;
@@ -704,12 +729,23 @@ impl<'a> Chats<'a> {
                 if info.computer == *old.store.me() {
                     info.computer = self.store.me().clone();
                 }
-                self.write(index, 1, info, &opened.messages)?;
+                self.write(index, 1, info, &opened.messages, BTreeSet::new())?;
             }
             index.seen = before.seen;
             index.agents = before.agents;
             Ok(())
         })
+    }
+
+    /// Sign and encrypt a chat that is here already once more. It is still known whose hands it
+    /// went through.
+    fn write_again(&self, index: &mut Index, n: u32, opened: Opened) -> Result<(), ChatError> {
+        let members = &self.store.state().membership.members;
+        let mut hands = opened.hands;
+        hands.insert(opened.by);
+        // Somebody could have written thousands of them.
+        hands.retain(|id| members.contains_key(id));
+        self.write(index, n, opened.info, &opened.messages, hands)
     }
 
     /// Sign, encrypt and store one chat, and remove its older file.
@@ -719,6 +755,7 @@ impl<'a> Chats<'a> {
         n: u32,
         info: ChatInfo,
         messages: &[Message],
+        hands: BTreeSet<DeviceId>,
     ) -> Result<(), ChatError> {
         // Between a removal and the next sync, there is no key yet that is safe to send something
         // with. Until then the newest one will do, because the chat is encrypted again before it is
@@ -728,7 +765,7 @@ impl<'a> Chats<'a> {
         let key = self.ring.current(membership).or_else(newest);
         let key = key.ok_or(ChatError::NoKey)?;
         let mark = mark_of(&info, messages);
-        let head = Head { n, info };
+        let head = Head { n, hands, info };
         let mut text = serde_json::to_string(&head).expect("a chat is valid JSON");
         for message in messages {
             text.push('\n');
@@ -808,6 +845,7 @@ impl<'a> Chats<'a> {
             by: seal.by,
             key: key.id().clone(),
             mark: mark_of(&head.info, &messages),
+            hands: head.hands,
             info: head.info,
             messages,
         })
@@ -915,7 +953,7 @@ impl<'a> Chats<'a> {
             .collect();
         for (id, n) in old {
             if let Some(opened) = self.open_file(&id, n) {
-                self.write(index, n.saturating_add(1), opened.info, &opened.messages)?;
+                self.write_again(index, n.saturating_add(1), opened)?;
             }
         }
         Ok(())
@@ -1078,7 +1116,7 @@ impl<'a> Chats<'a> {
                     && !is_ready(index, id, *n)
                     && let Some(opened) = self.open_file(id, *n)
                 {
-                    self.write(index, *n, opened.info, &opened.messages)?;
+                    self.write_again(index, *n, opened)?;
                 }
             }
             let part = part.into_iter();
@@ -1141,7 +1179,7 @@ impl<'a> Chats<'a> {
                         Some(_) => {
                             if let Some(own) = self.open_file(&id, n) {
                                 let next = n.saturating_add(1);
-                                self.write(index, next, own.info, &own.messages)?;
+                                self.write_again(index, next, own)?;
                             }
                         }
                     }

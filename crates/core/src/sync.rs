@@ -532,6 +532,7 @@ impl<'a> Run<'a> {
     }
 
     fn save_notes(&self) -> Result<(), SyncError> {
+        self.store.check_place()?;
         let data = serde_json::to_vec(&self.notes).expect("the notes are valid JSON");
         Ok(files::replace(&notes_file(self.store), &data)?)
     }
@@ -599,6 +600,7 @@ impl<'a> Run<'a> {
             };
             // Only keep what really is this key.
             if VaultKey::unwrap(self.store.key(), &data).is_ok_and(|key| *key.id() == id) {
+                self.store.check_place()?;
                 self.ring.store_wrapped(&id, &me, &data)?;
                 has_new = true;
                 continue;
@@ -892,6 +894,7 @@ impl<'a> Run<'a> {
         for (name, data, mut note) in read {
             note.waiting = waits(&note);
             if note.waiting {
+                self.store.check_place()?;
                 files::replace(&self.inbox(&name), &data)?;
             }
             self.notes.bad.remove(&name);
@@ -953,6 +956,7 @@ impl<'a> Run<'a> {
                 proof: key.proof(self.store.me()),
             };
             let own = self.store.key().public();
+            self.store.check_place()?;
             self.ring.add(key, &BTreeMap::from([(own.id(), &own)]))?;
             self.store.write(|w| w.add(announcement))?;
         }
@@ -1063,6 +1067,7 @@ impl<'a> Run<'a> {
                 Some(data) => data,
                 None => {
                     let data = key.wrap(holder)?;
+                    self.store.check_place()?;
                     self.ring.store_wrapped(key.id(), id, &data)?;
                     data
                 }

@@ -212,7 +212,7 @@ fn a_thief_who_fills_the_brain_gets_nothing_more() {
 
     // "Then only a new brain helps."
     let (mut new, _) = Computer::first("A");
-    take_over(&a.opened, &mut new.opened).unwrap();
+    take_over(&a.opened, &mut new.opened, &Default::default()).unwrap();
     assert!(!new.opened.store.is_full());
     assert_eq!(new.texts(), a.texts());
 }

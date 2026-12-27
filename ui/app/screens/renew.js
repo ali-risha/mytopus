@@ -5,11 +5,21 @@ import { call } from '../bridge.js';
 import { h, Part } from '../lib/dom.js';
 import { look } from '../lib/live.js';
 import { t } from '../lib/text.js';
-import { theirs } from '../lib/theirs.js';
-import { Answer, button, Field, foot, loading, stepHead, Tick, toFirstWrong, trouble, wholePage } from '../lib/ui.js';
+import { say, theirs } from '../lib/theirs.js';
+import { Answer, button, Field, foot, loading, newId, stepHead, Tick, toFirstWrong, trouble, wholePage } from '../lib/ui.js';
 import { shutOutBy, whenSeen } from './computers.js';
 import { KitSteps } from './kit.js';
 import { fromDay, isPossibleDay, lostBetween } from './remove.js';
+
+// What the person can say about a computer that somebody else had.
+const KNOWN = 'known';
+const UNKNOWN = 'unknown';
+const FOREIGN = 'foreign';
+const ANSWERS = [
+  [KNOWN, 'remove.when.known', 'renew.known.hint'],
+  [UNKNOWN, 'remove.when.unknown', 'renew.unknown.hint'],
+  [FOREIGN, 'remove.unknown', 'renew.foreign.hint'],
+];
 
 const list = (texts) => h('ul', { class: 'names' }, texts.map((text) => h('li', { key: text }, t(text))));
 
@@ -17,12 +27,13 @@ const list = (texts) => h('ul', { class: 'names' }, texts.map((text) => h('li', 
 export class NewBrain extends Part {
   step = 'about';
   hasBegun = false;
-  /** The computers that somebody else had, by their id: since which day, or nothing if the person does not know it. */
+  /** The computers that somebody else had, by their id: which answer fits, and the day. Null until the person chooses. */
   lost = new Map();
-  /** The computers whose day can't be right. */
-  wrong = new Set();
+  /** What is wrong with these answers, by the id of the computer. */
+  wrong = new Map();
   kit = null;
   problem = null;
+  group = newId();
   isWorking = false;
   computers = new Answer(this, () => call('computers.list'));
 
@@ -91,34 +102,63 @@ export class NewBrain extends Part {
 
   question(computer) {
     const { id, name, removed_by: by } = computer;
-    const isLost = this.lost.has(id);
+    const answer = this.lost.get(id);
     return h(Tick, {
       key: id,
       label: theirs(name),
-      checked: isLost,
+      checked: Boolean(answer),
       disabled: this.isWorking,
       onchange: () => {
-        if (isLost) this.lost.delete(id);
-        else this.lost.set(id, '');
+        if (answer) this.lost.delete(id);
+        else this.lost.set(id, { what: null, day: '' });
+        this.wrong.delete(id);
         this.update();
       },
       more: h(
         'div',
         { class: 'stack' },
         by ? h('p', { class: 'meta' }, h('span', null, shutOutBy(by))) : whenSeen(computer),
-        isLost &&
-          h(Field, {
-            ...lostBetween(computer),
-            label: t('renew.since'),
-            hint: t('renew.since.hint'),
-            value: this.lost.get(id),
-            wrong: this.wrong.has(id) && t('remove.when.wrong'),
-            oninput: (event) => {
-              this.lost.set(id, event.target.value);
-            },
-          }),
+        answer && this.since(computer, answer),
       ),
     });
+  }
+
+  since(computer, answer) {
+    const { id, name } = computer;
+    const wrong = this.wrong.get(id);
+    const day = h(Field, {
+      ...lostBetween(computer),
+      label: t('remove.when.day'),
+      value: answer.day,
+      disabled: this.isWorking,
+      wrong,
+      oninput: (event) => {
+        answer.day = event.target.value;
+      },
+    });
+    return h(
+      'fieldset',
+      { class: 'choices' },
+      h('legend', null, say('renew.since', { name })),
+      ANSWERS.map(([what, label, hint], index) =>
+        h(Tick, {
+          key: what,
+          type: 'radio',
+          name: `${this.group}-${id}`,
+          label: t(label),
+          hint: t(hint),
+          checked: answer.what === what,
+          disabled: this.isWorking,
+          wrong: answer.what === null && index === 0 && wrong,
+          onchange: () => {
+            answer.what = what;
+            this.wrong.delete(id);
+            this.update();
+          },
+          more: what === KNOWN && answer.what === KNOWN && day,
+        }),
+      ),
+    );
   }
 
   state() {
@@ -127,8 +167,12 @@ export class NewBrain extends Part {
   }
 
   take(own, others) {
-    const isWrong = (one) => this.lost.get(one.id) && !isPossibleDay(one, this.lost.get(one.id));
-    this.wrong = new Set(others.filter(isWrong).map(({ id }) => id));
+    const wrongWith = (one) => {
+      const answer = this.lost.get(one.id);
+      if (answer?.what === null) return t('recover.open');
+      return answer?.what === KNOWN && !isPossibleDay(one, answer.day) ? t('remove.when.wrong') : null;
+    };
+    this.wrong = new Map(others.map((one) => [one.id, wrongWith(one)]).filter(([, wrong]) => wrong));
     if (this.wrong.size === 0) return this.make(own);
     this.update();
     return toFirstWrong(this.node);
@@ -136,7 +180,8 @@ export class NewBrain extends Part {
 
   /** While it works, everything stays as it was, and also if it does not work in the end. */
   async make({ name }) {
-    const days = [...this.lost].map(([id, day]) => [id, fromDay(day)]).filter(([, since]) => since !== null);
+    const since = ({ what, day }) => (what === FOREIGN ? 0 : fromDay(day));
+    const days = [...this.lost].filter(([, { what }]) => what !== UNKNOWN).map(([id, answer]) => [id, since(answer)]);
     const without = days.length > 0 && { without: Object.fromEntries(days) };
     Object.assign(this, { isWorking: true, hasBegun: true, problem: null });
     this.update();

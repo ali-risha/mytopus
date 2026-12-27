@@ -100,6 +100,8 @@ export class Setup extends Part {
         return h(ComputerStep, {
           key: 'computer',
           look,
+          // From the page of a computer that was removed, the person comes here at once.
+          hasOld: Boolean(this.props.first),
           name: this.name ?? look.computer_name,
           back: () => this.goTo('start', { isBack: true }),
           next: (name) => this.goTo('copy', { name }),
@@ -226,7 +228,7 @@ class ComputerStep extends Part {
   name = this.props.name;
   wrong = null;
 
-  view({ look, back }) {
+  view({ look, back, hasOld }) {
     return h(
       'form',
       {
@@ -249,6 +251,7 @@ class ComputerStep extends Part {
           this.name = event.target.value;
         },
       }),
+      hasOld && note('info', t('setup.old')),
       look.keychain === 'file' && note('info', t('setup.no_keychain'), t('setup.no_keychain.hint')),
       foot(button(t('next'), null, { kind: 'main', type: 'submit' }), button(t('back'), back)),
     );

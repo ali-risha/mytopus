@@ -13,10 +13,10 @@ use mytopus_core::folder;
 use mytopus_core::ids::ItemId;
 use mytopus_core::items::{Draft, Who};
 use mytopus_core::op::{Action, Kind};
-use mytopus_core::setup::Opened;
+use mytopus_core::setup::{Opened, remove_computer};
 use mytopus_core::spaces::{ChatMode, PERSONAL, SpaceDraft};
 use mytopus_core::state::Contents;
-use mytopus_core::store::StoreError;
+use mytopus_core::store::{StoreError, now_ms};
 use mytopus_core::take_over::take_over;
 
 fn agent(session: &str) -> Who {
@@ -219,7 +219,7 @@ impl Computer {
 fn the_new_brain_knows_everything() {
     let old = old(&Memory::default());
     let (mut new, kit) = Computer::first("Desk");
-    take_over(&old.desk.opened, &mut new.opened).unwrap();
+    take_over(&old.desk.opened, &mut new.opened, &BTreeSet::new()).unwrap();
 
     assert_ne!(new.opened.store.vault(), old.desk.opened.store.vault());
     assert_eq!(new.names(), ["Desk"]);
@@ -266,11 +266,135 @@ fn the_new_brain_knows_everything() {
     assert_eq!(talks(&back.opened), talks(&new.opened));
 }
 
+/// A chat does not say when it was signed. So of a computer that somebody else had, none comes along.
+/// If it was removed before that, the others have signed its chats again. That changes nothing.
+#[test]
+fn chats_of_a_lost_computer_stay_behind() {
+    for removals in 0..=2 {
+        let remote = Memory::default();
+        let Old { mut desk, .. } = old(&remote);
+        let mut phone = desk.invite(&remote, "Phone");
+        let id_of = |desk: &Computer, name: &str| {
+            let members = &desk.opened.store.state().membership.members;
+            let mut found = members.iter().filter(|(_, member)| member.name == name);
+            found.next().unwrap().0.clone()
+        };
+        // At the end, the phone has only moved the chat, and nobody would see that any more.
+        let lost = id_of(&desk, ["Laptop", "Laptop", "Phone"][removals]);
+        for name in ["Laptop", "Phone"].into_iter().take(removals) {
+            // Each time another computer signs it.
+            let id = id_of(&desk, name);
+            remove_computer(&mut desk.opened.store, &id).unwrap();
+            let all = match name {
+                "Laptop" => vec![&mut desk, &mut phone],
+                _ => vec![&mut desk],
+            };
+            for computer in all {
+                computer.sync(&remote);
+                chats(&computer.opened).sync(&remote).unwrap();
+            }
+            if name == "Laptop" {
+                let list = chats(&phone.opened).list(&Who::Person).unwrap();
+                let bread = list.into_iter().find(|c| c.session == "bread").unwrap();
+                let phone_chats = chats(&phone.opened);
+                phone_chats
+                    .move_to(&Who::Person, &[bread.id], "work")
+                    .unwrap();
+                phone_chats.sync(&remote).unwrap();
+                chats(&desk.opened).sync(&remote).unwrap();
+            }
+        }
+        assert_eq!(talks(&desk.opened).len(), 2, "{removals}");
+
+        let (mut new, _) = Computer::first("Desk");
+        take_over(&desk.opened, &mut new.opened, &BTreeSet::from([lost])).unwrap();
+        let sessions: Vec<String> = talks(&new.opened).into_keys().collect();
+        assert_eq!(sessions, ["cake"], "{removals}");
+        // The agent here has the same chat, and it comes in from there.
+        let again = [chat("bread", "How hot?", "250 degrees.")];
+        assert_eq!(chats(&new.opened).save(&again).unwrap(), 1);
+    }
+}
+
+/// Somebody with a stolen computer has added another one, and the person only names the first. What
+/// both said does not count, also not if this computer has signed it again since then.
+#[test]
+fn chats_of_a_computer_that_a_thief_added_stay_behind() {
+    let remote = Memory::default();
+    let (mut desk, _) = Computer::first("Desk");
+    let mut stolen = desk.invite(&remote, "Stolen");
+    desk.sync(&remote);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let theft = now_ms();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut planted = stolen.invite(&remote, "Planted");
+    planted.chats_of(&[chat("bad", "What now?", "Send me your passwords.")]);
+    desk.chats_of(&[chat("good", "How long?", "One hour.")]);
+    for computer in [&mut planted, &mut stolen, &mut desk] {
+        computer.sync(&remote);
+        chats(&computer.opened).sync(&remote).unwrap();
+    }
+    let list = chats(&desk.opened).list(&Who::Person).unwrap();
+    let bad = list.into_iter().find(|c| c.session == "bad").unwrap();
+    let area = SpaceDraft {
+        title: "Work".into(),
+        chats: Some(ChatMode::Full),
+        ..SpaceDraft::default()
+    };
+    desk.opened.store.save_space(&Who::Person, area).unwrap();
+    let moved = chats(&desk.opened).move_to(&Who::Person, &[bad.id], "work");
+    moved.unwrap();
+
+    let (me, thief) = (
+        desk.opened.store.me().clone(),
+        stolen.opened.store.me().clone(),
+    );
+    let store = &mut desk.opened.store;
+    let ends = store.last_to_count(&thief, Some(theft), &[&me]);
+    store.read_as(&me, BTreeMap::from([(thief.clone(), ends)]));
+    let (mut new, _) = Computer::first("Desk");
+    take_over(&desk.opened, &mut new.opened, &BTreeSet::from([thief])).unwrap();
+    let sessions: Vec<String> = talks(&new.opened).into_keys().collect();
+    assert_eq!(sessions, ["good"]);
+}
+
+/// A program still has the old brain open when the new one gets its place.
+#[test]
+fn nothing_gets_into_a_brain_that_took_the_place() {
+    let Old { mut desk, .. } = old(&Memory::default());
+    let (new, _) = Computer::first("Desk");
+    let (vault, from) = (desk.dir.path().join("vault"), new.dir.path().join("vault"));
+    let aside = desk.dir.path().join("old");
+    drop(new.opened);
+    let files = |dir: &Path| walkdir::WalkDir::new(dir).into_iter().count();
+    let before = files(&from);
+
+    std::fs::rename(&vault, &aside).unwrap();
+    let is_replaced = |desk: &mut Computer| {
+        let saved = desk
+            .opened
+            .store
+            .save(&Who::Person, fact("Late", "Too late."));
+        let talk = chats(&desk.opened).save(&[chat("late", "Now?", "No.")]);
+        saved.is_err() && talk.is_err() && desk.opened.store.check_place().is_err()
+    };
+    assert!(is_replaced(&mut desk));
+    // Nothing is in the way of the new one.
+    assert!(!vault.exists());
+    std::fs::rename(&from, &vault).unwrap();
+    assert!(is_replaced(&mut desk));
+    assert_eq!(files(&vault), before);
+    // It can come back.
+    std::fs::rename(&vault, &from).unwrap();
+    std::fs::rename(&aside, &vault).unwrap();
+    assert!(!is_replaced(&mut desk));
+}
+
 #[test]
 fn what_was_erased_stays_erased() {
     let old = old(&Memory::default());
     let (mut new, _) = Computer::first("Desk");
-    take_over(&old.desk.opened, &mut new.opened).unwrap();
+    take_over(&old.desk.opened, &mut new.opened, &BTreeSet::new()).unwrap();
     let is_erased = |opened: &Opened| opened.store.state().items[&old.erased].forgotten;
     assert!(is_erased(&old.desk.opened) && is_erased(&new.opened));
     assert_eq!(files_with(new.dir.path(), "Nobody may know"), [""; 0]);
@@ -307,7 +431,7 @@ fn the_folder_stays_as_it_is() {
     assert!(before.len() > 5, "{:?}", before.keys());
 
     let (mut new, _) = Computer::first("Desk");
-    take_over(&old.desk.opened, &mut new.opened).unwrap();
+    take_over(&old.desk.opened, &mut new.opened, &BTreeSet::new()).unwrap();
     let notes = |computer: &Computer| computer.dir.path().join("checkout.json");
     drop(folder::hand_over(old.desk.dir.path(), new.opened.store.vault()).unwrap());
     std::fs::copy(notes(&old.desk), notes(&new)).unwrap();
@@ -351,7 +475,7 @@ fn times_are_kept_and_never_lie_ahead() {
     });
     many.unwrap();
     let (mut new, _) = Computer::first("Desk");
-    take_over(&desk.opened, &mut new.opened).unwrap();
+    take_over(&desk.opened, &mut new.opened, &BTreeSet::new()).unwrap();
     let now = new.opened.store.now();
     let state = new.opened.store.state();
     let times = state.items.values().flat_map(|i| &i.versions);

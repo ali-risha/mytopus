@@ -351,6 +351,8 @@ def test_a_thief_has_the_laptop(screens, tmp_path):
     desk.fold("Somebody else had a computer and my recovery kit").click()
     desk.click("Start a new brain with everything in it")
     desk.click("Next")
+    desk.tick("Laptop")
+    desk.tick("I don’t know this computer")
     desk.click("Start the new brain")
     desk.title("Your recovery kit")
     new_key = "".join(groups(desk, "Recovery key"))

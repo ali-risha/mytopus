@@ -369,9 +369,9 @@ The first line is `{"mytopus":1,"by":"<computer>","sig":"…"}`. Only trust a ch
 `by` belongs to the brain. When a computer is removed, another one signs its chats again.
 
 The second line describes the chat: `agent`, `title`, `area`, `folder`, `started`, `ended`,
-`computer`, and `only_summary` if just the first request and the last answer were kept. All further
-lines are messages with `role` (`user`, `assistant` or `tool`), `text`, and sometimes `at` and
-`tool`.
+`computer`, and `only_summary` if just the first request and the last answer were kept. `hands` are
+the computers that had signed the chat before. All further lines are messages with `role` (`user`,
+`assistant` or `tool`), `text`, and sometimes `at` and `tool`.
 
 ### Signatures
 

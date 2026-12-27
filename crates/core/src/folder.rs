@@ -437,12 +437,22 @@ fn wanted(views: &[View], notes: &BTreeMap<String, Note>) -> BTreeMap<String, Wa
 ///
 /// Nobody else works with the folder as long as the result lives.
 pub fn hand_over(home: &Path, next: &VaultId) -> Result<Lock, FolderError> {
-    let held = lock(&home.join("folder.lock"), Duration::from_secs(5))?;
+    // Whoever works with it can wait for the brain itself, so longer than that takes.
+    set_next(home, Some(next), Duration::from_secs(30))
+}
+
+/// The old brain stays after all.
+pub fn stay(home: &Path) -> Result<(), FolderError> {
+    set_next(home, None, Duration::from_secs(5)).map(drop)
+}
+
+fn set_next(home: &Path, next: Option<&VaultId>, wait: Duration) -> Result<Lock, FolderError> {
+    let held = lock(&home.join("folder.lock"), wait)?;
     let path = home.join(CHECKOUT);
     let data = files::read(&path, 1 << 30).map_err(at(&path))?;
     let checkout = data.and_then(|data| serde_json::from_slice::<Checkout>(&data).ok());
-    if let Some(mut checkout) = checkout {
-        checkout.next = Some(next.clone());
+    if let Some(mut checkout) = checkout.filter(|checkout| checkout.next.as_ref() != next) {
+        checkout.next = next.cloned();
         let text = serde_json::to_vec(&checkout).expect("the notes are valid JSON");
         files::replace(&path, &text).map_err(at(&path))?;
     }
