@@ -150,7 +150,9 @@ code,
   gap: var(--s5);
 }
 
-:focus-visible {
+:focus-visible,
+/* The little calendar in a field for a date gets the focus too, and the field keeps its frame then. */
+input[type='date']:focus-within {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--round-s);

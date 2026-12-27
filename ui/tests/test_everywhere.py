@@ -75,8 +75,11 @@ TO_THE_START = """() => {
 FOCUSED = """() => {
   const node = document.activeElement;
   if (!node || node === document.body || node === document.documentElement) return null;
-  const isAgain = node.dataset.visited === 'yes';
+  // In a field for a date, Tab goes from the day to the month, the year and the calendar.
+  const isStillThere = node.type === 'date' && node === window.lastVisited;
+  const isAgain = node.dataset.visited === 'yes' && !isStillThere;
   node.dataset.visited = 'yes';
+  window.lastVisited = node;
   const seen = node.matches('input[type=radio], input[type=checkbox]') ? node.closest('label') ?? node : node;
   const box = seen.getBoundingClientRect();
   const middle = [box.left + Math.min(box.width / 2, 40), box.top + Math.min(box.height / 2, 12)];

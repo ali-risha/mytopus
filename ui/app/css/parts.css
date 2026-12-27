@@ -214,6 +214,7 @@
 }
 
 .field input:focus-visible,
+.field input[type='date']:focus-within,
 .field select:focus-visible,
 .field textarea:focus-visible,
 .search-field input:focus-visible {
