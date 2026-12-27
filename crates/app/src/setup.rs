@@ -96,6 +96,22 @@ pub(crate) struct Recoverable {
     incomplete: bool,
 }
 
+/// A question about answers that the person has not sent yet.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoverLookRequest {
+    remove: Vec<String>,
+    #[serde(default)]
+    back: Vec<String>,
+}
+
+/// What would follow from the answers.
+#[derive(Debug, Serialize)]
+pub(crate) struct Loss {
+    /// So many changes would not count any more. Nothing if nobody can say that.
+    changes: Option<usize>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecoverRequest {
@@ -147,6 +163,27 @@ pub(crate) struct Recovering {
     contested: BTreeSet<DeviceId>,
     put_aside: bool,
     room: Room,
+}
+
+impl Recovering {
+    /// The answers of the person, if they are about computers that they have seen.
+    fn answers(&self, computer: String, gone: &[String], back: &[String]) -> Answer<Answers> {
+        let among = |ids: &[String], shown: &BTreeSet<DeviceId>| {
+            let ids: Option<BTreeSet<DeviceId>> =
+                ids.iter().map(|id| DeviceId::parse(id)).collect();
+            let ids = ids.filter(|ids| ids.is_subset(shown));
+            ids.ok_or_else(ApiError::not_found)
+        };
+        let gone = among(gone, self.recovery.computers())?;
+        let mut back = among(back, self.recovery.removed())?;
+        // The person was asked about these as well, and still has them.
+        back.extend(self.contested.difference(&gone).cloned());
+        Ok(Answers {
+            computer,
+            gone,
+            back,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -349,11 +386,10 @@ impl Inner {
     fn may_set_up(&self, put_aside: bool) -> Answer<()> {
         match hold(&self.brain).open() {
             Ok((opened, _)) if check_member(&opened.store).is_ok() => {
-                let status = Status::load(&self.places.home)?;
-                if status.is_copied || status.locked.is_overdue(status.copy_tried) {
-                    return Ok(());
+                match Status::load(&self.places.home)?.may_set_up_again() {
+                    true => Ok(()),
+                    false => Err(StoreError::Exists.into()),
                 }
-                Err(StoreError::Exists.into())
             }
             Ok(_) | Err(Closed::New) => Ok(()),
             Err(Closed::Locked(_) | Closed::Damaged(_)) if put_aside => Ok(()),
@@ -605,30 +641,23 @@ impl Inner {
         Ok(answer)
     }
 
+    /// What the person should know before they send these answers. Nothing changes.
+    pub(crate) fn setup_recover_look(&self, request: RecoverLookRequest) -> Answer<Loss> {
+        let slot = hold(&self.recovering);
+        let open = slot.as_ref().ok_or_else(not_open)?;
+        let answers = open.answers(String::new(), &request.remove, &request.back)?;
+        Ok(Loss {
+            changes: open.recovery.loss(&answers),
+        })
+    }
+
     /// The person has said which computers are lost. If this does not work, for example because
     /// the network fails, it can be asked for once more, also with other answers.
     pub(crate) fn setup_recover(&self, request: RecoverRequest) -> Answer<()> {
         needs_name(&request.computer_name)?;
         let mut slot = hold(&self.recovering);
-        let open = slot.as_mut().ok_or_else(|| {
-            ApiError::new(Code::NotReady, "No brain was opened with a recovery kit.")
-                .hint("Enter your recovery key again.")
-        })?;
-        let among = |ids: &[String], shown: &BTreeSet<DeviceId>| {
-            let ids: Option<BTreeSet<DeviceId>> =
-                ids.iter().map(|id| DeviceId::parse(id)).collect();
-            let ids = ids.filter(|ids| ids.is_subset(shown));
-            ids.ok_or_else(ApiError::not_found)
-        };
-        let gone = among(&request.remove, open.recovery.computers())?;
-        let mut back = among(&request.back, open.recovery.removed())?;
-        // The person was asked about these as well, and still has them.
-        back.extend(open.contested.difference(&gone).cloned());
-        let answers = Answers {
-            computer: request.computer_name,
-            gone,
-            back,
-        };
+        let open = slot.as_mut().ok_or_else(not_open)?;
+        let answers = open.answers(request.computer_name, &request.remove, &request.back)?;
         // Maybe the brain that is here works again.
         self.may_set_up(open.put_aside)?;
         let keychain = keychain::open(&self.places.home)?;
@@ -813,6 +842,11 @@ impl Inner {
 /// Everybody who can open this brain now, because the person knows about them.
 fn known_in(opened: &Opened) -> KnownKeys {
     KnownKeys::all_of(&opened.store.state().membership)
+}
+
+fn not_open() -> ApiError {
+    ApiError::new(Code::NotReady, "No brain was opened with a recovery kit.")
+        .hint("Enter your recovery key again.")
 }
 
 fn not_joining() -> ApiError {

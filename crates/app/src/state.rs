@@ -41,6 +41,9 @@ pub(crate) struct State {
     removed_by: Vec<Doer>,
     revision: u64,
     computer: Option<Computer>,
+    /// The brain can be used, but the person may set up this computer again: it exists twice, or it
+    /// can't read the newest changes any more.
+    again: bool,
     waiting: usize,
     kit_saved: bool,
     copy: CopyState,
@@ -462,6 +465,7 @@ impl Inner {
             removed_by: Vec::new(),
             revision: 0,
             computer: None,
+            again: false,
             waiting: 0,
             kit_saved: false,
             copy: CopyState {
@@ -485,6 +489,7 @@ impl Inner {
                     id: me.to_string(),
                     name: m.name.clone(),
                 });
+                state.again = status.may_set_up_again();
                 state.waiting = store.open_decisions();
                 state.kit_saved = config.kit_saved;
                 state.copy = CopyState {
@@ -576,6 +581,7 @@ impl Inner {
         if let Some((phase, problem)) = closed {
             state.phase = phase;
             state.computer = None;
+            state.again = false;
             state.notices = vec![from_problem(phase, "problem", &problem)];
         }
         let _ = write!(mark, "{}", state.phase);

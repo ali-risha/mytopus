@@ -56,6 +56,7 @@ The brain is encrypted anyway, but others in that network can read the password 
 | `setup.look` | `{}` | `{"computer_name", "brain_folder", "keychain": "system" or "file", "agents": [{"id", "name", "installed": bool}], "places": [{"label": "OneDrive", "place": Place, "has_brain": bool}]}` |
 | `setup.create` | `{"computer_name", "put_aside"?: bool, "take_over"?: bool, "without"?: {"id": time}}` | `{"kit": Kit}` |
 | `setup.recover_open` | `{"key", "place": Place, "secret"?, "put_aside"?: bool}` | `{"computers": [Computer], "removed": [Computer], "missing": ["Laptop"], "incomplete": bool}` |
+| `setup.recover_look` | `{"remove": ["id"], "back"?: ["id"]}` | `{"changes": number or null}` |
 | `setup.recover` | `{"computer_name", "remove": ["id"], "back"?: ["id"]}` | `{}` |
 | `setup.join_start` | `{"code", "place": Place, "secret"?, "computer_name", "put_aside"?: bool}` | `{}` |
 | `setup.join_status` | `{}` | `{"state": "waiting" or "asking" or "ready" or "refused" or "expired", "check": "123 456" or null}` |
@@ -68,6 +69,7 @@ The brain is encrypted anyway, but others in that network can read the password 
  "phase": "new" | "ready" | "removed" | "contested" | "locked" | "damaged" | "newer",
  "revision": 12,
  "computer": {"id", "name"} | null,
+ "again": bool,
  "removed_by": [Doer],
  "waiting": 3,
  "kit_saved": bool,
@@ -89,7 +91,8 @@ is not in `remove` is in again. What is missing of a computer that is shut out d
 
 `removed` are other computers that another one has removed. Most of them are probably just old, but a thief can have
 removed one of them. It is only in again if it is in `back`. Then nothing counts that the computer did which had removed it,
-from that moment on, so that can be much. If the answers don't fit together, because a computer that stays had removed one
+from that moment on, so that can be much. `setup.recover_look` says with the same answers how many changes that would be, or
+null if nobody can know it. It changes nothing. If the answers don't fit together, because a computer that stays had removed one
 that has to come back, the answer is the error `invalid`, and nothing has changed.
 
 After an error such as `offline` or `busy`, the request can be sent again, also with other answers. After two errors the
@@ -102,7 +105,8 @@ computer that was removed itself, so the person has to decide, `locked` its key 
 `damaged` the files of the brain on this computer can't be read any more, `newer` a newer Mytopus is needed. In the phases
 `removed` and `contested`, `removed_by` says who has done it: `Doer` is `{"id", "name": "Laptop" or null, "at": time}`, and
 without a name it was a recovery kit. In all other phases it is empty. `kit_saved` is false until `recovery.confirm` was
-successful once. A notice with `can_close` stays until `notices.close`. All others go away by themselves.
+successful once. `again` says that this computer may be set up again with `put_aside`, although its brain can be used: it
+probably exists twice, or was probably removed and can't read that. A notice with `can_close` stays until `notices.close`. All others go away by themselves.
 
 The start of the `id` of some notices says where the person can do something about it. The screens show a way to the list
 of computers for these:
@@ -131,7 +135,7 @@ either. This also comes only after half an hour. The computer can then be set up
 In the phases `locked` and `damaged` the person can set up this computer again: with the recovery kit, from another
 computer, or with a new brain. The set-up then needs `put_aside`, which says that the person knows about it. The old files
 stay in the data folder, but what had not reached the copy can't be read any more. While the set-up is not complete, and if
-it fails, everything stays as it was. `put_aside` never replaces a brain that works.
+it fails, everything stays as it was. `put_aside` never replaces a brain that works, unless `again` is true.
 
 `setup.create` with `take_over` makes a **new brain that knows everything** this computer knows: all entries with their
 older versions, what waits for the person, the areas and the chats. The settings and the connected agents stay as well.
@@ -278,7 +282,8 @@ The test of a kit has four results. `works` is false if it is not the kit of thi
 could bring the memory back: `works` it has just opened the copy, `off` there is no copy, so the kit alone brings nothing
 back if this computer is lost, and `failed` the copy could not be opened with it. Only then `problem` says why. If the kit
 is not the one that this computer knows, and the copy can't be reached or its newest changes can't be read, the answer is
-that error and not `works: false`. The kit could be a newer one.
+that error and not `works: false`. The kit could be a newer one. If this computer misses keys that the kit can open, it
+takes them on the way.
 
 `Computer` is `{"id", "name", "this": bool, "added": time, "added_by": Doer or null, "last_seen": time or null, "removed":
 bool, "removed_by": Doer or null, "contested": bool}`. `added_by` is null for the computer that began the brain. `removed`

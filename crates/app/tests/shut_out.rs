@@ -356,6 +356,35 @@ fn the_kit_gives_no_keys_to_a_computer_that_stays_out() {
     assert_eq!((phase(desk), keys()), (json!("removed"), before));
 }
 
+/// The desk was out for a while, so there is a key that it never got. Only the kit can give it to
+/// it, and the person tests their kit there.
+#[test]
+fn a_test_of_the_kit_brings_keys_that_are_missing() {
+    let three = three();
+    let Three {
+        desk,
+        laptop,
+        mini,
+        key,
+        ..
+    } = &three;
+    remove(laptop, "Desk");
+    laptop.save("fact", "Milk", "Oat milk.");
+    talk(&[laptop, mini]);
+    let back = json!({"id": mini.id_of("Laptop"), "back": [mini.id_of("Desk")]});
+    mini.ask("computers.remove", back);
+    desk.app.work_once();
+    assert_eq!(phase(desk), "ready");
+
+    let keys = || inside(desk).ring.keys().count();
+    let before = keys();
+    assert!(fits(desk, key));
+    assert!(keys() > before);
+    let after = keys();
+    assert!(fits(desk, key));
+    assert_eq!(keys(), after);
+}
+
 /// The kit opens the copy on a new computer. Returns the names of the computers about which the
 /// person is asked, and of the others that could be in again.
 fn open(on: &Computer, three: &Three) -> [Vec<String>; 2] {
@@ -432,7 +461,11 @@ fn a_recovery_brings_back_what_a_thief_removed() {
         assert_eq!(new.fail("setup.recover", wrong).code, Code::NotFound);
 
         let back: &[&str] = if is_back { &["Desk"] } else { &[] };
-        new.ask("setup.recover", answers(&three, &["Laptop"], back));
+        let answers = answers(&three, &["Laptop"], back);
+        let look = json!({"remove": answers["remove"], "back": answers["back"]});
+        let loss = json!({"changes": usize::from(is_back)});
+        assert_eq!(new.ask("setup.recover_look", look), loss);
+        new.ask("setup.recover", answers);
         talk(&[&new, desk, mini, laptop]);
         assert_eq!(phase(laptop), "removed");
         assert_eq!(new.notices(), Vec::<String>::new());
@@ -804,6 +837,7 @@ fn a_computer_that_can_not_hear_of_its_removal_says_so() {
     );
     assert_eq!(laptop.titles(), ["Journey", "Tea"]);
     assert!(!says_so(laptop), "a cloud drive could still be copying");
+    assert_eq!(laptop.state()["again"], false);
     assert_eq!(last_copy(), before);
     let again = json!({"key": kit, "place": place});
     let refused = laptop.fail("setup.recover_open", again.clone());
@@ -835,6 +869,7 @@ fn a_computer_that_can_not_hear_of_its_removal_says_so() {
     an_hour_later(laptop, "locked");
     laptop.app.work_once();
     assert!(says_so(laptop));
+    assert_eq!(laptop.state()["again"], true);
     assert_eq!(last_copy(), before);
     laptop.ask("setup.recover_open", again);
     laptop.ask("notices.close", json!({"id": "no-key"}));

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use mytopus_core::keys::SecretKey;
-use mytopus_core::setup::{kit_fits, kit_opens, replace_kit};
+use mytopus_core::setup::{keep_keys_of, kit_fits, kit_opens, replace_kit};
 use mytopus_core::store::now_ms;
 use qrcode::{Color, EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use crate::brain::check_member;
 use crate::config::Config;
 use crate::copy::Told;
 use crate::error::{Answer, ApiError, Code};
-use crate::{Inner, hold};
+use crate::{Brain, Inner, hold};
 
 const START: &str = "AGE-SECRET-KEY-PQ-1";
 /// Letters after the start.
@@ -256,11 +256,27 @@ impl Inner {
         Ok(told)
     }
 
+    /// This computer never got some keys, for example because it was out for a while. The kit can
+    /// open them. Returns whether there are more keys now.
+    fn keep_keys_of(&self, brain: &mut Brain, kit: &SecretKey) -> bool {
+        let before = brain.ring.keys().count();
+        if kit_fits(brain.store, kit)
+            && let Ok(remote) = self.remote(&brain.config)
+        {
+            // If this does not work, then it is as before.
+            let _ = keep_keys_of(kit, brain.store, brain.ring, &*remote);
+        }
+        brain.ring.keys().count() > before
+    }
+
     pub(crate) fn recovery_test(&self, request: TestRequest) -> Answer<TestAnswer> {
         let key = read_key(&request.key)?;
         let (works, config, vault, newest, reached) = self.own_brain(|brain| {
             // Perhaps this kit was made on another computer, or it was replaced there.
-            let reached = self.catch_up(brain).and_then(|()| self.check_locked());
+            let mut reached = self.catch_up(brain).and_then(|()| self.check_locked());
+            if reached.is_err() && self.keep_keys_of(brain, &key) {
+                reached = self.catch_up(brain).and_then(|()| self.check_locked());
+            }
             brain.store.refresh()?;
             let store = &*brain.store;
             let newest = brain.ring.current(&store.state().membership);

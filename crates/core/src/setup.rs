@@ -21,6 +21,7 @@ use crate::names::is_invisible;
 use crate::op::{Action, FORMAT, Heads, SignedGenesis, recovery_proof};
 use crate::remote::Remote;
 use crate::ring::{Ring, RingError, parse_wrapped_name};
+use crate::state::Entry;
 use crate::store::{Store, StoreError, now_ms};
 use crate::sync::{
     Place, Report, SyncError, has_keys, look, pull, read_brain, sync_quietly, wrapped_for,
@@ -481,6 +482,17 @@ impl Recovery {
         }
         let plan = self.shown.plan(self.store()?, &self.kit, answers);
         Some(plan.membership)
+    }
+
+    /// How many changes to the memory would not count any more after these answers. Nothing if
+    /// there is no [`Self::preview`].
+    pub fn loss(&self, answers: &Answers) -> Option<usize> {
+        let after = self.preview(answers)?;
+        let is_lost = |entry: &&Entry| {
+            let is_change = !entry.op.action.is_membership();
+            is_change && self.shown.membership.counts(&entry.id) && !after.counts(&entry.id)
+        };
+        Some(self.store()?.entries().filter(is_lost).count())
     }
 
     /// Computers whose changes had not arrived completely. What is missing of a computer that is

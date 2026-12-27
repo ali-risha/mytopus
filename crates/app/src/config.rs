@@ -206,6 +206,14 @@ pub struct Status {
     pub(crate) broken: BTreeSet<Part>,
 }
 
+impl Status {
+    /// Whether the person may set up this computer again although its brain can be used: there is a
+    /// copy of it somewhere, or most likely it was removed and can't read that.
+    pub fn may_set_up_again(&self) -> bool {
+        self.is_copied || self.locked.is_overdue(self.copy_tried)
+    }
+}
+
 /// Something that this computer needs and can't find. Mostly it is only on its way, because a cloud
 /// drive copies the files in any order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -302,6 +302,7 @@ impl Inner {
             "setup.look" => ask(params, |Empty {}| self.setup_look()),
             "setup.create" => ask(params, |p| self.setup_create(p)),
             "setup.recover_open" => ask(params, |p| self.setup_recover_open(p)),
+            "setup.recover_look" => ask(params, |p| self.setup_recover_look(p)),
             "setup.recover" => done(params, |p| self.setup_recover(p)),
             "setup.join_start" => done(params, |p| self.setup_join_start(p)),
             "setup.join_status" => ask(params, |Empty {}| self.setup_join_status()),
