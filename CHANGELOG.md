@@ -3,7 +3,7 @@
 The newest version is at the top. Mytopus uses [semantic versioning](https://semver.org): as long as the first number is
 0, anything can still change. What an older version wrote can always be read.
 
-## 0.1.0
+## 0.1.0 (28 December 2026)
 
 First public release. Tested with more than 1,200 automated tests, and hands-on with Claude Code and Antigravity in the
 terminal on Linux. There has been no independent security audit yet.
