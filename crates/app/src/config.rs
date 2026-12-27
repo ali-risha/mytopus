@@ -201,6 +201,8 @@ pub struct Config {
     pub known_keys: Option<KnownKeys>,
     /// The file was damaged, and the settings started again from the beginning.
     pub was_reset: bool,
+    /// Things that say the same, and that the person wants to keep all the same.
+    pub kept_doubles: BTreeSet<String>,
 }
 
 impl Default for Config {
@@ -220,6 +222,7 @@ impl Default for Config {
             kit_saved: false,
             known_keys: None,
             was_reset: false,
+            kept_doubles: BTreeSet::new(),
         }
     }
 }

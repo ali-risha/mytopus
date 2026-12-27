@@ -73,10 +73,10 @@ export class Home extends Screen {
     );
   }
 
-  waitingBox({ items, choices }) {
-    const count = items.length + choices.length;
+  waitingBox({ items, choices, doubles }) {
+    const all = [...choices.map((one) => ({ ...one, sort: 'two' })), ...items, ...doubles.map((one) => ({ ...one, sort: 'double' }))];
+    const count = all.length;
     if (count === 0) return null;
-    const all = [...choices.map((one) => ({ ...one, two: true })), ...items];
     return h(
       'section',
       { class: 'waiting-box' },
@@ -89,7 +89,7 @@ export class Home extends Screen {
             'li',
             { key: one.version ?? one.id },
             h('a', { href: linkTo('waiting', one.id) }, theirs(one.title || t('no_title'))),
-            h('p', { class: 'meta' }, one.two ? h('span', { class: 'kind' }, icon('versions'), t('waiting.two')) : kindTag(one.kind), !one.two && h('span', null, whoSaved(one.by))),
+            h('p', { class: 'meta' }, one.sort ? h('span', { class: 'kind' }, icon('versions'), t(one.sort === 'two' ? 'waiting.two' : 'waiting.double')) : kindTag(one.kind), !one.sort && h('span', null, whoSaved(one.by))),
           ),
         ),
       ),

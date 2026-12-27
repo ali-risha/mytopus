@@ -1,11 +1,9 @@
 # What each agent can do with Mytopus
 
-Agents are built differently, so not every one can use everything. Here is who gets what.
-
-> [!NOTE]
-> So far, all of this was only tested with made-up files that follow the documentation of each agent, and not with the
-> agents themselves. Does something not work with yours? Please [tell us](../../../issues/new/choose). That helps
-> everybody.
+What works depends on what each agent supports. Mytopus was used hands-on with
+[Claude Code and Antigravity](#what-we-tried-with-real-agents). The other agents are supported based on their official
+documentation and tested with sample files. [Tell us how it goes with
+yours](../../../issues/new?template=0-tried-it.yml).
 
 ## What the columns mean
 
@@ -23,7 +21,7 @@ Agents are built differently, so not every one can use everything. Here is who g
 | Claude Code | yes | yes | yes | yes | yes | yes |
 | Claude app for the desktop | no ¹ | yes | no ¹ | no | no | no |
 | Codex | yes | yes | yes | yes ² | yes | yes |
-| Grok Build, the app (called Cursor until November 2026) | with the note ¹ | yes | yes | yes | no | yes |
+| Grok Build (previously Cursor), the app | with the note ¹ | yes | yes | yes | no | yes |
 | Grok Build in the terminal | yes | yes | yes | no | yes ⁵ | no |
 | GitHub Copilot in the terminal | yes | yes | yes | yes | no | yes |
 | Antigravity | yes | yes | yes | yes | no | yes |
@@ -41,6 +39,21 @@ with.<br>
 its settings. If it also reads the folder `.agents` in your personal folder, it can get your rules, facts and skills
 too. If it has a folder of its own, Mytopus can [also bring in what is there](guide.md#an-agent-that-is-not-in-the-list).<br>
 ⁵ If you have switched on its memory.
+
+## What we tried with real agents
+
+In December 2026, Mytopus was used hands-on with Claude Code 2.1.358 and Antigravity 1.6.4, both in the terminal on one computer
+with Linux (Debian 12), and with made-up notes about a bakery. This worked:
+
+- What Claude Code learned was there for Antigravity a few seconds later.
+- Both looked things up in the shared memory and answered with them.
+- Claude Code proposed to change a rule. After our OK, both had the new text, and so did the file of Antigravity that the
+  rule first came from.
+- Skills from Claude Code arrived at Antigravity after our OK.
+- With **Use Mytopus without asking**, Antigravity used Mytopus without a question.
+
+Not tried by hand yet: Windows and Mac, the desktop apps of these agents, the other agents, and several computers at
+once. [Reports are welcome](../../../issues/new?template=0-tried-it.yml).
 
 ## Using Mytopus without asking
 

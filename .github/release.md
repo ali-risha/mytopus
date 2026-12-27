@@ -1,7 +1,8 @@
 One memory for all your AI agents: tell one of them something once, and the next one can pick it up from there.
 
-> [!IMPORTANT]
-> Mytopus is brand new. Nobody from outside has checked its security yet, and connecting agents was only tested with made-up files. Please don't put anything in it yet that you couldn't replace.
+**Early release.** Tested with more than 1,200 automated tests, and hands-on with Claude Code and Antigravity in the terminal on Linux. The other agents are supported based on their official documentation. There has been no independent security audit yet, so keep your own copy of anything important.
+
+**Tried it?** [Tell us how it went](https://github.com/ali-risha/mytopus/issues/new?template=0-tried-it.yml). It takes two minutes.
 
 ## Which file do I need?
 
@@ -16,15 +17,13 @@ One memory for all your AI agents: tell one of them something once, and the next
 
 Do you have Mytopus already? Install the new version over it. Your memory stays as it is.
 
-## Your computer will warn you
+## Warning on the first start
 
-Mytopus is not signed yet, so your computer does not know who made it.
+That's expected: Mytopus doesn't have a paid signing certificate yet. Only continue if you downloaded the file from this page.
 
-- **Windows** says that it protected your PC. Click **More info**, then **Run anyway**. If there is no such button, a protection called *Smart App Control* is on, which allows nothing that is not signed. Please leave it on, and wait for a signed version of Mytopus.
-- **A Mac** says that it can't check Mytopus. Close this message with **Done** (on older Macs **OK** or **Cancel**). Then open **System Settings**, go to **Privacy & Security**, scroll down, and click **Open Anyway** next to Mytopus. On macOS 12, these are called **System Preferences** and **Security & Privacy**.
-- **Linux** starts an AppImage only after you allow it: right-click the file, open **Properties**, and allow it to be run as a program.
-
-Only do this with a file from this page.
+- **Windows:** click **More info**, then **Run anyway**. If that button is missing, *Smart App Control* is on. Leave it on: Mytopus will work there once it is signed.
+- **macOS:** close the message, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. On macOS 12, it's **System Preferences > Security & Privacy**.
+- **Linux (AppImage):** right-click the file, open **Properties** and allow it to run as a program.
 
 ## What is new?
 

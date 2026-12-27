@@ -186,16 +186,22 @@ are not named stay as they are.
 
 | Method | Request | Answer |
 |---|---|---|
-| `waiting.list` | `{}` | `{"items": [Waiting], "choices": [Choice]}` |
+| `waiting.list` | `{}` | `{"items": [Waiting], "choices": [Choice], "doubles": [Double]}` |
 | `waiting.approve` | `{"id", "version", "text"?}` | `{}`. With `text`, the person's own wording is saved instead. |
 | `waiting.reject` | `{"id", "version"}` | `{}` |
 | `waiting.choose` | `{"id", "version"?, "text"?}` | `{}`, one of the two |
+| `waiting.keep` | `{"ids": [], "keep"?}` | `{}`. Deletes all of these except `keep`. Without `keep`, all of them stay, and the person is not asked again. |
 
 ```
 Waiting {"id", "version", "kind", "area", "title", "by": By, "at", "is_new": bool, "reasons": ["plain sentence"],
          "source": Source or null, "text", "diff": Diff}
 Choice  {"id", "kind", "area", "title", "versions": [{"version", "by": By, "at", "text", "diff": Diff}]}
+Double  {"id", "kind", "area", "title", "text", "items": [{"id", "title", "by": By, "at"}]}
 ```
+
+A `Double` is something that is in one area more than once with the same words, the oldest one first. `waiting.keep` needs
+the `ids` of all of them, and fails with `changed` if they don't say the same any more. The number `waiting` in `state`
+counts all three lists.
 
 A `Choice` is an item that was changed in two places at the same time in ways that don't fit together. The newest
 version comes last, and it is the one that is used until the person decides.

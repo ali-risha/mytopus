@@ -139,7 +139,7 @@ pub(crate) fn version_id(text: &str) -> Answer<OpId> {
     OpId::parse(text).ok_or_else(ApiError::not_found)
 }
 
-fn item_ids(texts: &[String]) -> Answer<Vec<ItemId>> {
+pub(crate) fn item_ids(texts: &[String]) -> Answer<Vec<ItemId>> {
     texts.iter().map(|text| item_id(text)).collect()
 }
 

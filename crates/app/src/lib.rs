@@ -12,6 +12,7 @@ mod chats;
 mod computers;
 mod config;
 mod copy;
+mod doubles;
 mod error;
 mod export;
 mod history;
@@ -325,6 +326,7 @@ impl Inner {
             "waiting.approve" => done(params, |p| self.waiting_approve(p)),
             "waiting.reject" => done(params, |p| self.waiting_reject(p)),
             "waiting.choose" => done(params, |p| self.waiting_choose(p)),
+            "waiting.keep" => done(params, |p| self.waiting_keep(p)),
 
             "activity.list" => ask(params, |p| self.activity_list(p)),
             "activity.undo" => done(params, |p| self.activity_undo(p)),

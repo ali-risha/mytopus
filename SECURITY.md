@@ -1,8 +1,7 @@
 # Security
 
-> [!WARNING]
-> **Nobody from outside has checked the security of Mytopus yet.** This is version 0.1.0. Please don't rely on it for
-> anything that you could not replace.
+> [!NOTE]
+> Version 0.1 has had no independent security audit yet. Keep your own copy of anything important.
 
 [docs/security.md](docs/security.md) says what Mytopus protects against, what it does not protect against, and how that
 works inside.

@@ -1,20 +1,17 @@
 # Help with Mytopus
 
-Good to have you here! Mytopus is young, so even small things make a big difference. You can help with or without
-programming, and there is no such thing as a silly question.
-
-Please [be kind](CODE_OF_CONDUCT.md) to each other.
+Thanks for your interest. You can help with or without programming. Please follow the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Without programming
 
-- **Try it with your agents, and tell us what happens.** So far, Mytopus was only tested with made-up files that follow
-  the documentation of each agent. If something does not work with the real one,
-  [that is what we want to know most](../../issues/new/choose).
-- **Tell us about your agent** if it is not in [the list](docs/which-agents.md). We only need its name and the
-  address of its documentation.
-- **Say what you don't understand.** If a text in the app or on these pages is hard to read, that is a mistake, too.
-- **Translate the app.** Nearly all texts of the screens are in one file. [This page](ui/README.md#add-a-language) says how to
-  add a language.
+- **Try it with your agents and [tell us how it went](../../issues/new?template=0-tried-it.yml).** This is the most useful
+  thing right now, also when everything worked. [What we tested so
+  far](docs/which-agents.md#what-we-tried-with-real-agents)
+- **Suggest an agent** that is not in [the list](docs/which-agents.md). Its name and a link to its documentation are
+  enough.
+- **Report unclear texts** in the app or on these pages.
+- **Translate the app.** Nearly all texts are in one file: [how to add a language](ui/README.md#add-a-language).
 
 Please never send us anything private: no memory of yours, no recovery kit, and no settings files of your agents,
 because there can be passwords in them.

@@ -100,8 +100,10 @@ file belongs to one brain on one computer. Without it, the person has to look at
 
 A thing is only tied to an item in the same area and from the same source (the person or the agent, the account, one
 certain plugin, a ready-made command, a project). If the item has moved, or this agent may not see it, a change waits
-for the person. Two computers can bring in the same before they hear of each other. Then it is there twice, and the
-person deletes one. Mytopus never deletes anything by itself, because the two can have changed since then.
+for the person. Two computers can bring in the same before they hear of each other. Then it is there twice. Mytopus
+flags what says the same in one area, and the person keeps one of them or all. It never deletes anything by itself, and
+it checks once more that the others say the same before they go. Files that a deleted one came from belong to the one
+that stays, so they still get what is new. An earlier text of something in the brain does not come in as a second one.
 
 The files of an agent are only brought up to date where the brain has exactly their content in a version that was used,
 or that the person said yes to with other words. If another proposal has taken the place of such a content, nobody has

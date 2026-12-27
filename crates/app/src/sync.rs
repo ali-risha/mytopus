@@ -179,6 +179,46 @@ impl Taken {
         Ok(())
     }
 
+    /// If one of two things that say the same is deleted, its files belong to the other one.
+    /// Otherwise they would never get a newer text again. Returns whether there were any.
+    fn follow_doubles(&mut self, store: &Store) -> bool {
+        let mut has_changed = false;
+        let mut views: Option<Vec<View>> = None;
+        for place in self.places.values_mut().filter(|place| !place.left) {
+            let (Some(id), Some(op)) = (&place.item, &place.version) else {
+                continue;
+            };
+            if !is_gone(store, id) {
+                continue;
+            }
+            let Some(item) = store.state().items.get(id) else {
+                continue;
+            };
+            let Some(said) = store.step(id, op).and_then(|step| step.after) else {
+                continue;
+            };
+            let views = views.get_or_insert_with(|| store.views(&Who::Person));
+            let mut others = views.iter().filter(|view| view.kind == item.kind);
+            let other = others.find_map(|view| {
+                let other = store.state().items.get(&view.id)?;
+                let mut versions = other.versions.iter().rev();
+                let version = versions.find(|version| {
+                    let step = store.step(&view.id, &version.op);
+                    is_decided(store, other, &version.op)
+                        && step
+                            .and_then(|step| step.after)
+                            .is_some_and(|body| says_exactly(item.kind, &said, &body))
+                })?;
+                Some((view.id.clone(), version.op.clone()))
+            });
+            if let Some((id, op)) = other {
+                (place.item, place.version) = (Some(id), Some(op));
+                has_changed = true;
+            }
+        }
+        has_changed
+    }
+
     /// Files of the person that say what an earlier version of this item says. They can be
     /// brought up to date, because nothing in them would get lost.
     pub fn settled(&self, store: &Store, view: &View) -> Files {
@@ -279,6 +319,19 @@ fn is_decided(store: &Store, item: &Item, op: &OpId) -> bool {
         let body = store.step(&item.id, &version.op).and_then(|s| s.after);
         is_used(version) && body.is_some_and(|body| body.by.how == How::Person)
     }) && item.versions.get(place).is_some_and(|v| !v.rejected)
+}
+
+/// Whether both are from the same place, for the same agents, and say exactly the same. Rules and
+/// facts can have different names then.
+fn says_exactly(kind: Kind, one: &Body, other: &Body) -> bool {
+    let has_name = !matches!(kind, Kind::Fact | Kind::Instruction);
+    one.space == other.space
+        && one.files == other.files
+        && one.fields == other.fields
+        && match has_name {
+            true => one.text == other.text && one.name == other.name,
+            false => one.text.trim() == other.text.trim(),
+        }
 }
 
 /// Whether everybody who may see the first area may see the second one, too.
@@ -585,8 +638,12 @@ impl Inner {
         // If the area for what an agent learns is gone, only the person can say where that goes.
         let count = taken.reviewed.len();
         taken.reviewed.retain(|_, area| spaces.contains_key(area));
-        if taken.reviewed.len() != count {
+        let has_followed = taken.follow_doubles(brain.store);
+        if has_followed || taken.reviewed.len() != count {
             taken.write(home)?;
+        }
+        if has_followed {
+            self.signal.changed();
         }
         let store = &*brain.store;
         let is_unwanted =

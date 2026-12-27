@@ -1,0 +1,59 @@
+name: I tried it with my agent
+description: Tell us how it went, good or bad. It takes about two minutes.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying Mytopus! Every report helps, also a short one. Write in any language you like.
+
+        ### ⚠️ Everybody on the internet can read this
+
+        Please don't paste anything private: nothing from your memory or your recovery kit, no pictures of them, no passwords or keys, no names.
+
+  - type: input
+    id: agent
+    attributes:
+      label: Which agent did you use?
+      description: If you know its version, add it.
+      placeholder: For example Codex in the terminal
+    validations:
+      required: true
+
+  - type: dropdown
+    id: system
+    attributes:
+      label: What kind of computer do you use?
+      options:
+        - Windows
+        - Mac
+        - Linux
+        - I don't know
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - Everything that I tried worked
+        - Some things worked
+        - It did not work
+    validations:
+      required: true
+
+  - type: textarea
+    id: more
+    attributes:
+      label: What worked, and what didn't?
+      description: One or two sentences are enough. Was something hard to understand? Tell us that, too.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: I read it once more, and there is nothing private in it.
+          required: true

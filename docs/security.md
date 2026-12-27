@@ -1,10 +1,8 @@
 # Security
 
-> [!WARNING]
-> **This is a first version (0.1.0), and nobody from outside has checked its security yet.** What you read here is what
-> we built and tested ourselves, and we can be wrong. Connecting agents and reading their files was only tested with
-> made-up samples, and not with the agents themselves. Please don't rely on Mytopus for anything that you could not
-> replace.
+> [!NOTE]
+> Version 0.1 has been [tested by us](which-agents.md#what-we-tried-with-real-agents), but there has been no independent
+> security audit yet. Keep your own copy of anything important.
 
 This page says what Mytopus protects your memory against, and what it does not protect against. The first part is for
 everybody. The second part, [In detail](#in-detail), is for people who know about security.

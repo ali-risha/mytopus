@@ -170,6 +170,14 @@ CHOICE = {
     "title": TEXT,
     "versions": [{"version": TEXT, "by": BY, "at": NUMBER, "text": TEXT, "diff": DIFF}],
 }
+DOUBLE = {
+    "id": TEXT,
+    "kind": KIND,
+    "area": TEXT,
+    "title": TEXT,
+    "text": TEXT,
+    "items": [{"id": TEXT, "title": TEXT, "by": BY, "at": NUMBER}],
+}
 GROUP = {
     "key": TEXT,
     "by": BY,
@@ -309,10 +317,11 @@ METHODS = {
     "items.restore": ({"ids": [TEXT]}, {}),
     "items.move": ({"ids": [TEXT], "area": TEXT}, {}),
     "items.erase": ({"id": TEXT}, {"still_seen": [{"agent_name": TEXT, "path": TEXT}]}),
-    "waiting.list": ({}, {"items": [WAITING], "choices": [CHOICE]}),
+    "waiting.list": ({}, {"items": [WAITING], "choices": [CHOICE], "doubles": [DOUBLE]}),
     "waiting.approve": ({"id": TEXT, "version": TEXT, "text": Optional(TEXT)}, {}),
     "waiting.reject": ({"id": TEXT, "version": TEXT}, {}),
     "waiting.choose": ({"id": TEXT, "version": Optional(TEXT), "text": Optional(TEXT)}, {}),
+    "waiting.keep": ({"ids": [TEXT], "keep": Optional(TEXT)}, {}),
     "activity.list": ({"before": Optional(NUMBER), "limit": Optional(NUMBER)}, {"groups": [GROUP], "more": YES_NO}),
     "activity.undo": ({"id": TEXT, "version": TEXT}, {}),
     "activity.undo_chat": (

@@ -19,7 +19,7 @@ Your question is not here? Look into the [guide](guide.md), or [ask us](../../..
 ## What is an AI agent?
 
 A program that works for you with the help of an AI. It answers, and it can also change files and use other programs.
-Claude Code, Codex and Grok Build (the former Cursor) are agents.
+Examples are Claude Code, Codex and Grok Build (previously Cursor).
 
 ## Do I need to know anything about programming?
 
@@ -61,7 +61,7 @@ On Windows, the installer also gets a part from Microsoft (WebView2) if your com
 
 ## Will my agents always remember everything?
 
-Not by magic. An agent decides by itself when it looks something up and when it saves something. Mytopus explains to it
+Not always. An agent decides by itself when it looks something up and when it saves something. Mytopus explains to it
 how that works, but can't make it do it. If you want to be sure, just say so: "Remember that …" or "Look into my
 memory."
 

@@ -142,7 +142,7 @@ def test_use_mytopus_without_asking(agents):
     expect(agents.field(ASKING)).not_to_be_checked()
     expect(agents.button("Make these changes")).to_have_count(0)
     agents.sees("This is only about Mytopus")
-    expect(agents.main).not_to_contain_text("Grok Build in the terminal follows it too.")
+    expect(agents.main).not_to_contain_text("It also counts for Grok Build, but not for its app.")
     agents.tick(ASKING)
     agents.sees("Lets Codex use Mytopus without asking")
     agents.click("Make these changes")
@@ -157,7 +157,7 @@ def test_use_mytopus_without_asking(agents):
     agents.go("#/agents")
     open_agent(agents, "Claude Code")
     expect(agents.field(ASKING)).not_to_be_checked()
-    agents.sees("Grok Build in the terminal follows it too.")
+    agents.sees("It also counts for Grok Build, but not for its app.")
     # Hermes does not ask, so there is nothing to choose.
     agents.go("#/agents")
     open_agent(agents, "Hermes")

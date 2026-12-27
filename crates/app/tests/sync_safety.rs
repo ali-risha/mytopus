@@ -831,3 +831,29 @@ fn a30_an_earlier_text_of_a_rule_does_not_come_in_as_a_second_one() {
     let now = fs::read_to_string(&gemini).unwrap();
     assert!(now.contains("7:00"), "{now}");
 }
+
+/// The rule that came from a file goes, and one with the same words stays. The file still gets
+/// what is new.
+#[test]
+fn a31_a_file_follows_the_double_that_stays() {
+    let (pc, gemini, _, item) = two_with_instructions();
+    let other = pc.ask(
+        "items.save",
+        json!({"kind": "instruction", "area": "personal", "title": "Hours",
+            "text": "# Bakery\n- Opens at 8:00.\n- Flour: Millstone."}),
+    );
+    let ids = json!([item["id"], other["id"]]);
+    pc.ask("waiting.keep", json!({"ids": ids, "keep": other["id"]}));
+    settle(&pc);
+    let other = json!({"id": other["id"], "title": "Hours"});
+    change_rule(
+        &pc,
+        &other,
+        "# Bakery\n- Opens at 6:30.\n- Flour: Millstone.",
+    );
+    settle(&pc);
+    let now = fs::read_to_string(&gemini).unwrap();
+    assert!(now.contains("6:30"), "{now}");
+    let list = pc.ask("items.list", json!({"kind": "instruction"}));
+    assert_eq!(list["total"], 1, "{list:#}");
+}

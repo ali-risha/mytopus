@@ -9,6 +9,7 @@ use mytopus_core::op::Kind;
 use serde::{Deserialize, Serialize};
 
 use crate::Inner;
+use crate::doubles::{self, Double};
 use crate::error::{Answer, ApiError};
 use crate::items::{VersionRequest, item_id, tool_text, version_id};
 use crate::show::{By, FileDiff, MAX_LINES, ShownSource, kind_name, shown_text, where_to};
@@ -17,6 +18,7 @@ use crate::show::{By, FileDiff, MAX_LINES, ShownSource, kind_name, shown_text, w
 pub(crate) struct WaitingList {
     items: Vec<ShownWaiting>,
     choices: Vec<Choice>,
+    doubles: Vec<Double>,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,6 +214,7 @@ impl Inner {
             Ok(WaitingList {
                 items: items.collect(),
                 choices: choices.collect(),
+                doubles: doubles::list(brain.store, &brain.config, &show),
             })
         })
     }

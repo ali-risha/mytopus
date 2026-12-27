@@ -16,7 +16,7 @@ use crate::config::{Alarm, Config, KnownKeys, Mode, Status, Sync, Theme};
 use crate::error::{Answer, ApiError, FULL};
 use crate::kit::day;
 use crate::place::label;
-use crate::{Inner, hold};
+use crate::{Inner, doubles, hold};
 
 /// The ids of the notices about damaged settings, about contents that are nowhere to be found, and
 /// about files that need a key which this computer does not have.
@@ -506,7 +506,7 @@ impl Inner {
                     name: m.name.clone(),
                 });
                 state.again = status.may_set_up_again();
-                state.waiting = store.open_decisions();
+                state.waiting = store.open_decisions() + doubles::count(store, &config);
                 state.kit_saved = config.kit_saved;
                 state.copy = CopyState {
                     on: config.place.is_some(),

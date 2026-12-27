@@ -287,7 +287,7 @@ TOUR = [
     Stop("memory, edit", "#/memory", (link("Write release notes"), click("Edit"), fold("scripts/collect.py"))),
     Stop("memory, move", "#/memory", (link("Short answers"), fold("More"), click("Move to another area"), sees("The area decides which agents can see it."))),
     Stop("memory, erase", "#/memory", (link("Short answers"), fold("More"), click("Erase for good"), sees("Erase this for good?"))),
-    Stop("waiting", "#/waiting", (sees("Nothing in this list is used before you say OK."),)),
+    Stop("waiting", "#/waiting", (sees("What is new in this list is not used before you say OK."),)),
     Stop("waiting, empty", "#/waiting", (sees("Nothing waits for your OK"),), scene="empty"),
     Stop("waiting, a change", "#/waiting", (link("Check a page"), sees("OK, use it"))),
     Stop("waiting, from a plugin", "#/waiting", (link("Draw a chart"), sees("From the plugin Charts")), prepare=propose_from_a_plugin),

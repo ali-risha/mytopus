@@ -307,6 +307,10 @@
   gap: var(--s4);
 }
 
+.versions.beside {
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+}
+
 .version-card {
   display: grid;
   align-content: start;

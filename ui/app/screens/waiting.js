@@ -1,5 +1,5 @@
 // Waiting for your OK: one proposal after the other, with what would change and why it waits. Also the things that were
-// changed in two places at the same time, where the person chooses.
+// changed in two places at the same time, and those that are there twice, where the person chooses.
 
 import { call } from '../bridge.js';
 import { askFirst } from '../lib/dialog.js';
@@ -30,8 +30,12 @@ export class Waiting extends Screen {
     return h('div', splitScreen(id), head(t('waiting.title'), { focus: !id }), this.list.show((data) => this.all(data, id)));
   }
 
-  all({ items, choices }, id) {
-    const entries = [...choices.map((one) => ({ two: true, one })), ...items.map((one) => ({ two: false, one }))];
+  all({ items, choices, doubles }, id) {
+    const entries = [
+      ...choices.map((one) => ({ sort: 'two', one })),
+      ...items.map((one) => ({ sort: 'proposal', one })),
+      ...doubles.map((one) => ({ sort: 'double', one })),
+    ];
     if (id !== this.at) {
       this.at = id;
       this.open = null;
@@ -57,9 +61,9 @@ export class Waiting extends Screen {
       list:
         entries.length === 0
           ? h('p', { class: 'intro' }, t('waiting.none'))
-          : [h('p', { class: 'intro' }, t('waiting.intro')), h('ul', { class: 'rows', role: 'list' }, entries.map((entry) => this.row(entry, entry === now)))],
+          : [h('p', { class: 'intro' }, t(items.length > 0 ? 'waiting.intro' : 'waiting.intro.choose')), h('ul', { class: 'rows', role: 'list' }, entries.map((entry) => this.row(entry, entry === now)))],
       detail: open
-        ? h(open.two ? TwoVersions : Proposal, {
+        ? h(SORTS[open.sort], {
             key: open.key,
             one: open.one,
             start: open.text,
@@ -70,7 +74,7 @@ export class Waiting extends Screen {
             deciding: (isDeciding) => {
               open.isDeciding = isDeciding;
             },
-            done: (text) => this.next(entries, entries.indexOf(now), text),
+            done: (text, more) => this.next(entries, entries.indexOf(now), text, more),
             look: (text) => {
               this.show(now, text, true);
               this.update();
@@ -82,8 +86,8 @@ export class Waiting extends Screen {
   }
 
   /** Open something as it is now. `text` is what the person has written for an older version of it. */
-  show({ two, one }, text = null, isAgain = false) {
-    this.open = { key: newId(), two, one, text, isAgain, isDeciding: false };
+  show({ sort, one }, text = null, isAgain = false) {
+    this.open = { key: newId(), sort, one, text, isAgain, isDeciding: false };
   }
 
   /** What has become of the open thing since then: 'newer', 'gone', or null if it is still the same. */
@@ -95,22 +99,22 @@ export class Waiting extends Screen {
     return null;
   }
 
-  row({ two, one }, isOpen) {
-    const by = two ? null : one.by;
+  row({ sort, one }, isOpen) {
+    const by = sort === 'proposal' ? one.by : null;
     return h(
       'li',
-      { key: two ? one.id : `${one.id} ${one.version}`, class: `row ${isOpen ? 'is-open' : ''}` },
+      { key: by ? `${one.id} ${one.version}` : one.id, class: `row ${isOpen ? 'is-open' : ''}` },
       h('a', { class: 'row-title', href: linkTo('waiting', one.id), 'aria-current': isOpen ? 'true' : null }, theirs(one.title || t('no_title'), 'span')),
-      h('p', { class: 'meta' }, two ? h('span', { class: 'kind' }, icon('versions'), t('waiting.two')) : kindTag(one.kind), by && h('span', null, whoSaved(by)), by && since(one.at)),
+      h('p', { class: 'meta' }, by ? kindTag(one.kind) : h('span', { class: 'kind' }, icon('versions'), t(sort === 'two' ? 'waiting.two' : 'waiting.double')), by && h('span', null, whoSaved(by)), by && since(one.at)),
     );
   }
 
   /** Say what was done, and go on with the one that comes after it. */
-  async next(entries, index, text) {
+  async next(entries, index, text, more) {
     const { open } = this;
     this.decided = true;
     keepSafe(false);
-    tell(text);
+    tell(text, more);
     const after = entries[index + 1] ?? entries[index - 1];
     await this.list.load();
     // Unless the person has opened something else by themselves.
@@ -171,7 +175,7 @@ class Decision extends Part {
   }
 
   /** Tell the program, then go on. If it does not work, stay here and say why. */
-  async carryOut(method, request, text) {
+  async carryOut(method, request, text, more) {
     const { deciding, done, load } = this.props;
     deciding(true);
     try {
@@ -184,7 +188,7 @@ class Decision extends Part {
       this.update();
       return;
     }
-    await done(text);
+    await done(text, more);
   }
 
   /** Close the text field again, but not without a question if something was written. */
@@ -365,3 +369,47 @@ class TwoVersions extends Decision {
     return this.carryOut('waiting.choose', { id, ...choice }, say('two.done', { title }));
   }
 }
+
+/** Something that is there more than once with the same words. The person keeps one, like with photos on a phone. */
+class Double extends Decision {
+  view({ one, news, areas }) {
+    const { items, text, kind } = one;
+    return h(
+      'section',
+      { class: 'detail' },
+      kindLine(one, areas),
+      this.title(one),
+      h('p', null, t('double.text', { n: items.length })),
+      h('div', { class: 'versions beside' }, items.map((item, index) => this.item(item, index, !news))),
+      h('h3', null, t('double.words')),
+      h(Lines, { text, className: isCode(kind) ? 'mono page' : 'page' }),
+      this.end([decide(t('double.all'), () => this.keepAll())]),
+    );
+  }
+
+  item({ id, title, by, at }, index, canKeep) {
+    return h(
+      'article',
+      { class: 'version-card', key: id },
+      h('h3', null, theirs(title || t('no_title'))),
+      h('p', { class: 'meta' }, h('span', null, whoSaved(by)), since(at)),
+      canKeep && decide(t('double.keep'), () => this.keep(id, title), { sign: 'check', 'aria-label': t('double.keep.which', { n: index + 1 }) }),
+    );
+  }
+
+  get ids() {
+    return this.props.one.items.map(({ id }) => id);
+  }
+
+  keep(id, title) {
+    const others = this.ids.filter((other) => other !== id);
+    const undo = () => act('items.restore', { ids: others });
+    return this.carryOut('waiting.keep', { ids: this.ids, keep: id }, say('double.done', { title }), { undo });
+  }
+
+  keepAll() {
+    return this.carryOut('waiting.keep', { ids: this.ids }, t('double.all.done'));
+  }
+}
+
+const SORTS = { two: TwoVersions, proposal: Proposal, double: Double };

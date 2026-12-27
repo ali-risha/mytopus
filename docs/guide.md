@@ -1,10 +1,7 @@
 # Guide
 
-Welcome! Pick what you want to do and jump right to it. Nobody has to read this page from beginning to end.
-
-> [!WARNING]
-> **Mytopus is new.** This is version 0.1.0. Nobody from outside has checked its security yet, and connecting agents was
-> only tested with made-up files, not with the real agents. Please don't put anything in it that you could not replace.
+Step-by-step instructions for everything in Mytopus. This is version 0.1, an early release: see [what has been
+tested](which-agents.md#what-we-tried-with-real-agents), and keep your own copy of anything important.
 
 **Start**
 
@@ -336,7 +333,9 @@ Good to know:
 - If you don't let what they learned count **by itself**, facts that you change in the folder `Mytopus` wait for your OK
   too. Mytopus can't know whether it was you or an agent.
 - Two agents can write down the same thing in different words, and two of your computers can bring in the same thing at
-  the same time. Then you have it twice. Delete one of them.
+  the same time. If the words are exactly the same, Mytopus shows you both under **Waiting for your OK**. Click **Keep
+  this one** for one of them, or keep all of them. What you don't keep can be brought back. If the words are different,
+  Mytopus can't know that they mean the same, so delete one yourself.
 - Things in the folder of an [area](#keep-things-apart-with-areas) only count in this area. That is also true for the
   memory that Claude Code keeps for a folder.
 

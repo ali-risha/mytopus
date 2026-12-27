@@ -516,3 +516,65 @@ def test_in_a_narrow_window(open_app):
     expect(app.page.locator(".rows")).to_be_hidden()
     app.link("Back to the list").click()
     expect(app.page.locator(".rows")).to_be_visible()
+
+
+# ---- the same thing twice ----
+
+
+@pytest.fixture
+def twice(open_app):
+    """Two computers brought in the same rule."""
+    app = open_app(path="#/home")
+    for title, computer in (("Shop hours", "Laptop"), ("Shop hours on Desktop", "Desktop")):
+        by = {**agent("codex", "Codex", session=None), "who": "import", "computer": computer}
+        app.program.add("instruction", "work", title, "- We open at 7:00.\n- Closed on Monday.", by, logged=False)
+    app.go(f"#/waiting/{app.item('Shop hours')}")
+    is_shown(app, "Shop hours")
+    return app
+
+
+def test_keep_one_of_two(twice):
+    row = twice.page.locator(".rows .row").last
+    expect(row).to_contain_text("The same thing twice")
+    twice.sees("This is in your memory 2 times, with the same words. Keep one. You can bring the others back at any time.", "- Closed on Monday.")
+    cards = twice.page.locator(".version-card")
+    expect(cards).to_have_count(2)
+    expect(cards.nth(1)).to_contain_text("Codex, brought in on Desktop")
+    left, right = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
+    assert left["y"] == right["y"] and left["x"] < right["x"]
+    twice.is_tidy()
+    ids = [twice.item("Shop hours"), twice.item("Shop hours on Desktop")]
+    twice.click("Keep this one: number 1")
+    twice.news("Kept: Shop hours")
+    assert twice.asked("waiting.keep") == {"ids": ids, "keep": ids[0]}
+    expect(twice.page.locator(".rows .row")).to_have_count(4)
+    assert twice.program.doubles() == []
+    twice.page.get_by_role("button", name="Undo").click()
+    expect(twice.page.locator(".rows .row")).to_have_count(5)
+    assert twice.program.doubles() == [ids]
+
+
+def test_keep_all_of_them(twice):
+    ids = [twice.item("Shop hours"), twice.item("Shop hours on Desktop")]
+    twice.click("Keep all of them")
+    twice.news("All of them stay")
+    assert twice.asked("waiting.keep") == {"ids": ids}
+    expect(twice.page.locator(".rows .row")).to_have_count(4)
+
+
+def test_one_of_two_changes_meanwhile(twice):
+    twice.program.put(twice.item("Shop hours"), CODEX, text="- We open at 6:30.")
+    twice.look()
+    twice.sees("This was decided already, maybe on another computer.")
+    expect(twice.button(re.compile("Keep this one"), exact=False)).to_have_count(0)
+
+
+def test_two_of_the_same_on_a_phone(open_app):
+    app = open_app(path="#/home", width=380, height=700)
+    for title in ("Shop hours", "Shop hours again"):
+        app.program.add("fact", "work", title, "We open at 7:00.", person(), logged=False)
+    app.go(f"#/waiting/{app.item('Shop hours')}")
+    cards = app.page.locator(".version-card")
+    expect(cards).to_have_count(2)
+    assert cards.nth(0).bounding_box()["y"] < cards.nth(1).bounding_box()["y"]
+    app.is_tidy()

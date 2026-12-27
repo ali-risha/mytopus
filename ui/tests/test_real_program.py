@@ -151,7 +151,14 @@ def test_everyday_things(start):
     assert desk.ask("items.list", deleted=True)["items"][0]["id"] == one
     desk.ask("items.restore", ids=[one])
     assert desk.ask("activity.undo_chat", agent="nobody", session="none")["undone"] == 0
-    assert desk.ask("waiting.list") == {"items": [], "choices": []}
+    assert desk.ask("waiting.list") == {"items": [], "choices": [], "doubles": []}
+    same = {name: desk.ask("items.get", id=one)[name] for name in ("kind", "area", "text", "tags")}
+    again = desk.ask("items.save", title="The same again", **same)["id"]
+    double = desk.ask("waiting.list")["doubles"][0]
+    assert {item["id"] for item in double["items"]} == {one, again}
+    assert desk.ask("state")["waiting"] == 1
+    desk.ask("waiting.keep", ids=[one, again], keep=one)
+    assert desk.refused("waiting.keep", ids=[one, again]) == "changed"
     for method in ("waiting.approve", "waiting.reject", "waiting.choose"):
         assert desk.refused(method, id=one, version=version) == "changed"
 

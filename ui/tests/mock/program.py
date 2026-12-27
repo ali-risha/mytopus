@@ -223,6 +223,8 @@ class Program:
         self.add_now = None
         self.add_until = 0
         self.still_seen = []
+        # Things that say the same, and that the person keeps all the same.
+        self.kept_doubles = []
         self.stamp = 0
 
     # ---- helpers for the invented data ----
@@ -418,7 +420,7 @@ class Program:
             "computer": self.computer if is_open else None,
             "again": is_open and self.again,
             "removed_by": self.removed_by if self.phase in SHUT_OUT else [],
-            "waiting": len(self.waiting_versions()) + len(self.choices()) if is_open else 0,
+            "waiting": len(self.waiting_versions()) + len(self.choices()) + len(self.doubles()) if is_open else 0,
             "kit_saved": is_open and self.kit_saved,
             "copy": {
                 "on": has_place,
@@ -756,7 +758,44 @@ class Program:
                     ],
                 }
             )
-        return {"items": items, "choices": choices}
+        return {"items": items, "choices": choices, "doubles": [self.show_double(ids) for ids in self.doubles()]}
+
+    def doubles(self):
+        """The ids of things that say the same, the oldest first."""
+        same = {}
+        for item_id, item in self.items.items():
+            waits = any(v["waiting"] for v in item["versions"]) or item["choice"]
+            if item["kind"] in ("fact", "instruction", "skill", "tool", "agent-file") and item["current"] and not waits:
+                now = self.shown(item)
+                name = None if item["kind"] in ("fact", "instruction") else now["title"].lower()
+                if now["what"] != "deleted" and now["text"].strip():
+                    same.setdefault(repr((item["kind"], now["area"], name, now["text"].strip(), now["tags"], now["files"])), []).append(item_id)
+        return [ids for ids in same.values() if len(ids) > 1 and set(ids) not in self.kept_doubles]
+
+    def show_double(self, ids):
+        def first(item_id):
+            return self.items[item_id]["versions"][0]
+
+        now = {item_id: self.shown(self.items[item_id]) for item_id in ids}
+        return {
+            "id": ids[0],
+            "kind": self.items[ids[0]]["kind"],
+            "area": now[ids[0]]["area"],
+            "title": now[ids[0]]["title"],
+            "text": now[ids[0]]["text"],
+            "items": [{"id": i, "title": now[i]["title"], "by": now[i]["by"], "at": first(i)["at"]} for i in ids],
+        }
+
+    def do_waiting_keep(self, ids, keep=None):
+        if keep is not None and keep not in ids:
+            raise Problem("invalid", "Choose one of these to keep.")
+        if not any(set(group) == set(ids) for group in self.doubles()):
+            raise Problem("changed", "These are not the same any more.", "Look at the list once more.")
+        if keep is None:
+            self.kept_doubles.append(set(ids))
+            self.revision += 1
+        else:
+            self.do_items_delete([one for one in ids if one != keep])
 
     def waiting_version(self, item_id, version):
         found = self.version_of(self.find(item_id), version)

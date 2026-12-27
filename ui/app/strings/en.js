@@ -345,7 +345,8 @@ export default {
 
   // ---- waiting for your OK ----
   'waiting.title': 'Waiting for your OK',
-  'waiting.intro': 'Nothing in this list is used before you say OK.',
+  'waiting.intro': 'What is new in this list is not used before you say OK.',
+  'waiting.intro.choose': 'Here you choose what is right.',
   'waiting.none': 'Nothing waits for your OK',
   'waiting.none.text': 'When an agent wants to add a rule or a skill, it shows up here first.',
   'waiting.finished': 'Nothing is left to decide',
@@ -358,6 +359,7 @@ export default {
   'waiting.newer.writing': 'It was changed while you were writing. What you wrote is kept.',
   'waiting.newer.show': 'Look at the new version',
   'waiting.two': 'Two different versions',
+  'waiting.double': 'The same thing twice',
   'waiting.by': 'Proposed by: {who}',
   'waiting.why': 'Why it waits',
   'waiting.is_new': 'This would be new',
@@ -388,6 +390,13 @@ export default {
   'two.write.hint': 'It starts with the newest text. Change it as you like.',
   'two.write.save': 'Use my version',
   'two.done': 'Decided: {title}',
+  'double.text': 'This is in your memory {n} times, with the same words. Keep one. You can bring the others back at any time.',
+  'double.words': 'What each of them says',
+  'double.keep': 'Keep this one',
+  'double.keep.which': 'Keep this one: number {n}',
+  'double.done': 'Kept: {title}',
+  'double.all': 'Keep all of them',
+  'double.all.done': 'All of them stay',
 
   // ---- where the copy is kept ----
   'place': 'Place of the copy',
@@ -521,7 +530,7 @@ export default {
   'gets.start_note.hint': 'It says which tasks are open and where the last chat stopped.',
   'gets.unasked': 'Use Mytopus without asking',
   'gets.unasked.hint': 'This is only about Mytopus: for everything else, the agent asks you as before.',
-  'gets.unasked.hint.claude': 'This is only about Mytopus: for everything else, the agent asks you as before. Grok Build in the terminal follows it too.',
+  'gets.unasked.hint.claude': 'This is only about Mytopus: for everything else, the agent asks you as before. It also counts for Grok Build, but not for its app.',
   'plan.title': 'What changes in its files',
   'plan.title.again': 'What changes now',
   'plan.text': 'Mytopus changes only what you see here, and keeps the old files.',
