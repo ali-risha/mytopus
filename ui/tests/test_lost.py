@@ -408,9 +408,15 @@ def test_nothing_has_changed_on_the_way_back(open_app):
 # ---- a new brain ----
 
 
+def unfold_the_worst(app):
+    # The list of computers is above it. If it came at the same moment, the click would miss.
+    app.settle()
+    app.fold("Somebody else had a computer and my recovery kit").click()
+
+
 def test_a_new_brain(open_app):
     app = open_app(path="#/computers")
-    app.fold("Somebody else had a computer and my recovery kit").click()
+    unfold_the_worst(app)
     app.click(RENEW)
     app.title(RENEW)
     app.sees("Your old one does not open the new brain.")
@@ -444,7 +450,7 @@ def test_a_new_brain(open_app):
 
 def test_a_day_that_nobody_knows(open_app):
     app = open_app(path="#/computers")
-    app.fold("Somebody else had a computer and my recovery kit").click()
+    unfold_the_worst(app)
     app.click(RENEW)
     app.click("Next")
     app.tick("Desktop")
@@ -460,7 +466,7 @@ def test_the_new_brain_goes_wrong(open_app, phase):
     app.expects("setup.create")
     app.program.errors["setup.create"] = [Problem("busy", "Another program is using the brain right now.", "Try again in a moment.")]
     if phase == "ready":
-        app.fold("Somebody else had a computer and my recovery kit").click()
+        unfold_the_worst(app)
     else:
         app.click("That was not me")
         app.click(CHANGED)
@@ -476,7 +482,7 @@ def test_the_new_brain_goes_wrong(open_app, phase):
 
 def test_it_takes_a_while(open_app):
     app = open_app(path="#/computers")
-    app.fold("Somebody else had a computer and my recovery kit").click()
+    unfold_the_worst(app)
     app.click(RENEW)
     app.click("Next")
     held = app.hold("setup.create")
@@ -494,14 +500,14 @@ MOVE = "Move to the new brain"
 
 def test_another_computer_moves_to_the_new_brain(open_app):
     app = open_app(path="#/computers")
-    app.fold("Somebody else had a computer and my recovery kit").click()
+    unfold_the_worst(app)
     app.click(MOVE)
     app.title(MOVE)
     app.has_focus(MOVE)
     app.sees("choose the new one and not the old one")
     app.click("Back")
     app.title("Computers and recovery")
-    app.fold("Somebody else had a computer and my recovery kit").click()
+    unfold_the_worst(app)
     app.click(MOVE)
     app.look()
     app.settle()
