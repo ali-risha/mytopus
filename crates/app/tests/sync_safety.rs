@@ -775,3 +775,24 @@ fn a28_a_file_with_instructions_stays_if_something_would_get_lost() {
         "{ours}"
     );
 }
+
+#[test]
+fn a29_a_file_that_was_known_before_the_first_look_gets_the_newer_text() {
+    let (pc, gemini, _, item) = two_with_instructions();
+    // As if the brain had it from another computer, or from before Mytopus kept these notes.
+    fs::remove_file(pc.dir.path().join("home/taken.json")).unwrap();
+    change_rule(
+        &pc,
+        &item,
+        "# Bakery\n- Opens at 7:00.\n- Flour: Millstone.",
+    );
+    settle(&pc);
+    assert!(fs::read_to_string(&gemini).unwrap().contains("8:00"));
+    pc.ask(
+        "agents.bring_in",
+        json!({"id": "antigravity", "keys": [], "left": [], "area": "personal"}),
+    );
+    settle(&pc);
+    let now = fs::read_to_string(&gemini).unwrap();
+    assert!(now.contains("7:00"), "{now}");
+}

@@ -28,7 +28,7 @@ use sha1::{Digest, Sha1};
 use thiserror::Error;
 
 use crate::guard::clean;
-use crate::names::{PathProblem, check_rel_path};
+use crate::names::{PathProblem, check_brain_path};
 
 const BRANCH: &str = "refs/heads/main";
 /// All Git programs respect this lock.
@@ -703,7 +703,7 @@ impl<'a> Writer<'a> {
             match before.next_if(|(name, _)| *name == path) {
                 Some((_, old)) if old == content => continue,
                 Some(_) => {}
-                None => check_rel_path(path)
+                None => check_brain_path(path)
                     .map_err(|problem| HistoryError::Name(path.clone(), problem))?,
             }
             let id = self.add(Kind::Blob, content)?;

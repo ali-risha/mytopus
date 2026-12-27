@@ -168,3 +168,29 @@ fn one_mistake_does_not_end_the_work_in_the_background() {
         !notices.contains("keeping your agents up to date")
     }));
 }
+
+/// Real skills can have many folders inside each other. The history has the longest paths, because
+/// the area and the name of the skill come in front.
+#[test]
+fn the_history_keeps_the_deepest_files_of_a_skill() {
+    let pc = Computer::ready("Desk");
+    let deepest = "a/b/c/d/e/f/g/h.txt";
+    let long = format!("{}/x.txt", "y".repeat(190));
+    pc.ask(
+        "items.save",
+        json!({"kind": "skill", "area": "personal", "title": "bake",
+            "text": "---\nname: bake\ndescription: Bakes\n---\nBake.",
+            "files": [{"path": deepest, "text": "deep"}, {"path": long, "text": "long"}]}),
+    );
+    pc.app.work_once();
+    pc.app.work_once();
+    let status = fs::read_to_string(pc.dir.path().join("home/status.json")).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+    assert!(status["history_problem"].is_null(), "{status:#}");
+    let deep = pc
+        .dir
+        .path()
+        .join("user/Mytopus/personal/skills/bake")
+        .join(deepest);
+    assert_eq!(fs::read_to_string(deep).unwrap(), "deep");
+}

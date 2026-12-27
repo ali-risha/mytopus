@@ -120,6 +120,19 @@ pub fn check_rel_path(path: &str) -> Result<(), PathProblem> {
     path.split('/').try_for_each(check_part)
 }
 
+/// The same for a path in the brain folder. There, a file of a skill has the area, the kind and
+/// the name of the skill in front of its own path.
+pub fn check_brain_path(path: &str) -> Result<(), PathProblem> {
+    const IN_FRONT: usize = 3;
+    if path.len() > (IN_FRONT + 1) * MAX_PATH_BYTES {
+        return Err(PathProblem::TooLong);
+    }
+    if path.split('/').count() > IN_FRONT + MAX_PATH_LEVELS {
+        return Err(PathProblem::TooDeep);
+    }
+    path.split('/').try_for_each(check_part)
+}
+
 fn check_part(part: &str) -> Result<(), PathProblem> {
     if part.is_empty() {
         return Err(PathProblem::Empty);
@@ -787,6 +800,15 @@ mod tests {
         }
         assert_eq!(check_rel_path(&"a".repeat(201)), Err(TooLong));
         assert_eq!(check_rel_path("a/b/c/d/e/f/g/h/i"), Err(TooDeep));
+        assert_eq!(check_brain_path("p/skills/s/a/b/c/d/e/f/g/h"), Ok(()));
+        assert_eq!(
+            check_brain_path("p/skills/s/a/b/c/d/e/f/g/h/i"),
+            Err(TooDeep)
+        );
+        let long = format!("p/skills/{0}/{0}", "x".repeat(MAX_PATH_BYTES));
+        assert_eq!(check_brain_path(&long), Ok(()));
+        assert_eq!(check_brain_path(&long.repeat(3)), Err(TooLong));
+        assert_eq!(check_brain_path("p/../s"), Err(OtherFolder));
         assert_eq!(check_rel_path(&"/".repeat(150)), Err(TooDeep));
     }
 

@@ -629,6 +629,8 @@ impl Inner {
             }
         }
         taken.write(home)?;
+        // Even if the brain knew all of it, files of the person may get a newer text now.
+        self.signal.changed();
         result?;
         Ok(if last.is_empty() {
             Next::Later

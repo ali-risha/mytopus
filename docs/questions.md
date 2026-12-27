@@ -95,7 +95,8 @@ then. If you lose your kit and all your computers, nobody can open your copy any
 
 Mytopus does not look for updates by itself. With a free GitHub account, you can hear about them: click **Watch** at the
 top of the page of this project, then **Custom**, and choose **Releases** and **Security alerts**. Install the new
-version over the old one. Your memory stays as it is.
+version over the old one. Your memory stays as it is. Then close your agents and open them again, because an agent that
+is still open goes on with the old version.
 
 ## How do I get rid of it completely?
 
