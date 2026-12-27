@@ -216,8 +216,12 @@ def test_a_recovery_key_does_not_go_to_somebody_else(start, page, curious, tmp_p
     assert recovery not in "".join(server.heard)
 
 
+# These have no channel, and `history` finds nothing in what they keep.
+OF_PLAYWRIGHT = ("chromium", "firefox", "webkit")
+
+
 def history(profile):
-    """The addresses that a browser has kept. The small Chromium of Playwright keeps none."""
+    """The addresses that a browser has kept, if it is an Edge or a Chrome."""
     file = profile / "Default" / "History"
     if not file.is_file():
         return []
@@ -232,7 +236,7 @@ def test_what_the_browser_keeps_is_worth_nothing(start, browser, tmp_path):
     """Browsers write addresses into their history, also with the part after `#`, and often send it to other computers."""
     desk = start()
     profile = tmp_path / "profile"
-    channel = None if BROWSER == "chromium" else BROWSER
+    channel = None if BROWSER in OF_PLAYWRIGHT else BROWSER
     options = {"channel": channel, "headless": True, "locale": "en-GB"}
     context = browser.browser_type.launch_persistent_context(profile, **options)
     page = context.pages[0]
@@ -243,7 +247,7 @@ def test_what_the_browser_keeps_is_worth_nothing(start, browser, tmp_path):
     page.wait_for_timeout(2000)
     context.close()
     kept = history(profile)
-    assert kept or BROWSER == "chromium"
+    assert kept or BROWSER in OF_PLAYWRIGHT
     assert not any(key in url for url in kept)
 
     # The program still runs, and somebody has the whole address from there.
