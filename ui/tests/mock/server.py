@@ -68,6 +68,10 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.refuse(413)
         body = self.rfile.read(size)
+        if len(body) < size:
+            # The page went away while it was still sending, for example because it is loaded again.
+            self.close_connection = True
+            return None
         if self.server.is_silent:
             self.close_connection = True
             return None

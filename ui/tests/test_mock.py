@@ -1,6 +1,7 @@
 """The pretend program keeps to the contract itself, in every set of invented data. These tests need no browser."""
 
 import re
+import socket
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from mock.contract import ERROR_CODES, METHODS, check_answer, check_request, differences
 from mock.data import GOOGLE_DRIVE, SCENES, friendly, new, quarrel
 from mock.program import EVERYTHING, Problem
+from mock.proof import digest, prove
+from mock.server import Server
 
 CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "app-api.md"
 FOLDER = {"type": "folder", "path": "D:\\Somewhere"}
@@ -248,3 +251,23 @@ def test_the_shapes_find_mistakes():
     assert check_answer("chats.erase", {"done": True})
     assert differences("number", True)
     assert not check_request("copy.set", {"place": None})
+
+
+@pytest.mark.parametrize("body, refused", [(b"{", []), (b"[]", [(400, "/key")])])
+def test_a_request_that_is_cut_off_is_not_a_forged_one(body, refused):
+    """Browsers end what a page is still sending when somebody loads it again."""
+    with Server(friendly()) as server:
+        code = server.address.partition("=")[2]
+        head = {
+            "Content-Type": "application/json",
+            "Content-Length": 2,
+            "X-Mytopus-Value": "x",
+            "X-Mytopus-Body": digest(b"{}"),
+            "X-Mytopus-Proof": prove(code, "request", "x", "/key", digest(b"{}")),
+        }
+        lines = ["POST /key HTTP/1.1", "Host: x", *(f"{name}: {value}" for name, value in head.items()), "", ""]
+        with socket.create_connection(server.server_address) as page:
+            page.sendall("\r\n".join(lines).encode() + body)
+            page.shutdown(socket.SHUT_WR)
+            page.recv(1000)
+        assert server.refused == refused
