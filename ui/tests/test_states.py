@@ -146,7 +146,7 @@ def test_set_up_again_with_the_kit(closed_app):
     app.click("Next")
     app.title("Which agents should share the memory?")
     assert app.asked("setup.recover")["remove"] == ["computer-1"]
-    app.click("Not now")
+    app.not_now()
     app.click("Open Mytopus")
     app.title(HOME)
     app.go("#/computers")

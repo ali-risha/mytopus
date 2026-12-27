@@ -78,7 +78,7 @@ def test_use_my_recovery_kit(open_app):
     app.is_nowhere(key)
 
     # The password is changed somewhere else, so the last page says it once more.
-    app.click("Not now")
+    app.not_now()
     app.title("Your shared memory is ready")
     app.sees("Don’t forget to change a password.", "The computer that you shut out still knows it.")
 
@@ -139,7 +139,7 @@ def test_the_same_computer_after_a_new_start(open_app):
     app.title(AGENTS)
     assert app.asked("setup.recover")["remove"] == ["old-1"]
     app.misses("is shut out.")
-    app.click("Not now")
+    app.not_now()
     app.title("Your shared memory is ready")
     app.misses("Don’t forget to change a password.")
 

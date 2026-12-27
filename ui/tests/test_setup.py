@@ -131,7 +131,7 @@ def test_only_on_this_computer(open_app):
     app.title("Your recovery kit")
     assert order(app, "copy.check", "copy.set") == []
     prove(app)
-    app.click("Not now")
+    app.not_now()
     app.title("Your shared memory is ready")
     app.click("Open Mytopus")
     app.title("Everything is fine")
@@ -391,7 +391,7 @@ def test_add_this_computer(open_app):
     app.asked("setup.join_status", times=asked + 2)
     app.title(THEN_THERE)
     app.title("Which agents should share the memory?")
-    app.click("Not now")
+    app.not_now()
     app.click("Open Mytopus")
     app.title("Everything is fine")
     app.misses("Your recovery kit is not saved yet.")
@@ -484,7 +484,7 @@ def test_a_no_that_comes_too_late(open_app, is_agreed, stop):
     # It is a part of the brain now, so the set-up goes on.
     app.click("Next")
     app.title("Which agents should share the memory?")
-    app.click("Not now")
+    app.not_now()
     app.click("Open Mytopus")
     app.title("Everything is fine")
 

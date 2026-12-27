@@ -222,6 +222,11 @@ class App:
     def click(self, name, exact=True):
         self.button(name, exact).click()
 
+    def not_now(self):
+        """Connect no agent. This button moves aside when the one before it says how many there are."""
+        expect(self.page.locator("form button[type=submit]")).to_be_enabled()
+        self.click("Not now")
+
     def try_again(self):
         """Press the button and wait for the answer, so that what the test does next can't get in between."""
         again = self.button("Try again")
