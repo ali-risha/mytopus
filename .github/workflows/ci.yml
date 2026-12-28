@@ -89,8 +89,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
-          restore-keys: rust-1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          key: rust-1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: rust-1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Format
         run: cargo fmt --all --check
@@ -182,8 +182,9 @@ jobs:
     if: >-
       ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && !github.event.repository.private)) }}
-    runs-on: macos-26
-    timeout-minutes: 60
+    # GitHub has far more free Macs with Intel. The newer ones were not to be had for a whole night.
+    runs-on: macos-26-intel
+    timeout-minutes: 120
     env:
       MYTOPUS_TEST_SFTP_SERVER: /usr/libexec/sftp-server
     steps:
