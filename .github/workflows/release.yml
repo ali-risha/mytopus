@@ -193,18 +193,22 @@ jobs:
           path: files
           merge-multiple: true
 
-      - name: Write down the checksums
+      - name: Name the files and write down the checksums
         working-directory: files
         run: |
           # MAC: Mytopus-Mac.dmg and mytopus-mac.tar.gz
           files=(Mytopus-Windows.exe Mytopus-Linux.deb Mytopus-Linux.AppImage
             mytopus-windows-x64.zip mytopus-linux-x64.tar.gz mytopus-linux-arm64.tar.gz)
-          sha256sum "${files[@]}" | tee ../SHA256SUMS
           if [ "$(find . -type f | wc -l)" -ne "${#files[@]}" ]; then
             echo '::error::There are files that do not belong into a release:'
             find . -type f
             exit 1
           fi
+          # With the version, so that people can tell older downloads apart: Mytopus-1.2.3-Windows.exe
+          for file in "${files[@]}"; do
+            mv "$file" "${file%%-*}-$VERSION-${file#*-}"
+          done
+          sha256sum -- * | tee ../SHA256SUMS
           mv ../SHA256SUMS .
 
       # GitHub can only do this for public repositories.

@@ -59,11 +59,11 @@ Features differ from agent to agent: [see the full table](docs/which-agents.md).
 
 Download the file for your system from **[Releases](../../releases/latest)**:
 
-| Your computer | File |
+| Your computer | The file ends with |
 |---|---|
-| **Windows** 10 or 11 | `Mytopus-Windows.exe` |
-| **Linux:** Ubuntu 22.04, Debian 12, Mint 21 or newer ¹ | `Mytopus-Linux.deb` |
-| **Another Linux** that is as new as Ubuntu 22.04 ¹ | `Mytopus-Linux.AppImage` |
+| **Windows** 10 or 11 | `Windows.exe` |
+| **Linux:** Ubuntu 22.04, Debian 12, Mint 21 or newer ¹ | `Linux.deb` |
+| **Another Linux** that is as new as Ubuntu 22.04 ¹ | `Linux.AppImage` |
 
 ¹ With an Intel or AMD processor. Most computers have one, but for example a Raspberry Pi doesn't.
 

@@ -8,9 +8,9 @@ One memory for all your AI agents: tell one of them something once, and the next
 
 | Your computer | Take this |
 | --- | --- |
-| **Windows** 10 or 11 | [Mytopus-Windows.exe](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Windows.exe) |
-| **Linux** with an Intel or AMD processor: Ubuntu 22.04, Debian 12, Mint 21 or newer | [Mytopus-Linux.deb](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Linux.deb) |
-| **Another Linux** that is as new as Ubuntu 22.04, also with an Intel or AMD processor | [Mytopus-Linux.AppImage](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-Linux.AppImage) |
+| **Windows** 10 or 11 | [Mytopus-VERSION-Windows.exe](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-VERSION-Windows.exe) |
+| **Linux** with an Intel or AMD processor: Ubuntu 22.04, Debian 12, Mint 21 or newer | [Mytopus-VERSION-Linux.deb](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-VERSION-Linux.deb) |
+| **Another Linux** that is as new as Ubuntu 22.04, also with an Intel or AMD processor | [Mytopus-VERSION-Linux.AppImage](https://github.com/ali-risha/mytopus/releases/download/vVERSION/Mytopus-VERSION-Linux.AppImage) |
 
 **Mac:** coming soon.
 
@@ -36,9 +36,9 @@ Unpack the file and start `mytopus` in a terminal.
 
 | System | Take this |
 | --- | --- |
-| Windows | [mytopus-windows-x64.zip](https://github.com/ali-risha/mytopus/releases/download/vVERSION/mytopus-windows-x64.zip) |
-| Linux that is as new as Ubuntu 22.04 | [mytopus-linux-x64.tar.gz](https://github.com/ali-risha/mytopus/releases/download/vVERSION/mytopus-linux-x64.tar.gz) |
-| Linux with an ARM processor, for example a Raspberry Pi with a 64-bit system | [mytopus-linux-arm64.tar.gz](https://github.com/ali-risha/mytopus/releases/download/vVERSION/mytopus-linux-arm64.tar.gz) |
+| Windows | [mytopus-VERSION-windows-x64.zip](https://github.com/ali-risha/mytopus/releases/download/vVERSION/mytopus-VERSION-windows-x64.zip) |
+| Linux that is as new as Ubuntu 22.04 | [mytopus-VERSION-linux-x64.tar.gz](https://github.com/ali-risha/mytopus/releases/download/vVERSION/mytopus-VERSION-linux-x64.tar.gz) |
+| Linux with an ARM processor, for example a Raspberry Pi with a 64-bit system | [mytopus-VERSION-linux-arm64.tar.gz](https://github.com/ali-risha/mytopus/releases/download/vVERSION/mytopus-VERSION-linux-arm64.tar.gz) |
 
 </details>
 
@@ -51,7 +51,7 @@ Unpack the file and start `mytopus` in a terminal.
 GitHub builds all files from the code that everybody can read here, and signs a proof of it. With the [command line tool of GitHub](https://cli.github.com), you can check that proof:
 
 ```
-gh attestation verify Mytopus-Windows.exe --repo ali-risha/mytopus
+gh attestation verify Mytopus-VERSION-Windows.exe --repo ali-risha/mytopus
 ```
 <!-- end of proof -->
 
