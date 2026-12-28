@@ -255,8 +255,9 @@ jobs:
     name: Mac
     needs: look
     if: needs.look.outputs.app == 'yes' && (github.event_name == 'workflow_dispatch' && inputs.mac)
-    runs-on: macos-26
-    timeout-minutes: 75
+    # GitHub has far more free Macs with Intel. They build the app for both kinds.
+    runs-on: macos-26-intel
+    timeout-minutes: 150
     outputs:
       files: ${{ steps.keep.outputs.artifact-id }}
     env:
@@ -268,9 +269,9 @@ jobs:
 
       - name: Get the command line tool of Tauri
         env:
-          CHECKSUM: 226c0e0983c7f94df459997f673a8a118c63771b0175f6acf5a21b9307f2f468
+          CHECKSUM: e6e9fbb485e76150007e0977da7739195d1ff001b1eb9d0c59449871db4f9bc7
         run: |
-          scripts/download.sh "$TAURI_CLI/cargo-tauri-aarch64-apple-darwin.zip" "$CHECKSUM" "$RUNNER_TEMP/tauri/tauri.zip"
+          scripts/download.sh "$TAURI_CLI/cargo-tauri-x86_64-apple-darwin.zip" "$CHECKSUM" "$RUNNER_TEMP/tauri/tauri.zip"
           unzip -q "$RUNNER_TEMP/tauri/tauri.zip" -d "$RUNNER_TEMP/tauri"
           echo "$RUNNER_TEMP/tauri" >>"$GITHUB_PATH"
 
@@ -279,8 +280,8 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo xtask prepare --target universal-apple-darwin
-          cargo clippy --workspace --all-targets --release --locked --target aarch64-apple-darwin -- -D warnings
-          cargo test --workspace --release --locked --target aarch64-apple-darwin
+          cargo clippy --workspace --all-targets --release --locked --target x86_64-apple-darwin -- -D warnings
+          cargo test --workspace --release --locked --target x86_64-apple-darwin
 
       # SIGNING FOR MAC
       # The app isn't signed by a known developer yet, so a Mac refuses to open it at first. With a
