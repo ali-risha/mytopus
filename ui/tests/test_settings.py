@@ -327,7 +327,8 @@ def test_look(settings):
     assert settings.asked("settings.set") == {"theme": "dark"}
     settings.page.reload()
     settings.title("Settings")
-    assert background(settings) == dark
+    # A slow computer can show the title a moment before the look.
+    settings.until("dark => getComputedStyle(document.body).backgroundColor === dark", dark)
     # "Like the computer" follows it at once.
     settings.tick("Like the computer")
     settings.until("light => getComputedStyle(document.body).backgroundColor === light", light)
