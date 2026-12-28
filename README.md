@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Free and open source · Windows, Mac and Linux · No account</strong>
+  <strong>Free and open source · Windows and Linux, Mac coming soon · No account</strong>
 </p>
 
 <p align="center">
@@ -62,21 +62,22 @@ Download the file for your system from **[Releases](../../releases/latest)**:
 | Your computer | File |
 |---|---|
 | **Windows** 10 or 11 | `Mytopus-Windows.exe` |
-| **Mac** with macOS 12 or newer | `Mytopus-Mac.dmg` |
 | **Linux:** Ubuntu 22.04, Debian 12, Mint 21 or newer ¹ | `Mytopus-Linux.deb` |
 | **Another Linux** that is as new as Ubuntu 22.04 ¹ | `Mytopus-Linux.AppImage` |
 
 ¹ With an Intel or AMD processor. Most computers have one, but for example a Raspberry Pi doesn't.
 
-**Install it.** On Windows, run the file. On a Mac, open it and drag Mytopus into *Applications*. On Linux, open the
-`.deb` with your app store. The AppImage runs without installation.
+**Mac:** coming soon.
+
+**Install it.** On Windows, run the file. On Linux, open the `.deb` with your app store. The AppImage runs without
+installation.
 
 **Early release (0.1).** Tested with more than 1,200 automated tests, and hands-on with Claude Code and Antigravity in the
 terminal on Linux. The other agents are supported based on their official documentation. There has been no independent
 security audit yet, so keep your own copy of anything important.
 
 <details>
-<summary><strong>Windows or macOS shows a warning on the first start?</strong></summary>
+<summary><strong>Windows shows a warning on the first start?</strong></summary>
 
 <br>
 
@@ -85,8 +86,6 @@ above.
 
 - **Windows:** click **More info**, then **Run anyway**. If that button is missing, *Smart App Control* is on. Leave it on:
   Mytopus will work there once it is signed.
-- **macOS:** close the message, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. On
-  macOS 12, it's **System Preferences > Security & Privacy**.
 - **Linux (AppImage):** right-click the file, open **Properties** and allow it to run as a program.
 
 </details>

@@ -177,9 +177,10 @@ jobs:
   mac:
     name: Mac
     needs: linux
-    # By hand, for releases, and for pull requests as soon as the repository is public.
+    # By hand, and for pull requests as soon as the repository is public. Not for releases yet: they
+    # are only for Windows and Linux so far, see release.yml.
     if: >-
-      ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
+      ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && !github.event.repository.private)) }}
     runs-on: macos-26
     timeout-minutes: 60

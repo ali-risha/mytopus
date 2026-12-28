@@ -5,7 +5,8 @@ The newest version is at the top. Mytopus uses [semantic versioning](https://sem
 
 ## 0.1.1 (28 December 2026)
 
-First public release. Tested with more than 1,200 automated tests, and hands-on with Claude Code and Antigravity in the
+First public release, for Windows and Linux. A version for Mac is coming soon. Tested with more than 1,200 automated
+tests, and hands-on with Claude Code and Antigravity in the
 terminal on Linux. There has been no independent security audit yet.
 
 - **One memory for all agents:** facts, rules, skills, connections to tools, tasks, handoff notes and chats.

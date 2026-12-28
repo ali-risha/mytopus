@@ -1,5 +1,8 @@
 # Makes a new release, as a draft that nobody else can see. A person looks at it and publishes it.
 #
+# Releases are only for Windows and Linux so far. To add the Mac, put it back at every place that says MAC here, into
+# the conditions of the Mac jobs in ci.yml and desktop.yml, and into release.md and README.md.
+#
 # 1. Write the new version into Cargo.toml and desktop/Cargo.toml, and what is new into CHANGELOG.md.
 # 2. When that is on main and the tests are fine: git tag v1.2.3 && git push origin v1.2.3
 # 3. After about an hour, the draft is on the page "Releases". Try the files, then press "Publish".
@@ -88,16 +91,14 @@ jobs:
           - name: linux-arm64
             runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-          - name: mac
-            runner: macos-26
-            target: universal-apple-darwin
+          # MAC: name: mac, runner: macos-26, target: universal-apple-darwin
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     outputs:
       windows-x64: ${{ steps.number.outputs.windows-x64 }}
       linux-x64: ${{ steps.number.outputs.linux-x64 }}
       linux-arm64: ${{ steps.number.outputs.linux-arm64 }}
-      mac: ${{ steps.number.outputs.mac }}
+      # MAC: mac: ${{ steps.number.outputs.mac }}
     env:
       NAME: ${{ matrix.name }}
       TARGET: ${{ matrix.target }}
@@ -181,21 +182,23 @@ jobs:
       - *code
 
       # By number, because something else in this run could upload a file with the same name.
+      # MAC: the numbers needs.installers.outputs.mac and needs.programs.outputs.mac
       - name: Get what this run has built
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: >-
-            ${{ needs.installers.outputs.windows }},${{ needs.installers.outputs.mac }},${{ needs.installers.outputs.linux }},${{
-            needs.programs.outputs.windows-x64 }},${{ needs.programs.outputs.mac }},${{
-            needs.programs.outputs.linux-x64 }},${{ needs.programs.outputs.linux-arm64 }}
+            ${{ needs.installers.outputs.windows }},${{ needs.installers.outputs.linux }},${{
+            needs.programs.outputs.windows-x64 }},${{ needs.programs.outputs.linux-x64 }},${{
+            needs.programs.outputs.linux-arm64 }}
           path: files
           merge-multiple: true
 
       - name: Write down the checksums
         working-directory: files
         run: |
-          files=(Mytopus-Windows.exe Mytopus-Mac.dmg Mytopus-Linux.deb Mytopus-Linux.AppImage
-            mytopus-windows-x64.zip mytopus-mac.tar.gz mytopus-linux-x64.tar.gz mytopus-linux-arm64.tar.gz)
+          # MAC: Mytopus-Mac.dmg and mytopus-mac.tar.gz
+          files=(Mytopus-Windows.exe Mytopus-Linux.deb Mytopus-Linux.AppImage
+            mytopus-windows-x64.zip mytopus-linux-x64.tar.gz mytopus-linux-arm64.tar.gz)
           sha256sum "${files[@]}" | tee ../SHA256SUMS
           if [ "$(find . -type f | wc -l)" -ne "${#files[@]}" ]; then
             echo '::error::There are files that do not belong into a release:'

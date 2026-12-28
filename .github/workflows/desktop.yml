@@ -254,7 +254,7 @@ jobs:
   mac:
     name: Mac
     needs: look
-    if: needs.look.outputs.app == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.mac)
+    if: needs.look.outputs.app == 'yes' && (github.event_name == 'workflow_dispatch' && inputs.mac)
     runs-on: macos-26
     timeout-minutes: 75
     outputs:
