@@ -177,10 +177,9 @@ jobs:
   mac:
     name: Mac
     needs: linux
-    # By hand, and for pull requests as soon as the repository is public. Not for releases yet: they
-    # are only for Windows and Linux so far, see release.yml.
+    # By hand, for releases, and for pull requests as soon as the repository is public.
     if: >-
-      ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
       (github.event_name == 'pull_request' && !github.event.repository.private)) }}
     # GitHub has far more free Macs with Intel. The newer ones were not to be had for a whole night.
     runs-on: macos-26-intel

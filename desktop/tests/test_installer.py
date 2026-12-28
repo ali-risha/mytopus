@@ -25,7 +25,7 @@ DESKTOP = Path(__file__).resolve().parents[1]
 # With `cargo tauri build --debug` and MYTOPUS_TEST_BUILD=debug, the installer itself can be tried much faster.
 RELEASE = TARGET / os.environ.get("MYTOPUS_TEST_BUILD", "release")
 PARTS = RELEASE / "nsis" / "x64"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 INSTALLER = RELEASE / "bundle" / "nsis" / f"Mytopus_{VERSION}_x64-setup.exe"
 PROGRAM = DESKTOP / "binaries" / "mytopus-x86_64-pc-windows-msvc.exe"
 

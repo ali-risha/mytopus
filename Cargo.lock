@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "mytopus"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "clap",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "mytopus-agents"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "jsonc-parser",
  "mytopus-core",
@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "mytopus-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mytopus-agents",
  "mytopus-core",
@@ -1758,7 +1758,7 @@ dependencies = [
 
 [[package]]
 name = "mytopus-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "age",
  "base64",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "mytopus-storage"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "bytes",

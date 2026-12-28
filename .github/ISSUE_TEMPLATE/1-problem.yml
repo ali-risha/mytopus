@@ -63,7 +63,7 @@ body:
     attributes:
       label: Which version of Mytopus do you have?
       description: It is in the settings, under "About Mytopus".
-      placeholder: '0.1.1'
+      placeholder: '0.1.2'
     validations:
       required: false
 

@@ -3,11 +3,18 @@
 The newest version is at the top. Mytopus uses [semantic versioning](https://semver.org): as long as the first number is
 0, anything can still change. What an older version wrote can always be read.
 
+## 0.1.2 (28 December 2026)
+
+- **New: Mytopus for Mac,** one file for Intel and Apple chips. It is early: the automated tests ran on a Mac with Intel,
+  and this version hasn't been started on an Apple chip yet.
+- The names of the download files say which version it is, for example `Mytopus-0.1.2-Windows.exe`.
+
+The program itself is the same as in 0.1.1.
+
 ## 0.1.1 (28 December 2026)
 
-First public release, for Windows and Linux. A version for Mac is coming soon. Tested with more than 1,200 automated
-tests, and hands-on with Claude Code and Antigravity in the
-terminal on Linux. There has been no independent security audit yet.
+First public release, for Windows and Linux. Tested with more than 1,200 automated tests, and hands-on with Claude Code
+and Antigravity in the terminal on Linux. There has been no independent security audit yet.
 
 - **One memory for all agents:** facts, rules, skills, connections to tools, tasks, handoff notes and chats.
 - **Supported agents:** Claude Code, Claude Desktop, Codex, Grok Build (previously Cursor), GitHub Copilot CLI,

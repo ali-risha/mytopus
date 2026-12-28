@@ -18,9 +18,9 @@ Then, in this folder:
 
 | System | What it needs first | What comes out, in `target/release/bundle` |
 | --- | --- | --- |
-| Windows | [Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with "Desktop development with C++" | `nsis/Mytopus_0.1.1_x64-setup.exe` |
-| Mac | `xcode-select --install` | `dmg/Mytopus_0.1.1_aarch64.dmg` |
-| Linux | the packages below | `deb/Mytopus_0.1.1_amd64.deb` and `appimage/Mytopus_0.1.1_amd64.AppImage` |
+| Windows | [Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with "Desktop development with C++" | `nsis/Mytopus_0.1.2_x64-setup.exe` |
+| Mac | `xcode-select --install` | `dmg/Mytopus_0.1.2_aarch64.dmg` |
+| Linux | the packages below | `deb/Mytopus_0.1.2_amd64.deb` and `appimage/Mytopus_0.1.2_amd64.AppImage` |
 
 One app for both kinds of Mac:
 

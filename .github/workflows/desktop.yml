@@ -254,7 +254,7 @@ jobs:
   mac:
     name: Mac
     needs: look
-    if: needs.look.outputs.app == 'yes' && (github.event_name == 'workflow_dispatch' && inputs.mac)
+    if: needs.look.outputs.app == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.mac)
     # GitHub has far more free Macs with Intel. They build the app for both kinds.
     runs-on: macos-26-intel
     timeout-minutes: 150
